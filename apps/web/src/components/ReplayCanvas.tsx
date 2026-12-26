@@ -3588,7 +3588,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         isFullscreen
           ? "fixed inset-0 z-[75] w-full h-dvh rounded-none border-0 prism-fs-safe"
           : fillMobileViewport
-            ? "flex-1 min-h-0 relative border-0 lg:flex-none lg:border lg:border-white/10 lg:rounded-lg"
+            ? "flex-1 min-h-0 relative border-0 lg:border lg:border-white/10 lg:rounded-lg"
             : "relative rounded-lg border border-white/10"
       }`}
     >
@@ -4097,10 +4097,10 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
               }}
               aria-label="Auto Focus"
               title="Auto Focus camera on active gunfights"
-              className={`w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
+              className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
                 autoFocus
                   ? "border-amber-400/60 bg-amber-500/15 text-amber-300"
-                  : "border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25"
+                  : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
               }`}
             >
               <Target className="w-3.5 h-3.5 shrink-0" />
@@ -4114,11 +4114,12 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 setShowLayersMenu(false);
                 setShowMapMenu(false);
                 setShowLegend(false);
+                setShowAudioMenu(false);
               }}
-              className={`w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
+              className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
                 showDrawMenu || drawTool !== "select"
                   ? "border-prism/60 bg-prism/15 text-prism-soft"
-                  : "border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25"
+                  : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
               }`}
             >
               <Pencil className="w-3.5 h-3.5 shrink-0" />
@@ -4129,7 +4130,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
               <button
                 type="button"
                 onClick={onOpenMergePov}
-                className="w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25 backdrop-blur-md text-[11px] font-medium"
+                className="w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25 backdrop-blur-md text-[11px] font-medium"
               >
                 <Users className="w-3.5 h-3.5 text-prism shrink-0" />
                 + POV
@@ -4139,6 +4140,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             <div className="relative">
               <button
                 type="button"
+                aria-expanded={showAudioMenu}
                 onClick={() => {
                   setShowAudioMenu((v) => !v);
                   setShowLayersMenu(false);
@@ -4148,12 +4150,12 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 }}
                 aria-label="Replay Audio"
                 title="Replay Audio Foley"
-                className={`w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md text-[11px] font-medium ${
+                className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md text-[11px] font-medium ${
                   showAudioMenu
                     ? "border-prism/60 bg-prism/15 text-prism-soft"
                     : audioSettings.muted
-                      ? "border-white/10 bg-[#101214]/90 text-slate-400 hover:border-white/25"
-                      : "border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25"
+                      ? "border-white/10 bg-[#101214]/92 text-slate-400 hover:border-white/25"
+                      : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
                 }`}
               >
                 {audioSettings.muted ? (
@@ -4164,80 +4166,102 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 Audio
               </button>
               {showAudioMenu && (
-                <div className="absolute right-full mr-2 top-0 w-56 rounded-lg border border-white/10 bg-[#101214]/95 p-3 shadow-2xl z-30 space-y-2 text-xs backdrop-blur-md">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-200">Replay Foley Audio</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        audioEngineRef.current?.ensureContext();
-                        updateAudioSettings({ muted: !audioSettings.muted });
-                      }}
-                      className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
-                        audioSettings.muted
-                          ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                          : "border-prism/40 bg-prism/15 text-prism-soft"
-                      }`}
-                    >
-                      {audioSettings.muted ? "Muted" : "Active"}
-                    </button>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px] text-slate-400">
-                      <span>Volume</span>
-                      <span className="font-mono text-slate-200">
-                        {Math.round(audioSettings.volume * 100)}%
-                      </span>
+                <>
+                  <div
+                    aria-hidden="true"
+                    onClick={() => setShowAudioMenu(false)}
+                    className="fixed inset-0 z-[64] bg-black/55 backdrop-blur-[1px] lg:hidden"
+                  />
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Replay foley audio settings"
+                    className="fixed inset-x-0 bottom-0 z-[65] max-h-[76dvh] overflow-y-auto overscroll-contain rounded-t-[14px] border-t border-x border-white/15 bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:absolute lg:inset-auto lg:right-full lg:mr-2 lg:bottom-0 lg:w-56 lg:max-h-none lg:rounded-lg lg:border lg:border-white/10 lg:bg-[#101214]/95 lg:p-3 lg:pb-3 shadow-2xl lg:z-30 space-y-2 text-xs backdrop-blur-md"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-200">Replay Foley Audio</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audioEngineRef.current?.ensureContext();
+                            updateAudioSettings({ muted: !audioSettings.muted });
+                          }}
+                          className={`min-h-[36px] lg:min-h-0 px-2.5 py-0.5 rounded border text-[10px] font-mono ${
+                            audioSettings.muted
+                              ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                              : "border-prism/40 bg-prism/15 text-prism-soft"
+                          }`}
+                        >
+                          {audioSettings.muted ? "Muted" : "Active"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAudioMenu(false)}
+                          aria-label="Close audio settings"
+                          className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[6px] border border-white/10 bg-raised text-ink-2 hover:text-bone"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={Math.round(audioSettings.volume * 100)}
-                      onChange={(e) => {
-                        audioEngineRef.current?.ensureContext();
-                        updateAudioSettings({
-                          volume: Number(e.target.value) / 100,
-                          muted: false,
-                        });
-                      }}
-                      aria-label="Replay audio volume"
-                      className="w-full accent-prism"
-                    />
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-slate-400">
+                        <span>Volume</span>
+                        <span className="font-mono text-slate-200">
+                          {Math.round(audioSettings.volume * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioSettings.volume * 100)}
+                        onChange={(e) => {
+                          audioEngineRef.current?.ensureContext();
+                          updateAudioSettings({
+                            volume: Number(e.target.value) / 100,
+                            muted: false,
+                          });
+                        }}
+                        aria-label="Replay audio volume"
+                        className="w-full accent-prism"
+                      />
+                    </div>
+                    <div className="pt-1.5 border-t border-white/10 space-y-1">
+                      {(
+                        [
+                          ["combat", "Combat (Shots / HS / Slides)"],
+                          ["utility", "Utility (Smoke / Frag / Trophy)"],
+                          ["objectives", "Objectives (Hills / Bomb)"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label
+                          key={key}
+                          className="flex items-center justify-between min-h-[36px] lg:min-h-0 cursor-pointer text-[11px] text-slate-200"
+                        >
+                          <span>{label}</span>
+                          <input
+                            type="checkbox"
+                            checked={audioSettings.categories[key]}
+                            onChange={(e) =>
+                              updateAudioSettings({
+                                categories: {
+                                  ...audioSettings.categories,
+                                  [key]: e.target.checked,
+                                },
+                              })
+                            }
+                            className="accent-prism"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      Gunfire softens at 1.5x-2x and mutes above 2x.
+                    </div>
                   </div>
-                  <div className="pt-1.5 border-t border-white/10 space-y-1">
-                    {(
-                      [
-                        ["combat", "Combat (Shots / HS / Slides)"],
-                        ["utility", "Utility (Smoke / Frag / Trophy)"],
-                        ["objectives", "Objectives (Hills / Bomb)"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label
-                        key={key}
-                        className="flex items-center justify-between cursor-pointer text-[11px] text-slate-200"
-                      >
-                        <span>{label}</span>
-                        <input
-                          type="checkbox"
-                          checked={audioSettings.categories[key]}
-                          onChange={(e) =>
-                            updateAudioSettings({
-                              categories: {
-                                ...audioSettings.categories,
-                                [key]: e.target.checked,
-                              },
-                            })
-                          }
-                          className="accent-prism"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <div className="text-[10px] text-slate-500">
-                    Gunfire softens at 1.5x-2x and mutes above 2x.
-                  </div>
-                </div>
+                </>
               )}
             </div>
 
@@ -4250,10 +4274,10 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 setShowAudioMenu(false);
               }}
               aria-label="Legend"
-              className={`w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md text-[11px] font-medium ${
+              className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md text-[11px] font-medium ${
                 showLegend
                   ? "border-prism/60 bg-prism/15 text-prism-soft"
-                  : "border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25"
+                  : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
               }`}
             >
               <HelpCircle className="w-3.5 h-3.5 shrink-0" />
@@ -4261,6 +4285,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             </button>
           </div>
         </div>
+        )}
 
         {/* Floating Telestrator Popover */}
         <TelestratorToolbar
@@ -4752,4 +4777,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       )}
     </div>
   );
-};
+});
+
+ReplayCanvas.displayName = "ReplayCanvas";
+

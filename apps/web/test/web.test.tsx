@@ -1,7 +1,18 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+  within,
+  type RenderOptions,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MatchReplayV1 } from "@codm/replay-parser";
+import { AuthProvider } from "../src/context/AuthContext";
+import { GlobalLoadingProvider } from "../src/components/LoadingUI";
+import { PrismToastProvider } from "../src/components/MotionPrimitives";
+import { PrismDialogProvider } from "../src/components/PrismDialog";
 import { MapCalibrator } from "../src/components/MapCalibrator";
 import { ReplayCanvas } from "../src/components/ReplayCanvas";
 import { DebriefPage } from "../src/pages/DebriefPage";
@@ -13,9 +24,115 @@ import { StatsPage } from "../src/pages/StatsPage";
 import type { MapCalibrationRecord, ReplaySummary } from "../src/lib/api";
 import { invalidateClientCache } from "../src/lib/clientCache";
 
+const TestProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <AuthProvider>
+    <GlobalLoadingProvider>
+      <PrismToastProvider>
+        <PrismDialogProvider>{children}</PrismDialogProvider>
+      </PrismToastProvider>
+    </GlobalLoadingProvider>
+  </AuthProvider>
+);
+
+function render(ui: React.ReactElement, options?: Omit<RenderOptions, "wrapper">) {
+  return rtlRender(ui, { wrapper: TestProviders, ...options });
+}
+
 beforeEach(() => {
   invalidateClientCache("all");
 });
+
+function selectPrismOption(ariaLabel: string, optionLabel: string | RegExp) {
+  const trigger = screen.getByLabelText(ariaLabel);
+  fireEvent.click(trigger);
+  const listbox = screen.getByRole("listbox", { name: ariaLabel });
+  const option = within(listbox).getByRole("option", { name: optionLabel });
+  fireEvent.click(option);
+}
+
+function encodeVarint(value: number | bigint): number[] {
+  let v = BigInt(value);
+  const out: number[] = [];
+  while (v >= 0x80n) {
+    out.push(Number((v & 0x7fn) | 0x80n));
+    v >>= 7n;
+  }
+  out.push(Number(v));
+  return out;
+}
+
+function protoVarint(fieldNum: number, value: number | bigint): number[] {
+  return [...encodeVarint((fieldNum << 3) | 0), ...encodeVarint(value)];
+}
+
+function protoBytes(fieldNum: number, data: number[] | Uint8Array): number[] {
+  return [...encodeVarint((fieldNum << 3) | 2), ...encodeVarint(data.length), ...data];
+}
+
+function buildSyntheticCustomBin(sessionId = 9988776655n): Uint8Array {
+  const f1 = protoVarint(1, 5002);
+  const voiceBytes = new TextEncoder().encode("udp://sg.voice.gcloudcs.com:8700");
+  const rosterEntries: number[] = [];
+  const subs: Uint8Array[] = [];
+  for (let i = 0; i < 10; i++) {
+    const rawTeam = i < 5 ? 1 : 2;
+    const slot = i < 5 ? i : i - 5;
+    const uid = BigInt(10001 + i);
+    const ignBytes = new TextEncoder().encode(`Player${i + 1}`);
+    const entry = [
+      ...protoVarint(1, uid),
+      ...protoVarint(2, rawTeam),
+      ...protoVarint(3, slot),
+      ...protoBytes(6, protoBytes(2, ignBytes)),
+    ];
+    rosterEntries.push(...protoBytes(6, entry));
+    const s04 = new Uint8Array(6 + ignBytes.byteLength + 1);
+    new DataView(s04.buffer).setUint32(1, i + 1, true);
+    s04[0] = 0x04;
+    s04[5] = rawTeam;
+    s04.set(ignBytes, 6);
+    subs.push(s04);
+  }
+  let subTotal = 2;
+  for (const s of subs) subTotal += 2 + s.byteLength;
+  const payload = new Uint8Array(subTotal);
+  const pv = new DataView(payload.buffer);
+  payload[0] = 0x2a;
+  payload[1] = subs.length;
+  let off = 2;
+  for (const s of subs) {
+    pv.setUint16(off, s.byteLength, true);
+    off += 2;
+    payload.set(s, off);
+    off += s.byteLength;
+  }
+  const chunk = new Uint8Array(12 + payload.byteLength);
+  const cv = new DataView(chunk.buffer);
+  cv.setInt32(0, 0, true);
+  cv.setFloat32(4, 1, true);
+  cv.setUint32(8, payload.byteLength, true);
+  chunk.set(payload, 12);
+
+  const f2 = [
+    ...rosterEntries,
+    ...protoVarint(7, 268500997),
+    ...protoVarint(12, 10001n),
+    ...protoVarint(19, sessionId),
+    ...protoBytes(23, voiceBytes),
+    ...protoVarint(28, 3),
+    ...protoVarint(30, 1765800000000n),
+    ...protoVarint(42, 201101),
+  ];
+  const header = new Uint8Array([...protoBytes(1, f1), ...protoBytes(2, f2)]);
+  const out = new Uint8Array(4 + header.byteLength + chunk.byteLength + 8);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, header.byteLength, true);
+  out.set(header, 4);
+  out.set(chunk, 4 + header.byteLength);
+  view.setUint32(4 + header.byteLength + chunk.byteLength, 0, true);
+  view.setFloat32(4 + header.byteLength + chunk.byteLength + 4, 360, true);
+  return out;
+}
 
 function makeFixtureReplay(): MatchReplayV1 {
   return {
@@ -183,7 +300,7 @@ function mockFetchJson(routes: Record<string, (init?: RequestInit, url?: string)
 }
 
 describe("ReplayCanvas", () => {
-  it("renders blueprint PNG default, Map layers, zoom, Legend, scrubber jumps, alignment overlay, and telestrator drawing", () => {
+  it("renders blueprint PNG default, Map layers, zoom, Legend, scrubber jumps, alignment overlay, and telestrator drawing", async () => {
     const replay = makeFixtureReplay();
     const onTimeChange = vi.fn();
     const onCreateAnnotation = vi.fn();
@@ -214,8 +331,8 @@ describe("ReplayCanvas", () => {
     expect(canvas).toHaveAttribute("data-layer-mode", "tactical");
     expect(canvas).toHaveAttribute("data-zoom", "1.00");
 
-    // Next round (P2) jump via scrubber transport
-    fireEvent.click(screen.getByRole("button", { name: "Next round" }));
+    // Next hill (P2) jump via scrubber transport (Hardpoint uses hill labels)
+    fireEvent.click(screen.getAllByRole("button", { name: "Next hill" })[0]);
     expect(onTimeChange).toHaveBeenCalledWith(40000);
 
     // Step forward 1s
@@ -295,21 +412,27 @@ describe("ReplayCanvas", () => {
     );
     expect(screen.getByTestId("replay-canvas")).toHaveAttribute("data-layer-mode", "local_image");
 
-    // Open Draw toolbar -> Telestrator arrow draw + Undo enabled
+    // Open Draw toolbar -> Telestrator arrow draw stays local draft until Save note (REPL-05)
     fireEvent.click(screen.getByRole("button", { name: "Draw" }));
     fireEvent.click(screen.getByRole("button", { name: "Arrow draw tool" }));
     fireEvent.pointerDown(canvas, { clientX: 100, clientY: 100 });
     fireEvent.pointerMove(canvas, { clientX: 250, clientY: 220 });
     fireEvent.pointerUp(canvas);
-    expect(onCreateAnnotation).toHaveBeenCalledTimes(1);
-    expect(onCreateAnnotation.mock.calls[0][0].kind).toBe("arrow");
-    expect(onCreateAnnotation.mock.calls[0][0].geometry.type).toBe("arrow");
+    expect(onCreateAnnotation).not.toHaveBeenCalled();
 
     const undoBtn = screen.getByRole("button", { name: "Undo stroke" }) as HTMLButtonElement;
     expect(undoBtn.disabled).toBe(false);
     fireEvent.click(undoBtn);
     const redoBtn = screen.getByRole("button", { name: "Redo stroke" }) as HTMLButtonElement;
     expect(redoBtn.disabled).toBe(false);
+    fireEvent.click(redoBtn);
+
+    fireEvent.click(screen.getAllByRole("button", { name: /Save note at/i })[0]);
+    await waitFor(() => {
+      expect(onCreateAnnotation).toHaveBeenCalledTimes(1);
+    });
+    expect(onCreateAnnotation.mock.calls[0][0].kind).toBe("arrow");
+    expect(onCreateAnnotation.mock.calls[0][0].geometry.type).toBe("arrow");
   });
 });
 
@@ -416,15 +539,16 @@ describe("LibraryPage", () => {
     render(<LibraryPage onOpenReplay={onOpenReplay} />);
 
     await waitFor(() => {
-      expect(screen.getByText("Tunisia")).toBeInTheDocument();
+      expect(screen.getAllByText("Tunisia").length).toBeGreaterThan(0);
       expect(screen.getByTitle("garena_hp_match.bin")).toBeInTheDocument();
     });
 
-    // Open collapsible Import Replays drawer
+    // Open collapsible Import Replays drawer and wait for runtimeMode to settle
     fireEvent.click(screen.getByRole("button", { name: /Import Replays/i }));
+    await screen.findByRole("button", { name: /Select \.bin File/i });
 
-    const pkgSelect = screen.getByLabelText("CODM Android package") as HTMLSelectElement;
-    expect(pkgSelect.value).toBe("com.garena.game.codm");
+    const pkgSelect = screen.getByLabelText("CODM Android package");
+    expect(pkgSelect.textContent).toContain("com.garena.game.codm");
 
     expect(screen.getByText("1rdQmkHZ6d5G1yCe9n5w8mIrxlHxQoZpq")).toBeInTheDocument();
 
@@ -435,12 +559,12 @@ describe("LibraryPage", () => {
       expect(screen.getByText(/skipped 2 ranked\/practice/i)).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Import Local Drive Samples" }));
+    fireEvent.click(screen.getByRole("button", { name: "Import Local Samples" }));
     await waitFor(() => {
       expect(driveImportCalled).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Watch" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Watch" })[0]);
     expect(onOpenReplay).toHaveBeenCalledWith("rep-1");
   });
 
@@ -508,21 +632,26 @@ describe("LibraryPage", () => {
 
     const { container } = render(<LibraryPage onOpenReplay={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /Import Replays/i }));
+    await screen.findByRole("button", { name: /Select \.bin File/i });
 
-    // 1. Multi-file bulk upload
+    // 1. Multi-file bulk upload through PreImportTriageModal
     const fileInput = container.querySelector('input[type="file"]:not([webkitdirectory])') as HTMLInputElement;
-    const f1 = new File([new Uint8Array([1, 2, 3])], "a.bin", { type: "application/octet-stream" });
-    const f2 = new File([new Uint8Array([4, 5, 6])], "b.bin", { type: "application/octet-stream" });
+    const f1 = new File([buildSyntheticCustomBin(101n)], "a.bin", { type: "application/octet-stream" });
+    const f2 = new File([buildSyntheticCustomBin(102n)], "b.bin", { type: "application/octet-stream" });
     fireEvent.change(fileInput, { target: { files: [f1, f2] } });
+    const confirmUploadBtn = await screen.findByRole("button", { name: /Upload Selected \(2\)/i });
+    fireEvent.click(confirmUploadBtn);
     await waitFor(() => {
       expect(bulkUploadCount).toBe(2);
     });
 
-    // Re-open drawer after bulk upload auto-closed it
-    fireEvent.click(screen.getByRole("button", { name: /Import Replays/i }));
+    // Re-open drawer if bulk upload auto-closed it
+    if (!screen.queryByLabelText("Local folder path for bulk .bin import")) {
+      fireEvent.click(screen.getByRole("button", { name: /Import Replays/i }));
+    }
 
     // 2. Local folder path bulk import
-    const dirInput = screen.getByLabelText("Local folder path for bulk .bin import");
+    const dirInput = await screen.findByLabelText("Local folder path for bulk .bin import");
     fireEvent.change(dirInput, { target: { value: "C:\\scrims\\dec16" } });
     fireEvent.click(screen.getByRole("button", { name: "Bulk Import" }));
     await waitFor(() => {
@@ -903,7 +1032,7 @@ describe("ReplayPage", () => {
     // Switch to Match Analysis & Debrief view
     fireEvent.click(screen.getByRole("button", { name: /Match Analysis & Debrief/i }));
     expect(screen.getByText(/Win 150-120 on Raid/i)).toBeInTheDocument();
-    expect(screen.getByText("1.24")).toBeInTheDocument();
+    expect(screen.getAllByText("1.24").length).toBeGreaterThan(0);
     expect(screen.getByText(/Post-Game Prop, Utility & Operator Usage/i)).toBeInTheDocument();
     expect(screen.getByText("Purifier")).toBeInTheDocument();
     expect(screen.getByText("475")).toBeInTheDocument();
@@ -982,11 +1111,11 @@ describe("StatsPage", () => {
 
     render(<StatsPage />);
 
-    // Default Team Overview renders Player Gunfight Telemetry + Win Rate right away
+    // Default Team Overview renders Player Stats + Win Rate right away
     await waitFor(() => {
-      expect(screen.getByText("AlphaOne")).toBeInTheDocument();
-      expect(screen.getByText("66.67%")).toBeInTheDocument();
-      expect(screen.getByText(/Player Gunfight Telemetry/i)).toBeInTheDocument();
+      expect(screen.getAllByText("AlphaOne").length).toBeGreaterThan(0);
+      expect(screen.getByText("66.7%")).toBeInTheDocument();
+      expect(screen.getByText(/Player Stats/i)).toBeInTheDocument();
     });
 
     // Switch to Team Heatmaps sub-tab for Heatmap Explorer
@@ -1008,7 +1137,7 @@ describe("StatsPage", () => {
 
     // Regression: filtering to a map with 0 matching replays clears heatmap directly without calling API
     const callsBeforeEmptyFilter = heatmapCalls;
-    fireEvent.change(screen.getByLabelText("Heatmap map"), { target: { value: "269549589" } });
+    selectPrismOption("Heatmap map", /Firing Range/i);
     fireEvent.click(screen.getByRole("button", { name: "Update Heatmap" }));
     await waitFor(() => {
       expect(screen.queryByText("Cluster #1")).not.toBeInTheDocument();
@@ -1118,14 +1247,12 @@ describe("v5 GSN Parity UI (Room Type, -0:03 Trim, Map Control, Spawn Relay & Co
 
     const lib = render(<LibraryPage onOpenReplay={() => {}} />);
     await waitFor(() => {
-      expect(screen.getAllByText("CUSTOM ROOM").length).toBeGreaterThan(0);
-      expect(screen.getByText("Custom Competitive Scrims")).toBeInTheDocument();
+      expect(screen.getAllByText(/Custom Room/i).length).toBeGreaterThan(0);
+      expect(screen.getByText("Custom rooms only")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Ranked" })).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Show Training/i)).not.toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole("button", { name: "Hardpoint" }));
-    expect(screen.getByText("Pending changes")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Apply Filters" }));
     await waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
         expect.stringContaining("roomType=custom"),
@@ -1275,18 +1402,20 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
 
     resolveReplays({ replays: [makeSummary()] });
     await waitFor(() => {
-      expect(screen.getByText("Tunisia")).toBeInTheDocument();
+      expect(screen.getAllByText("Tunisia").length).toBeGreaterThan(0);
     });
 
-    // Trigger bulk upload and verify OperationProgressModal + Cancel button
+    // Trigger bulk upload through PreImportTriageModal and verify OperationProgressModal + Cancel button
     fireEvent.click(screen.getByRole("button", { name: /Import Replays/i }));
+    await screen.findByRole("button", { name: /Select \.bin File/i });
     const fileInput = container.querySelector('input[type="file"]:not([webkitdirectory])') as HTMLInputElement;
-    const f1 = new File([new Uint8Array([1, 2, 3])], "match.bin", { type: "application/octet-stream" });
+    const f1 = new File([buildSyntheticCustomBin(201n)], "match.bin", { type: "application/octet-stream" });
     fireEvent.change(fileInput, { target: { files: [f1] } });
+    fireEvent.click(await screen.findByRole("button", { name: /Upload Selected \(1\)/i }));
 
     await waitFor(() => {
       expect(screen.getByRole("dialog")).toBeInTheDocument();
-      expect(screen.getByText("Bulk Importing .bin Replays")).toBeInTheDocument();
+      expect(screen.getByText("Importing Selected .bin Replays")).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -1374,7 +1503,7 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     });
     fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
     await waitFor(() => {
-      expect(screen.getByText("75%")).toBeInTheDocument();
+      expect(screen.getByText("75.0%")).toBeInTheDocument();
     });
   });
 
@@ -1417,8 +1546,8 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     const initialCalls = overviewUrls.length;
 
     // Select multiple draft filters; no fetch should trigger yet
-    fireEvent.change(screen.getByLabelText("Filter by mode"), { target: { value: "hardpoint" } });
-    fireEvent.change(screen.getByLabelText("Filter by team"), { target: { value: "MainRoster" } });
+    selectPrismOption("Filter by mode", "Hardpoint");
+    selectPrismOption("Filter by team", "MainRoster");
     expect(screen.getByText("Pending changes")).toBeInTheDocument();
     expect(overviewUrls.length).toBe(initialCalls);
 
@@ -1488,8 +1617,8 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
 
     const lib = render(<LibraryPage onOpenReplay={vi.fn()} />);
     await waitFor(() => {
-      expect(screen.getByText(/LOSS 84–250/)).toBeInTheDocument();
-      expect(screen.getByText(/WIN 9–6/)).toBeInTheDocument();
+      expect(screen.getAllByText(/LOSS 84–250/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/WIN 9–6/).length).toBeGreaterThan(0);
     });
     lib.unmount();
 
@@ -1497,7 +1626,7 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     render(<ReplayPage replayId="r-loss" onSelectReplay={onSelectReplay} />);
     const switcher = await screen.findByLabelText("Switch match");
     expect(switcher).toBeInTheDocument();
-    fireEvent.change(switcher, { target: { value: "r-win" } });
+    selectPrismOption("Switch match", /Raid/i);
     expect(onSelectReplay).toHaveBeenCalledWith("r-win");
   });
 
@@ -1622,7 +1751,8 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
 
     const { container } = render(<ReplayPage replayId="rep-f1" />);
     const speedBtn = await screen.findByRole("button", { name: "0.75×" });
-    expect(speedBtn.className).toContain("text-rose-300");
+    expect(speedBtn).toHaveAttribute("aria-pressed", "true");
+    expect(speedBtn.className).toContain("text-prism");
 
     // Check Replay Audio control & Layer toggles
     fireEvent.click(screen.getByRole("button", { name: "Replay Audio" }));
@@ -1787,10 +1917,10 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     expect(within(drawer).getByText(/Frag/)).toBeInTheDocument();
     expect(within(drawer).queryByText(/Smoke/)).not.toBeInTheDocument();
 
-    // Match Analysis: "Us (Team 2)" rendered in prism lime, Leaderboard OurFocusStar in prism lime
+    // Match Analysis: "Us" rendered in prism lime, Leaderboard OurFocusStar in prism lime
     fireEvent.click(screen.getByRole("button", { name: /Match Analysis & Debrief/i }));
-    const usHeader = await screen.findByText("Us (Team 2)");
-    expect(usHeader.className).toContain("text-prism");
+    const usHeaders = await screen.findAllByText("Us");
+    expect(usHeaders.some((el) => el.className.includes("text-prism"))).toBe(true);
   });
 
   it("settles StatsPage loading bar on Player Profile and avoids double-fetching my-stats on mount", async () => {
@@ -2180,7 +2310,7 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
 
     // Clicking clip jump button on an individual player card jumps straight to replay timestamp
     const screenView = within(container.querySelector(".print-screen-view") as HTMLElement);
-    fireEvent.click(screenView.getByRole("button", { name: "0:42" }));
+    fireEvent.click(screenView.getAllByRole("button", { name: /Jump to Takeoff at 0:42/i })[0]);
     expect(onOpenReplay).toHaveBeenCalledWith("r1", 42000);
 
     // Flip perspective to Opponent squad cleanly
@@ -2285,16 +2415,16 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
         expect(printSpy).toHaveBeenCalledTimes(1);
       });
       const reportFull = within(container.querySelector(".print-report-sheet") as HTMLElement);
-      expect(reportFull.getByText(/COMPREHENSIVE SCRIM & MATCH DEBRIEF/i)).toBeInTheDocument();
-      expect(reportFull.getAllByText(/Cons & Focus Next Drills/i).length).toBeGreaterThan(0);
+      expect(reportFull.getByText(/Full scrim & match debrief/i)).toBeInTheDocument();
+      expect(reportFull.getAllByText(/Cons & focus next drills/i).length).toBeGreaterThan(0);
 
       fireEvent.click(screenView.getByRole("button", { name: /1-Page PDF/i }));
       await waitFor(() => {
         expect(printSpy).toHaveBeenCalledTimes(2);
       });
       const report1Page = within(container.querySelector(".print-report-sheet") as HTMLElement);
-      expect(report1Page.getByText(/1-PAGE EXECUTIVE SCRIM SHEET/i)).toBeInTheDocument();
-      expect(report1Page.getByText("SLAYER")).toBeInTheDocument();
+      expect(report1Page.getByText(/1-page scrim sheet/i)).toBeInTheDocument();
+      expect(report1Page.getAllByText(/Slayer/i).length).toBeGreaterThan(0);
     } finally {
       clickSpy.mockRestore();
       printSpy.mockRestore();

@@ -68,7 +68,8 @@ function inRoundWindows(
 }
 
 export function buildHeatmap(replays: MatchReplayV1[], filter: HeatmapFilter): HeatmapResult {
-  const epsM = filter.epsM ?? 3.5;
+  const rawEps = filter.epsM ?? 3.5;
+  const epsM = Number.isFinite(rawEps) && rawEps > 0 ? rawEps : 3.5;
   const minPoints = Math.max(1, filter.minPoints ?? 2);
   const excludeTraining = filter.excludeTraining ?? true;
 
@@ -179,8 +180,6 @@ export function buildHeatmap(replays: MatchReplayV1[], filter: HeatmapFilter): H
   const labels = new Int32Array(n); // 0 = unvisited, -1 = noise, >0 = clusterId
   let clusterCount = 0;
 
-  const rawEps = filter.epsM ?? 3.5;
-  const epsM = Number.isFinite(rawEps) && rawEps > 0 ? rawEps : 3.5;
   const epsSq = epsM * epsM;
   const cellSize = epsM / Math.SQRT2;
 

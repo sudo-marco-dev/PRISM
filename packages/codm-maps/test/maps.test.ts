@@ -192,7 +192,7 @@ describe("@codm/maps", () => {
     expect(takeoff!.tacticalMapMatrix).toEqual([0.120924, 12.092017, 1515.347697, 12.837539, -0.12838, 1084.061388]);
 
     const summit = getTacticalMapById(269549600);
-    expect(summit!.tacticalMapMatrix).toEqual([0, 10.902569, 790.508097, 10.474117, 0, 1704.892196]);
+    expect(summit!.tacticalMapMatrix).toEqual([0, 10.6, 800, 10.4, 0, 1712]);
     expect(summit!.levelCutsY).toEqual([10.875]);
 
     const p1 = takeoff!.objectives.find((o) => o.label === "P1");

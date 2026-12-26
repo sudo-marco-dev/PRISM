@@ -126,8 +126,10 @@ function resolveDisplayMapName(r: ReplaySummary): string {
   const catalog = getTacticalMapById(r.mapId);
   const custom = r.mapName?.trim();
   if (custom) {
-    const looksInternal = /^mp_/i.test(custom) || /^Map\s+\d+$/i.test(custom);
-    const matchesCatalogName = catalog ? custom.toLowerCase() === catalog.name.toLowerCase() : false;
+    const looksInternal = /^mp_/i.test(custom) || /^Map\s+\d+(?:\b|\s*\()/i.test(custom);
+    const matchesCatalogName = catalog
+      ? custom.toLowerCase() === catalog.displayName.toLowerCase()
+      : false;
     if (!looksInternal && !matchesCatalogName) {
       return custom;
     }

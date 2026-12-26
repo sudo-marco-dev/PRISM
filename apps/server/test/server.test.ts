@@ -267,7 +267,8 @@ describe("@codm/server API", () => {
     const body = res.json();
     expect(body.ok).toBe(true);
     expect(body.dbReady).toBe(true);
-    expect(body.nodeVersion).toBe(process.version);
+    expect(body.brand).toBe("PRISM");
+    expect(body.nodeVersion).toBeUndefined();
 
     const tables = app.db.db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -769,7 +770,7 @@ describe("@codm/server API", () => {
 
     const statusRes = await app.inject({ method: "GET", url: "/api/drive/status" });
     expect(statusRes.statusCode).toBe(200);
-    expect(statusRes.json().folderId).toBe("1rdQmkHZ6d5G1yCe9n5w8mIrxlHxQoZpq");
+    expect(statusRes.json().folderId).toBeNull();
 
     const localPullDir = path.join(tempDir, "drive_pull");
     fs.mkdirSync(localPullDir, { recursive: true });
@@ -807,10 +808,17 @@ describe("@codm/server API", () => {
 
     const { app } = await createTestServer({ driveRunner });
 
-    const sync1 = await app.inject({
+    const syncMissingFolder = await app.inject({
       method: "POST",
       url: "/api/drive/sync",
       payload: {},
+    });
+    expect(syncMissingFolder.statusCode).toBe(400);
+
+    const sync1 = await app.inject({
+      method: "POST",
+      url: "/api/drive/sync",
+      payload: { folderId: "1testFolderId123456" },
     });
     expect(sync1.statusCode).toBe(200);
     expect(sync1.json().imported).toBe(1);
@@ -819,7 +827,7 @@ describe("@codm/server API", () => {
     const sync2 = await app.inject({
       method: "POST",
       url: "/api/drive/sync",
-      payload: {},
+      payload: { folderId: "1testFolderId123456" },
     });
     expect(sync2.statusCode).toBe(200);
     expect(sync2.json().imported).toBe(0);
@@ -1045,7 +1053,13 @@ describe("@codm/server API", () => {
       },
     );
 
-    const purgeRes = await app.inject({ method: "POST", url: "/api/replays/purge-non-custom" });
+    const purgeUnconfirmed = await app.inject({ method: "POST", url: "/api/replays/purge-non-custom" });
+    expect(purgeUnconfirmed.statusCode).toBe(400);
+
+    const purgeRes = await app.inject({
+      method: "POST",
+      url: "/api/replays/purge-non-custom?confirm=PURGE",
+    });
     expect(purgeRes.statusCode).toBe(200);
     expect(purgeRes.json().deletedReplays).toBe(1);
 

@@ -445,6 +445,7 @@ const AppShell: React.FC = () => {
 
   return (
     <div
+      data-replay-view={isMobileReplayLocked ? "true" : undefined}
       className={`${
         isStudio
           ? "h-dvh overflow-hidden"
@@ -476,7 +477,7 @@ const AppShell: React.FC = () => {
       <nav
         aria-label="Tablet navigation"
         data-testid="tablet-icon-rail"
-        className="no-print hidden md:flex lg:hidden sticky top-0 h-dvh w-16 shrink-0 flex-col items-center justify-between border-r border-white/[0.08] bg-[#0c0e11] py-3 prism-safe-top prism-safe-bottom"
+        className="no-print hidden md:flex lg:hidden sticky top-0 h-dvh w-16 shrink-0 flex-col items-center justify-between overflow-y-auto border-r border-white/[0.08] bg-[#0c0e11] py-3 prism-safe-top prism-safe-bottom"
       >
         <div className="flex flex-col items-center gap-2 w-full">
           <button

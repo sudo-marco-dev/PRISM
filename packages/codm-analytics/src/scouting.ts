@@ -502,18 +502,24 @@ export function analyzeScouting(
     const sndFbRate =
       sndRoundsTotal > 0 ? round2((sndOppFirstBloods / sndRoundsTotal) * 100) : null;
 
+    const confidenceText =
+      confidence === "solid"
+        ? "Confirmed"
+        : confidence === "to_confirm"
+          ? "Needs more maps"
+          : "Early lead";
     const star = standoutPlayers[0];
     const bestOppMap = [...mapBreakdown].sort((a, b) => a.winRatePct - b.winRatePct)[0];
     const threeLineGamePlan: string[] = [
       star
-        ? `Respect ${star.ign} (${star.avgRating.toFixed(2)} MR, ${star.kd.toFixed(2)} K/D${star.primaryWeapons[0] ? ` on ${star.primaryWeapons[0]}` : ""}) — track their lane early (${star.matches}/${n} matches, ${confidence}).`
-        : `Track opponent entry timings across the opening 25s (${n}/${n} matches, ${confidence}).`,
+        ? `Respect ${star.ign} (${star.avgRating.toFixed(2)} MR, ${star.kd.toFixed(2)} K/D${star.primaryWeapons[0] ? ` on ${star.primaryWeapons[0]}` : ""}) — track their lane early (${star.matches}/${n} matches, ${confidenceText}).`
+        : `Track opponent entry timings across the opening 25s (${n}/${n} matches, ${confidenceText}).`,
       avgThirdSec !== null
         ? avgThirdSec <= 2.5
           ? `Opponent 3-man rotates quickly (+${avgThirdSec}s avg); stack early P1->P2 anchor lanes instead of over-challing old hill (${hpThirdArrivals.length}/${n} HP maps).`
           : `Opponent 3-man setup arrives at +${avgThirdSec}s avg; pre-rotate 12s before unlock to punish staggered breaks (${hpThirdArrivals.length}/${n} HP maps).`
         : sndFbRate !== null
-          ? `Opponent secures First Blood in ${sndFbRate}% of S&D rounds (${sndOppFirstBloods}/${sndRoundsTotal} rounds); trade mid/site peeks in pairs (${confidence}).`
+          ? `Opponent secures First Blood in ${sndFbRate}% of S&D rounds (${sndOppFirstBloods}/${sndRoundsTotal} rounds); trade mid/site peeks in pairs (${confidenceText}).`
           : `Hold crossfires on primary choke lanes during the opening 25s break (${n}/${n} matches).`,
       bestOppMap
         ? `Prioritize ${bestOppMap.mapName} (${bestOppMap.mode.toUpperCase()}): focus team is ${bestOppMap.focusWins}-${bestOppMap.focusLosses} (${bestOppMap.winRatePct}% WR across ${bestOppMap.matches} map${bestOppMap.matches > 1 ? "s" : ""}).`

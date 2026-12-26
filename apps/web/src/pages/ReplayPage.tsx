@@ -14,6 +14,7 @@ import {
   FileText,
   Flame,
   Ghost,
+  Heart,
   Image as ImageIcon,
   Loader2,
   MapPin,
@@ -23,6 +24,7 @@ import {
   Pencil,
   Play,
   Printer,
+  RotateCcw,
   Save,
   Shield,
   Trash2,
@@ -31,12 +33,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  InlineErrorBanner,
   isAbortError,
   OperationProgressModal,
   SkeletonBlock,
   UpdatingBadge,
   useGlobalLoadingIndicator,
 } from "../components/LoadingUI";
+import { usePrismToast } from "../components/MotionPrimitives";
 import { MapCalibrator } from "../components/MapCalibrator";
 import { CoachingInsightsPanel } from "../components/CoachingInsightsPanel";
 import { ReplayCanvas } from "../components/ReplayCanvas";
@@ -123,6 +127,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
 }) => {
   const { authEnabled, activeTeam, profile } = useAuth();
   const { confirm, prompt } = usePrismDialog();
+  const pushToast = usePrismToast();
   const isDeveloper = !authEnabled || Boolean(profile?.isPlatformAdmin);
   const [detail, setDetail] = useState<ReplayDetailResponse | null>(null);
   const [analytics, setAnalytics] = useState<ReplayAnalyticsResponse | null>(null);
@@ -135,6 +140,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
 
   const [ghostReplay, setGhostReplay] = useState<MatchReplayV1 | null>(null);
   const [ghostReplayId, setGhostReplayId] = useState<string>("");
+  const [ghostFocusTeam, setGhostFocusTeam] = useState<TeamId | undefined>(undefined);
   const [followedPlayerId, setFollowedPlayerId] = useState<string | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -143,47 +149,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   const [pdfPreset, setPdfPreset] = useState<PdfReportPreset>("full");
   const [exportingPdf, setExportingPdf] = useState<string | null>(null);
   const [pngChunks, setPngChunks] = useState<DebriefPngChunk[] | null>(null);
-
-  const handleExportMatchPdf = async (
-    preset: PdfReportPreset,
-    meta: { label: string; team: string; opp: string; focusTeam: number },
-    format: "pdf" | "png" = "pdf",
-  ) => {
-    setExportingPdf(`${preset}:${format}`);
-    try {
-      const req = {
-        kind: "match" as const,
-        preset,
-        replayId,
-        focusTeam: meta.focusTeam,
-        focusSide: debriefSide,
-      };
-      if (format === "png") {
-        const res = await downloadDebriefPngChunks(req);
-        setPngChunks(res.chunks);
-        return;
-      }
-      const { blob, filename } = await downloadDebriefPdf({ ...req, format: "pdf" });
-      triggerBlobDownload(blob, filename);
-    } catch (err) {
-      if (err instanceof DebriefPdfUnavailableError && format === "pdf") {
-        flushSync(() => setPdfPreset(preset));
-        triggerDebriefPdfPrint(
-          buildPdfDocumentTitle({
-            preset,
-            kind: "match",
-            label: meta.label,
-            team: meta.team,
-            opp: meta.opp,
-          }),
-        );
-      } else {
-        setErrorMsg(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}`);
-      }
-    } finally {
-      setExportingPdf(null);
-    }
-  };
+  const [keepingScrim, setKeepingScrim] = useState(false);
+  const [showAllStuff, setShowAllStuff] = useState(false);
+  const [showAllLoadouts, setShowAllLoadouts] = useState(false);
+  const [showAllFlips, setShowAllFlips] = useState(false);
 
   const [timeMs, setTimeMs] = useState<number>(initialTimeMs);
   const [viewMode, setViewMode] = useState<ReplayViewMode>(initialViewMode);
@@ -209,9 +178,12 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     map: "pending" | "loading" | "done";
     analytics: "loading" | "done";
   }>({ detail: "loading", map: "pending", analytics: "loading" });
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const loadAbortRef = useRef<AbortController | null>(null);
   const mergeAbortRef = useRef<AbortController | null>(null);
+  const ghostAbortRef = useRef<AbortController | null>(null);
+  const ghostReqSeqRef = useRef(0);
 
   useGlobalLoadingIndicator("replay-fetch", loading || analyticsLoading || busyGhost);
 
@@ -223,10 +195,91 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     setViewMode(initialViewMode);
   }, [replayId, initialViewMode]);
 
+  // Escape dismisses inspector drawer (QA-06) or merge modal (REPL-26)
+  useEffect(() => {
+    if (!inspectorOpen && !showMergeModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showMergeModal && !busyMerge) {
+        setShowMergeModal(false);
+      } else if (inspectorOpen) {
+        setInspectorOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectorOpen, showMergeModal, busyMerge]);
+
+  const handleExportMatchPdf = async (
+    preset: PdfReportPreset,
+    meta: { label: string; team: string; opp: string; focusTeam: number },
+    format: "pdf" | "png" = "pdf",
+  ) => {
+    setExportingPdf(`${preset}:${format}`);
+    setActionError(null);
+    try {
+      const req = {
+        kind: "match" as const,
+        preset,
+        replayId,
+        focusTeam: meta.focusTeam,
+        focusSide: debriefSide,
+      };
+      if (format === "png") {
+        const res = await downloadDebriefPngChunks(req);
+        setPngChunks(res.chunks);
+        return;
+      }
+      const { blob, filename } = await downloadDebriefPdf({ ...req, format: "pdf" });
+      triggerBlobDownload(blob, filename);
+      pushToast("Downloaded match debrief PDF");
+    } catch (err) {
+      if (err instanceof DebriefPdfUnavailableError) {
+        if (format === "png") {
+          pushToast("PNG export needs local Chromium — opening Save-as-PDF print view instead");
+        }
+        flushSync(() => setPdfPreset(preset));
+        triggerDebriefPdfPrint(
+          buildPdfDocumentTitle({
+            preset,
+            kind: "match",
+            label: meta.label,
+            team: meta.team,
+            opp: meta.opp,
+          }),
+        );
+      } else {
+        setActionError(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}`);
+      }
+    } finally {
+      setExportingPdf(null);
+    }
+  };
+
   const loadReplay = useCallback(async () => {
     loadAbortRef.current?.abort();
+    ghostAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
+
+    // Reset per-replay state cleanly so stale data never bleeds across replay switches (REPL-02)
+    setAnnotations([]);
+    setGhostReplay(null);
+    setGhostReplayId("");
+    setGhostFocusTeam(undefined);
+    setCalibration(null);
+    setUserImageUrl(null);
+    setAnalytics(null);
+    setDebrief(null);
+    setUtilityAnalysis(null);
+    setDebriefSide("us");
+    setShowMergeModal(false);
+    setMergeSecondaryId("");
+    setShowAllStuff(false);
+    setShowAllLoadouts(false);
+    setShowAllFlips(false);
+    setActionError(null);
+    setLoadError(null);
 
     const cachedBundle = await getCachedReplayBundle<
       ReplayDetailResponse,
@@ -244,8 +297,6 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       if (cachedMap) {
         setCalibration(cachedMap.calibration);
         setUserImageUrl(cachedMap.userImageUrl);
-      } else {
-        setCalibration(null);
       }
       if (initialTimeMs <= 0 && (cachedBundle.detail.replay.meta.liveStartMs ?? 0) > 3500) {
         setTimeMs(Math.max(0, (cachedBundle.detail.replay.meta.liveStartMs ?? 0) - 3000));
@@ -257,11 +308,11 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       setLoadStages({ detail: "done", map: "loading", analytics: cachedBundle.analytics ? "done" : "loading" });
       setLoading(false);
     } else {
+      setDetail(null);
       setLoading(true);
       setLoadStages({ detail: "loading", map: "pending", analytics: "loading" });
     }
     setAnalyticsLoading(true);
-    setErrorMsg(null);
 
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(replayId);
     if (authEnabled && activeTeam && isUuid) {
@@ -321,9 +372,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               gunfights?: ReplayAnalyticsResponse["gunfights"];
               rating?: ReplayAnalyticsResponse["rating"];
               mapControl?: ReplayAnalyticsResponse["mapControl"];
-              hardpoint?: ReplayAnalyticsResponse["modeAnalytics"];
-              snd?: ReplayAnalyticsResponse["modeAnalytics"];
-              control?: ReplayAnalyticsResponse["modeAnalytics"];
+              hardpoint?: ReplayAnalyticsResponse["hardpoint"];
+              snd?: ReplayAnalyticsResponse["snd"];
+              control?: ReplayAnalyticsResponse["control"];
               spawnRelay?: ReplayAnalyticsResponse["spawnRelay"];
               coaching?: ReplayAnalyticsResponse["coaching"];
             }
@@ -341,6 +392,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               rating: snap.rating,
               mapControl: snap.mapControl,
               utility: snap.utility,
+              hardpoint: snap.hardpoint ?? undefined,
+              snd: snap.snd ?? undefined,
+              control: snap.control ?? undefined,
               modeAnalytics: snap.hardpoint ?? snap.snd ?? snap.control ?? null,
               spawnRelay: snap.spawnRelay,
               coaching: snap.coaching,
@@ -351,19 +405,34 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         setAnalyticsLoading(false);
         setLoading(false);
 
-        const [mapRes, libRes] = await Promise.all([
+        // Fetch cloud annotations alongside map detail and library list (REPL-02)
+        const [mapRes, libRes, annRes] = await Promise.all([
           fetchMapDetail(det.replay.meta.mapId, { signal: controller.signal }).catch(() => null),
           fetchCloudReplays().catch(() => ({ replays: [] })),
+          fetchAnnotations(replayId, { signal: controller.signal }).catch(() => ({
+            replayId,
+            annotations: [],
+          })),
         ]);
         if (controller.signal.aborted) return;
         setCalibration(mapRes?.calibration ?? null);
         setUserImageUrl(mapRes?.userImageUrl ?? null);
         setLibraryReplays(libRes.replays.filter((r) => r.id !== replayId));
+        setAnnotations(annRes.annotations);
         setLoadStages((prev) => ({ ...prev, map: "done" }));
         return;
       } catch (err) {
         if (isAbortError(err)) return;
-        // Fall through to local SQLite detail endpoint if not found in cloud
+        // Never mask cloud load errors by falling through to local SQLite endpoints (REPL-16)
+        if (!cachedBundle?.detail) {
+          setLoadStages((prev) => ({ ...prev, detail: "error" }));
+          setLoadError(err instanceof Error ? err.message : "Failed to load cloud replay");
+          setLoading(false);
+        } else {
+          setActionError(err instanceof Error ? err.message : "Could not refresh cloud replay");
+        }
+        setAnalyticsLoading(false);
+        return;
       }
     }
 
@@ -431,8 +500,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       if (isAbortError(err)) return;
       if (!cachedBundle?.detail) {
         setLoadStages((prev) => ({ ...prev, detail: "error" }));
-        setErrorMsg(err instanceof Error ? err.message : "Failed to load replay");
+        setLoadError(err instanceof Error ? err.message : "Failed to load replay");
         setLoading(false);
+      } else {
+        setActionError(err instanceof Error ? err.message : "Could not refresh replay");
       }
       setAnalyticsLoading(false);
     }
@@ -440,29 +511,52 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
 
   useEffect(() => {
     loadReplay();
-    return () => loadAbortRef.current?.abort();
+    return () => {
+      loadAbortRef.current?.abort();
+      ghostAbortRef.current?.abort();
+    };
   }, [loadReplay]);
 
   const handleSelectGhost = async (selectedId: string) => {
+    ghostAbortRef.current?.abort();
+    const seq = ++ghostReqSeqRef.current;
     setGhostReplayId(selectedId);
+    setActionError(null);
     if (!selectedId) {
       setGhostReplay(null);
+      setGhostFocusTeam(undefined);
+      setBusyGhost(false);
       return;
     }
+    const controller = new AbortController();
+    ghostAbortRef.current = controller;
     setBusyGhost(true);
     try {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(selectedId);
+      let loadedReplay: MatchReplayV1;
+      let loadedFocusTeam: TeamId | undefined;
       if (authEnabled && activeTeam && isUuid) {
-        const cloud = await fetchCloudReplayInstant(selectedId);
-        setGhostReplay(cloud.replay);
+        const cloud = await fetchCloudReplayInstant(selectedId, controller.signal);
+        loadedReplay = cloud.replay;
+        loadedFocusTeam = cloud.summary.focusTeam;
       } else {
-        const det = await fetchReplayDetail(selectedId);
-        setGhostReplay(det.replay);
+        const det = await fetchReplayDetail(selectedId, { signal: controller.signal });
+        loadedReplay = det.replay;
+        loadedFocusTeam = det.summary.focusTeam;
       }
-    } catch {
+      if (controller.signal.aborted || seq !== ghostReqSeqRef.current) return;
+      setGhostReplay(loadedReplay);
+      setGhostFocusTeam(loadedFocusTeam);
+    } catch (err) {
+      if (isAbortError(err) || seq !== ghostReqSeqRef.current) return;
       setGhostReplay(null);
+      setGhostReplayId("");
+      setGhostFocusTeam(undefined);
+      setActionError(err instanceof Error ? err.message : "Failed to load ghost comparison replay");
     } finally {
-      setBusyGhost(false);
+      if (seq === ghostReqSeqRef.current) {
+        setBusyGhost(false);
+      }
     }
   };
 
@@ -474,9 +568,15 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     label?: string | null;
     color: string;
   }) => {
-    const res = await createAnnotation(replayId, payload);
-    setAnnotations((prev) => [...prev, res.annotation]);
-    return res.annotation;
+    setActionError(null);
+    try {
+      const res = await createAnnotation(replayId, payload);
+      setAnnotations((prev) => [...prev, res.annotation]);
+      return res.annotation;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to save annotation");
+      throw err;
+    }
   };
 
   const handleDeleteAnnotation = async (annotationId: string) => {
@@ -487,8 +587,34 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       tone: "danger",
     });
     if (!ok) return;
-    await deleteAnnotation(replayId, annotationId);
-    setAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
+    setActionError(null);
+    try {
+      await deleteAnnotation(replayId, annotationId);
+      setAnnotations((prev) => prev.filter((a) => a.id !== annotationId));
+      pushToast("Annotation deleted");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete annotation");
+    }
+  };
+
+  const handleClearRoundAnnotations = async (annotationIds: string[]) => {
+    if (annotationIds.length === 0) return;
+    const ok = await confirm({
+      title: "Clear saved round drawings",
+      message: `Delete ${annotationIds.length} saved drawing${annotationIds.length === 1 ? "" : "s"} in the current round?`,
+      confirmLabel: "Clear round",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setActionError(null);
+    try {
+      await Promise.all(annotationIds.map((id) => deleteAnnotation(replayId, id)));
+      const removed = new Set(annotationIds);
+      setAnnotations((prev) => prev.filter((a) => !removed.has(a.id)));
+      pushToast(`Cleared ${annotationIds.length} saved drawing${annotationIds.length === 1 ? "" : "s"}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to clear saved drawings");
+    }
   };
 
   const handleRenameAnnotation = async (ann: AnnotationRecord) => {
@@ -500,17 +626,37 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       confirmLabel: "Save label",
     });
     if (nextLabel === null) return;
-    const res = await updateAnnotation(replayId, ann.id, {
-      label: nextLabel.trim() || null,
-    });
-    setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? res.annotation : a)));
+    setActionError(null);
+    try {
+      const res = await updateAnnotation(replayId, ann.id, {
+        label: nextLabel.trim() || null,
+      });
+      setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? res.annotation : a)));
+      pushToast("Annotation label updated");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to rename annotation");
+    }
   };
 
   const handleSaveNotes = async () => {
     setSavingNotes(true);
+    setActionError(null);
+    const trimmed = notesDraft.trim() || null;
     try {
-      await patchReplay(replayId, { notes: notesDraft.trim() || null });
+      await patchReplay(replayId, { notes: trimmed });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              metaRow: { ...prev.metaRow, notes: trimmed },
+              summary: { ...prev.summary, notes: trimmed },
+            }
+          : prev,
+      );
       invalidateClientCache("replays");
+      pushToast("Match notes saved");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to save match notes");
     } finally {
       setSavingNotes(false);
     }
@@ -522,6 +668,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     const controller = new AbortController();
     mergeAbortRef.current = controller;
     setBusyMerge(true);
+    setActionError(null);
     try {
       const res = await mergeReplayPov(
         replayId,
@@ -541,9 +688,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       if (utRes?.utility) setUtilityAnalysis(utRes.utility);
       invalidateClientCache("all");
       setShowMergeModal(false);
+      pushToast("Secondary POV merged");
     } catch (err) {
       if (!isAbortError(err)) {
-        setErrorMsg(err instanceof Error ? err.message : "Failed to merge POV");
+        setActionError(err instanceof Error ? err.message : "Failed to merge POV");
       }
     } finally {
       mergeAbortRef.current = null;
@@ -556,6 +704,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     const controller = new AbortController();
     mergeAbortRef.current = controller;
     setBusyMerge(true);
+    setActionError(null);
     try {
       const res = await mergeReplayPov(replayId, { file }, { signal: controller.signal });
       setDetail((prev) =>
@@ -571,9 +720,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       if (utRes?.utility) setUtilityAnalysis(utRes.utility);
       invalidateClientCache("all");
       setShowMergeModal(false);
+      pushToast("Teammate POV merged");
     } catch (err) {
       if (!isAbortError(err)) {
-        setErrorMsg(err instanceof Error ? err.message : "Failed to merge POV file");
+        setActionError(err instanceof Error ? err.message : "Failed to merge POV file");
       }
     } finally {
       mergeAbortRef.current = null;
@@ -584,6 +734,13 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   const watchAtTime = (targetMs: number) => {
     setTimeMs(targetMs);
     setViewMode("replay");
+  };
+
+  const jumpFromInspector = (targetMs: number) => {
+    setTimeMs(Math.max(0, targetMs));
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setInspectorOpen(false);
+    }
   };
 
   const playerMap = useMemo(
@@ -796,12 +953,13 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           </div>
 
           <div className="xl:col-span-4 rounded-lg border border-white/10 bg-[#101214] p-4 space-y-3">
-            <div className="grid grid-cols-5 gap-1">
+            <div className={`grid ${isDeveloper ? "grid-cols-6" : "grid-cols-5"} gap-1`}>
               <SkeletonBlock className="h-7 w-full" />
               <SkeletonBlock className="h-7 w-full" />
               <SkeletonBlock className="h-7 w-full" />
               <SkeletonBlock className="h-7 w-full" />
               <SkeletonBlock className="h-7 w-full" />
+              {isDeveloper && <SkeletonBlock className="h-7 w-full" />}
             </div>
             <SkeletonBlock className="h-12 w-full" />
             <SkeletonBlock className="h-12 w-full" />
@@ -813,20 +971,35 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     );
   }
 
-  if (errorMsg || !detail) {
+  if (loadError || !detail) {
     return (
-      <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200 space-y-3">
-        <div>{errorMsg ?? "Replay not found."}</div>
-        {onBackToLibrary && (
-          <button
-            type="button"
-            onClick={onBackToLibrary}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/10 bg-[#101214] text-slate-200 text-xs"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to Matches
-          </button>
-        )}
+      <div className="p-4 sm:p-0">
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-6 text-sm text-rose-200 space-y-4">
+          <div className="space-y-1">
+            <div className="font-semibold text-rose-100">Unable to load replay</div>
+            <div className="text-xs text-rose-200/90">{loadError ?? "Replay not found."}</div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadReplay()}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 text-xs font-medium"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+            {onBackToLibrary && (
+              <button
+                type="button"
+                onClick={onBackToLibrary}
+                className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-white/10 bg-[#101214] text-slate-200 hover:text-white text-xs font-medium"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back to Matches
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -837,10 +1010,26 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       ?.team ?? 0;
   const usTeam: TeamId = summary.focusTeam ?? povFallbackTeam;
   const oppTeam: TeamId = usTeam === 0 ? 1 : 0;
+  const usTeamLabel = debrief?.focusTeamLabel ?? activeTeam?.name ?? "Us";
+  const oppTeamLabel = debrief?.opponentTeamLabel ?? "Opponent";
   const switcherReplays = [
     summary,
     ...libraryReplays.filter((r) => r.id !== summary.id),
   ].sort((a, b) => (b.recordedAt ?? 0) - (a.recordedAt ?? 0));
+
+  const formatReplayOptionScore = (r: ReplaySummary) => {
+    const rPov =
+      r.players?.find(
+        (p) => !p.isSpectator && (r.povPlayerIds?.includes(p.id) || p.isPov),
+      )?.team ?? 0;
+    const rUs = r.focusTeam ?? rPov;
+    const rOpp = rUs === 0 ? 1 : 0;
+    return `${r.finalScore[rUs] ?? 0}–${r.finalScore[rOpp] ?? 0}`;
+  };
+
+  const compatibleComparisonReplays = libraryReplays.filter(
+    (r) => r.mapId === replay.meta.mapId && r.mode === replay.meta.mode,
+  );
 
   const isReplayMode = viewMode === "replay";
 
@@ -849,7 +1038,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       <button
         type="button"
         onClick={() => setViewMode("analysis")}
-        className="w-full h-9 inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/12 bg-raised text-xs font-medium text-bone"
+        className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/12 bg-raised text-xs font-medium text-bone"
       >
         <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
         Switch to Match Analysis &amp; Debrief
@@ -866,20 +1055,13 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 onSelectReplay(e.target.value);
               }
             }}
-            className="w-full h-9 rounded-[6px] border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
+            className="w-full min-h-[44px] rounded-[6px] border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
           >
-            {switcherReplays.map((r) => {
-              const rPov = r.players?.find(
-                (p) => !p.isSpectator && (r.povPlayerIds?.includes(p.id) || p.isPov),
-              )?.team ?? 0;
-              const rUs = r.focusTeam ?? rPov;
-              const rOpp = rUs === 0 ? 1 : 0;
-              return (
-                <option key={r.id} value={r.id}>
-                  {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatModeLabel(r.mode)} · {r.finalScore[rUs] ?? 0}–{r.finalScore[rOpp] ?? 0}
-                </option>
-              );
-            })}
+            {switcherReplays.map((r) => (
+              <option key={r.id} value={r.id}>
+                {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatModeLabel(r.mode)} · {formatReplayOptionScore(r)}
+              </option>
+            ))}
           </PrismSelect>
         </label>
       )}
@@ -889,17 +1071,15 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           aria-label="Ghost comparison match (mobile)"
           sheetTitle="Ghost overlay match"
           value={ghostReplayId}
-          onChange={(e) => handleSelectGhost(e.target.value)}
-          className="w-full h-9 rounded-[6px] border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
+          onChange={(e) => void handleSelectGhost(e.target.value)}
+          className="w-full min-h-[44px] rounded-[6px] border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
         >
           <option value="">Ghost: None</option>
-          {libraryReplays
-            .filter((r) => r.mapId === replay.meta.mapId)
-            .map((r) => (
-              <option key={r.id} value={r.id}>
-                {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({r.finalScore[0]}–{r.finalScore[1]})
-              </option>
-            ))}
+          {compatibleComparisonReplays.map((r) => (
+            <option key={r.id} value={r.id}>
+              {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({formatReplayOptionScore(r)})
+            </option>
+          ))}
         </PrismSelect>
       </label>
     </>
@@ -909,7 +1089,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     <div
       className={
         isReplayMode
-          ? "flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:block lg:overflow-visible lg:space-y-4"
+          ? "flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:h-[calc(100dvh-2.5rem)] lg:space-y-2"
           : "space-y-4"
       }
     >
@@ -927,212 +1107,233 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       {/* Mobile (<lg) single consolidated safe-area Replay bar (owns top chrome on phones) */}
       {isReplayMode && (
         <div className="no-print lg:hidden shrink-0 bg-[#101214] border-b border-white/[0.08] prism-safe-top">
-        <div className="flex items-center justify-between gap-2 px-2.5 h-11 replay-landscape-bar">
-          <div className="flex items-center gap-2 min-w-0">
-            {onBackToLibrary && (
+          <div className="flex items-center justify-between gap-2 px-2.5 min-h-[44px] py-1 replay-landscape-bar">
+            <div className="flex items-center gap-2 min-w-0">
+              {onBackToLibrary && (
+                <button
+                  type="button"
+                  onClick={onBackToLibrary}
+                  aria-label="Back to matches"
+                  className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[6px] border border-white/10 bg-[#08090a] text-ink-2 hover:text-bone shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
+              <div className="min-w-0 flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-bone truncate">
+                  {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}
+                </span>
+                <span className="text-[11px] font-mono text-ink-3 shrink-0">
+                  {formatModeLabel(replay.meta.mode)}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={onBackToLibrary}
-                aria-label="Back to matches"
-                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[6px] border border-white/10 bg-[#08090a] text-ink-2 hover:text-bone shrink-0"
+                data-testid="mobile-enter-fullscreen-btn"
+                onClick={() => setFsRequestNonce((n) => n + 1)}
+                aria-label="Enter fullscreen spectator mode"
+                title="Fullscreen Horizontal Spectator Mode"
+                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-[6px] border border-prism/40 bg-prism/12 text-prism"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <Maximize2 className="w-4 h-4" />
               </button>
-            )}
-            <div className="min-w-0 flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-bone truncate">
-                {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}
-              </span>
-              <span className="text-[11px] font-mono text-ink-3 shrink-0">
-                {formatModeLabel(replay.meta.mode)}
-              </span>
+              <button
+                type="button"
+                onClick={() => setViewMode("analysis")}
+                aria-label="Open match analysis"
+                className="inline-flex items-center gap-1 min-h-[44px] px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] text-[11px] font-medium text-ink-2"
+              >
+                <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
+                <span>Stats</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-toggle-inspector-btn"
+                onClick={() => setInspectorOpen((o) => !o)}
+                aria-label="Toggle match inspector"
+                className={`inline-flex items-center gap-1 min-h-[44px] px-2.5 rounded-[6px] border text-[11px] font-medium ${
+                  inspectorOpen
+                    ? "border-prism/60 bg-prism/15 text-prism-hi"
+                    : "border-white/10 bg-[#08090a] text-bone"
+                }`}
+              >
+                <PanelRightOpen className="w-3.5 h-3.5 text-prism" />
+                <span>Info</span>
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-testid="mobile-enter-fullscreen-btn"
-              onClick={() => setFsRequestNonce((n) => n + 1)}
-              aria-label="Enter fullscreen spectator mode"
-              title="Fullscreen Horizontal Spectator Mode"
-              className="inline-flex items-center justify-center h-9 w-9 rounded-[6px] border border-prism/40 bg-prism/12 text-prism"
-            >
-              <Maximize2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("analysis")}
-              aria-label="Open match analysis"
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] text-[11px] font-medium text-ink-2"
-            >
-              <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
-              <span>Stats</span>
-            </button>
-            <button
-              type="button"
-              data-testid="mobile-toggle-inspector-btn"
-              onClick={() => setInspectorOpen((o) => !o)}
-              aria-label="Toggle match inspector"
-              className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-[6px] border text-[11px] font-medium ${
-                inspectorOpen
-                  ? "border-prism/60 bg-prism/15 text-prism-hi"
-                  : "border-white/10 bg-[#08090a] text-bone"
-              }`}
-            >
-              <PanelRightOpen className="w-3.5 h-3.5 text-prism" />
-              <span>Info</span>
-            </button>
-          </div>
         </div>
+      )}
+
+      {/* Non-fatal action error banner (REPL-01: keeps viewer and playback session intact) */}
+      {actionError && (
+        <div className="no-print shrink-0 px-2.5 lg:px-0">
+          <InlineErrorBanner
+            message={actionError}
+            onDismiss={() => setActionError(null)}
+          />
         </div>
       )}
 
       {/* Quiet Top Bar + [2D Replay | Match Analysis] Toggle (Desktop lg+, or mobile Analysis mode) */}
       <div
-        className={`no-print ${
-          isReplayMode ? "hidden lg:flex" : "flex"
-        } flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-[#101214] px-4 py-2.5`}
+        className={`no-print shrink-0 ${
+          isReplayMode ? "hidden lg:flex" : "flex flex-col md:flex-row"
+        } flex-wrap md:items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#101214] px-3.5 py-2`}
       >
-        <div className="flex items-center gap-3">
-          {onBackToLibrary && (
-            <button
-              type="button"
-              onClick={onBackToLibrary}
-              className="no-print inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-white/10 bg-[#08090a] text-xs text-slate-300 hover:text-white"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Matches
-            </button>
-          )}
-          <div>
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <h1 className="text-sm font-semibold text-slate-100">
-                {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}
-              </h1>
-              <span className="px-1.5 py-0.5 rounded bg-white/5 text-[11px] text-slate-300">
-                {formatModeLabel(replay.meta.mode)}
-              </span>
-              {replay.meta.roomType === "ranked" ? (
-                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-mono text-[10px] uppercase text-amber-300">
-                  RANKED
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 min-w-0">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            {onBackToLibrary && (
+              <button
+                type="button"
+                onClick={onBackToLibrary}
+                className="no-print min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-white/10 bg-[#08090a] text-xs text-slate-300 hover:text-white shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Matches
+              </button>
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h1 className="text-sm font-semibold text-slate-100 whitespace-nowrap">
+                  {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}
+                </h1>
+                <span className="px-1.5 py-0.5 rounded bg-white/5 text-[11px] text-slate-300 whitespace-nowrap">
+                  {formatModeLabel(replay.meta.mode)}
                 </span>
-              ) : replay.meta.roomType === "custom" ? (
-                <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/30 font-mono text-[10px] uppercase text-prism-soft">
-                  CUSTOM ROOM
-                </span>
-              ) : null}
-              {(summary.qualityFlags ?? []).map((f) => (
-                <span
-                  key={f}
-                  className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[10px] uppercase text-amber-200"
-                >
-                  {f.replace(/_/g, " ")}
-                </span>
-              ))}
-              {summary.flagOverride === "keep" && (
-                <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[10px] uppercase text-prism-hi">
-                  KEPT
-                </span>
-              )}
-              {summary.isFlagged &&
-                (!authEnabled ||
-                  Boolean(profile?.isPlatformAdmin) ||
-                  activeTeam?.role === "captain" ||
-                  activeTeam?.role === "coach") && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await patchReplay(replayId, { flagOverride: "keep" });
-                      invalidateClientCache("all");
-                      setDetail((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              summary: { ...prev.summary, flagOverride: "keep", isFlagged: false },
-                              metaRow: { ...prev.metaRow, flagOverride: "keep", isFlagged: false },
-                            }
-                          : prev,
-                      );
-                    }}
-                    className="px-2 py-0.5 rounded border border-prism/40 bg-prism/15 hover:bg-prism/25 text-[10px] font-medium text-prism-hi"
-                  >
-                    Keep as Scrim
-                  </button>
-                )}
-              <span className="font-mono text-xs tabular-nums text-slate-400">
-                <span className="text-prism font-semibold">{replay.meta.finalScore[usTeam]}</span>–
-                <span className="text-rose-400 font-semibold">{replay.meta.finalScore[oppTeam]}</span>
-              </span>
-              {(() => {
-                const povDisplayCount =
-                  authEnabled && activeTeam ? povs.length : povs.length > 0 ? povs.length + 1 : 0;
-                if (povDisplayCount < 2 && !(povs.length > 0 && povs.some((p) => p.uploadedByName))) {
-                  return null;
-                }
-                const tooltip = povs
-                  .map(
-                    (p, idx) =>
-                      `POV ${idx + 1}: ${p.filename ?? p.sha256.slice(0, 8)}${p.uploadedByName ? ` (by ${p.uploadedByName})` : ""}`,
-                  )
-                  .join("\n");
-                return (
-                  <span
-                    className="px-1.5 py-0.5 rounded bg-prism/15 text-[10px] font-mono text-prism-soft cursor-help"
-                    title={tooltip || undefined}
-                  >
-                    {povDisplayCount} POV{povDisplayCount === 1 ? "" : "s"}
+                {replay.meta.roomType === "ranked" ? (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 font-mono text-[10px] uppercase text-amber-300 whitespace-nowrap">
+                    RANKED
                   </span>
-                );
-              })()}
-            </div>
-            <div className="text-[11px] text-slate-400" title={summary.filename}>
-              {replay.meta.recordedAt
-                ? new Date(replay.meta.recordedAt).toLocaleString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "Scrim Replay"}{" "}
-              · {replay.players.filter((p) => !p.isSpectator).length} players
-              {summary.uploadedByName ? ` · Imported by ${summary.uploadedByName}` : ""}
+                ) : replay.meta.roomType === "custom" ? (
+                  <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/30 font-mono text-[10px] uppercase text-prism-soft whitespace-nowrap">
+                    CUSTOM ROOM
+                  </span>
+                ) : null}
+                {(summary.qualityFlags ?? []).map((f) => (
+                  <span
+                    key={f}
+                    className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[10px] uppercase text-amber-200 whitespace-nowrap"
+                  >
+                    {f.replace(/_/g, " ")}
+                  </span>
+                ))}
+                {summary.flagOverride === "keep" && (
+                  <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[10px] uppercase text-prism-hi whitespace-nowrap">
+                    KEPT
+                  </span>
+                )}
+                {summary.isFlagged &&
+                  (!authEnabled ||
+                    Boolean(profile?.isPlatformAdmin) ||
+                    activeTeam?.role === "captain" ||
+                    activeTeam?.role === "coach") && (
+                    <button
+                      type="button"
+                      disabled={keepingScrim}
+                      onClick={async () => {
+                        setKeepingScrim(true);
+                        setActionError(null);
+                        try {
+                          await patchReplay(replayId, { flagOverride: "keep" });
+                          invalidateClientCache("all");
+                          setDetail((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  summary: { ...prev.summary, flagOverride: "keep", isFlagged: false },
+                                  metaRow: { ...prev.metaRow, flagOverride: "keep", isFlagged: false },
+                                }
+                              : prev,
+                          );
+                          pushToast("Match marked as kept scrim");
+                        } catch (err) {
+                          setActionError(
+                            err instanceof Error ? err.message : "Failed to update match flag",
+                          );
+                        } finally {
+                          setKeepingScrim(false);
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded border border-prism/40 bg-prism/15 hover:bg-prism/25 disabled:opacity-50 text-[10px] font-medium text-prism-hi whitespace-nowrap"
+                    >
+                      {keepingScrim ? "Saving..." : "Keep as Scrim"}
+                    </button>
+                  )}
+                <span className="font-mono text-xs tabular-nums text-slate-400 whitespace-nowrap">
+                  <span className="text-prism font-semibold">{replay.meta.finalScore[usTeam]}</span>–
+                  <span className="text-rose-400 font-semibold">{replay.meta.finalScore[oppTeam]}</span>
+                </span>
+                {(() => {
+                  const povDisplayCount = Math.max(
+                    povs.length,
+                    replay.meta.povPlayerIds.length,
+                  );
+                  if (povDisplayCount < 2 && !(povs.length > 0 && povs.some((p) => p.uploadedByName))) {
+                    return null;
+                  }
+                  const tooltip = povs
+                    .map(
+                      (p, idx) =>
+                        `POV ${idx + 1}: ${p.filename ?? p.sha256.slice(0, 8)}${p.uploadedByName ? ` (by ${p.uploadedByName})` : ""}`,
+                    )
+                    .join("\n");
+                  return (
+                    <span
+                      className="px-1.5 py-0.5 rounded bg-prism/15 text-[10px] font-mono text-prism-soft cursor-help whitespace-nowrap"
+                      title={tooltip || undefined}
+                    >
+                      {povDisplayCount} POV{povDisplayCount === 1 ? "" : "s"}
+                    </span>
+                  );
+                })()}
+              </div>
+              <div className="text-[11px] text-slate-400 truncate" title={summary.filename}>
+                {replay.meta.recordedAt
+                  ? new Date(replay.meta.recordedAt).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "Scrim Replay"}{" "}
+                · {replay.players.filter((p) => !p.isSpectator).length} players
+                {summary.uploadedByName ? ` · Imported by ${summary.uploadedByName}` : ""}
+              </div>
             </div>
           </div>
           {onSelectReplay && switcherReplays.length > 0 && (
-            <PrismSelect
-              aria-label="Switch match"
-              value={replayId}
-              onChange={(e) => {
-                if (e.target.value && e.target.value !== replayId) {
-                  onSelectReplay(e.target.value);
-                }
-              }}
-              className="no-print rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 text-xs text-slate-200 w-full sm:w-auto sm:max-w-[270px]"
-              title="Switch directly to another match"
-            >
-              {switcherReplays.map((r) => {
-                const rPov = r.players?.find(
-                  (p) => !p.isSpectator && (r.povPlayerIds?.includes(p.id) || p.isPov),
-                )?.team ?? 0;
-                const rUs = r.focusTeam ?? rPov;
-                const rOpp = rUs === 0 ? 1 : 0;
-                const sU = r.finalScore[rUs] ?? 0;
-                const sO = r.finalScore[rOpp] ?? 0;
-                const dt = r.recordedAt
-                  ? new Date(r.recordedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-                  : "";
-                return (
-                  <option key={r.id} value={r.id}>
-                    {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatModeLabel(r.mode)} · {sU}–{sO}
-                    {r.roomType ? ` (${r.roomType}${dt ? ` · ${dt}` : ""})` : dt ? ` (${dt})` : ""}
-                  </option>
-                );
-              })}
-            </PrismSelect>
+            <div className="w-full min-w-0 sm:w-auto sm:max-w-[270px]">
+              <PrismSelect
+                aria-label="Switch match"
+                value={replayId}
+                onChange={(e) => {
+                  if (e.target.value && e.target.value !== replayId) {
+                    onSelectReplay(e.target.value);
+                  }
+                }}
+                className="no-print w-full min-w-0 min-h-[44px] sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 text-xs text-slate-200"
+                title="Switch directly to another match"
+              >
+                {switcherReplays.map((r) => {
+                  const dt = r.recordedAt
+                    ? new Date(r.recordedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+                    : "";
+                  return (
+                    <option key={r.id} value={r.id}>
+                      {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatModeLabel(r.mode)} · {formatReplayOptionScore(r)}
+                      {r.roomType ? ` (${r.roomType}${dt ? ` · ${dt}` : ""})` : dt ? ` (${dt})` : ""}
+                    </option>
+                  );
+                })}
+              </PrismSelect>
+            </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 no-print">
+        <div className="flex flex-wrap items-center gap-2.5 no-print">
           {analyticsLoading && <UpdatingBadge label="Hydrating analytics..." />}
           {busyGhost && <UpdatingBadge label="Loading ghost..." />}
           {/* Segmented View Toggle */}
@@ -1140,7 +1341,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("replay")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
+              className={`min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
                 viewMode === "replay"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
@@ -1152,7 +1353,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("analysis")}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
+              className={`min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
                 viewMode === "analysis"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
@@ -1169,17 +1370,15 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               <PrismSelect
                 aria-label="Ghost comparison match"
                 value={ghostReplayId}
-                onChange={(e) => handleSelectGhost(e.target.value)}
+                onChange={(e) => void handleSelectGhost(e.target.value)}
                 className="rounded border border-white/10 bg-[#08090a] px-2 py-1 text-slate-200 max-w-[180px]"
               >
                 <option value="">Ghost: None</option>
-                {libraryReplays
-                  .filter((r) => r.mapId === replay.meta.mapId)
-                  .map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({r.finalScore[0]}–{r.finalScore[1]})
-                    </option>
-                  ))}
+                {compatibleComparisonReplays.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({formatReplayOptionScore(r)})
+                  </option>
+                ))}
               </PrismSelect>
             </div>
           )}
@@ -1221,238 +1420,278 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         />
       )}
 
-      {/* + POV Merge Drawer */}
+      {/* + POV Merge Dialog */}
       {showMergeModal && (
-        <div className="rounded-lg border border-prism/40 bg-[#101214] p-4 space-y-3 text-xs">
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-slate-100">Merge Secondary POV Recording</h3>
-            <button type="button" onClick={() => setShowMergeModal(false)} className="text-slate-400 hover:text-white">
-              Close
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              <PrismSelect
-                aria-label="Select library replay to merge"
-                value={mergeSecondaryId}
-                onChange={(e) => setMergeSecondaryId(e.target.value)}
-                className="flex-1 rounded border border-white/10 bg-[#08090a] px-2 py-1.5 text-slate-200"
-              >
-                <option value="">Pick existing library replay...</option>
-                {libraryReplays.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {r.finalScore[0]}–{r.finalScore[1]}
-                  </option>
-                ))}
-              </PrismSelect>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="merge-pov-dialog-title"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-[2px] p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busyMerge) setShowMergeModal(false);
+          }}
+        >
+          <div className="w-full sm:max-w-xl rounded-t-[14px] sm:rounded-lg border border-prism/40 bg-[#101214] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 space-y-3 text-xs shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="merge-pov-dialog-title" className="font-semibold text-slate-100">
+                Merge Secondary POV Recording
+              </h3>
               <button
                 type="button"
-                disabled={busyMerge || !mergeSecondaryId}
-                onClick={handleMergeById}
-                className="px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold disabled:opacity-50"
+                disabled={busyMerge}
+                onClick={() => setShowMergeModal(false)}
+                aria-label="Close merge POV dialog"
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded p-1 text-slate-400 hover:text-white disabled:opacity-40"
               >
-                Merge
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <label className="flex items-center justify-center gap-2 rounded border border-dashed border-white/15 bg-[#08090a] px-3 py-1.5 cursor-pointer hover:border-prism/50">
-              <Upload className="w-3.5 h-3.5 text-prism" />
-              <span className="text-slate-300">Or upload teammate .bin</span>
-              <input
-                type="file"
-                accept=".bin,application/octet-stream"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleMergeFile(f);
-                }}
-              />
-            </label>
+            <p className="text-[11px] text-slate-400">
+              Select another {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}{" "}
+              ({formatModeLabel(replay.meta.mode)}) match or upload a teammate&apos;s `.bin` from the same game.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <PrismSelect
+                  aria-label="Select library replay to merge"
+                  value={mergeSecondaryId}
+                  onChange={(e) => setMergeSecondaryId(e.target.value)}
+                  className="flex-1 min-w-0 min-h-[44px] sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2 py-1.5 text-slate-200"
+                >
+                  <option value="">
+                    {compatibleComparisonReplays.length > 0
+                      ? "Pick matching map/mode replay..."
+                      : "No other matching map/mode replays"}
+                  </option>
+                  {compatibleComparisonReplays.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatReplayOptionScore(r)}
+                    </option>
+                  ))}
+                </PrismSelect>
+                <button
+                  type="button"
+                  disabled={busyMerge || !mergeSecondaryId}
+                  onClick={() => void handleMergeById()}
+                  className="min-h-[44px] sm:min-h-0 px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold disabled:opacity-50"
+                >
+                  Merge
+                </button>
+              </div>
+              <label className="min-h-[44px] sm:min-h-0 flex items-center justify-center gap-2 rounded border border-dashed border-white/15 bg-[#08090a] px-3 py-1.5 cursor-pointer hover:border-prism/50">
+                <Upload className="w-3.5 h-3.5 text-prism" />
+                <span className="text-slate-300">Or upload teammate .bin</span>
+                <input
+                  type="file"
+                  accept=".bin,application/octet-stream"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleMergeFile(f);
+                  }}
+                />
+              </label>
+            </div>
           </div>
         </div>
       )}
 
       {/* VIEW 1: FULL-WIDTH BROADCAST HUD + COLLAPSIBLE INSPECTOR DRAWER */}
       {viewMode === "replay" && (
-        <div className="relative flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:block lg:overflow-visible lg:space-y-2.5 max-w-full lg:overflow-x-clip">
+        <div className="relative flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:space-y-2 max-w-full lg:overflow-x-clip">
           {liveBroadcastHud && broadcastIndex && (
-            <BroadcastTopBar
-              snapshots={broadcastSnapshots}
-              orderedPlayers={orderedBroadcastPlayers}
-              liveHud={liveBroadcastHud}
-              timeMs={timeMs}
-              liveStartMs={replay.meta.liveStartMs ?? 0}
-              targetScore={broadcastIndex.matchTargetScore}
-              modeLabel={formatModeLabel(replay.meta.mode)}
-              usTeam={usTeam}
-              swapTeams={swapTeams}
-              selectedPlayerId={selectedPlayerId}
-              onSelectPlayer={(pid) => setSelectedPlayerId(pid)}
-            />
+            <div className="shrink-0">
+              <BroadcastTopBar
+                snapshots={broadcastSnapshots}
+                orderedPlayers={orderedBroadcastPlayers}
+                liveHud={liveBroadcastHud}
+                timeMs={timeMs}
+                liveStartMs={replay.meta.liveStartMs ?? 0}
+                targetScore={broadcastIndex.matchTargetScore}
+                modeLabel={formatModeLabel(replay.meta.mode)}
+                usTeam={usTeam}
+                swapTeams={swapTeams}
+                selectedPlayerId={selectedPlayerId}
+                onSelectPlayer={(pid) => setSelectedPlayerId(pid)}
+                usLabel={usTeamLabel}
+                oppLabel={oppTeamLabel}
+              />
+            </div>
           )}
 
           <div
             className={
               inspectorOpen
-                ? "flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_430px] gap-0 lg:gap-3 lg:items-start"
-                : "flex-1 min-h-0 flex flex-col lg:block w-full"
+                ? "flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_430px] gap-0 lg:gap-3 lg:items-stretch"
+                : "flex-1 min-h-0 flex flex-col w-full"
             }
           >
-            <div className="min-w-0 w-full flex-1 min-h-0 flex flex-col lg:block">
+            <div className="min-w-0 w-full flex-1 min-h-0 flex flex-col">
               <ReplayCanvas
+                replayId={replayId}
                 fillMobileViewport
                 mobileOverflowSlot={mobileReplayOverflow}
                 orderedBroadcastPlayers={orderedBroadcastPlayers}
                 liveHudOverride={liveBroadcastHud}
                 targetScore={broadcastIndex?.matchTargetScore ?? 250}
                 modeLabel={formatModeLabel(replay.meta.mode)}
+                usTeamName={usTeamLabel}
+                oppTeamName={oppTeamLabel}
+                usLogoUrl={activeTeam?.logoUrl ?? null}
                 fullscreenRequestNonce={fsRequestNonce}
                 replay={replay}
-              ghostReplay={ghostReplay}
-              calibration={calibration}
-              userImageUrl={userImageUrl}
-              annotations={annotations}
-              rotations={analytics?.hardpoint?.rotations}
-              utilityEvents={utilityAnalysis?.events}
-              timeMs={timeMs}
-              onTimeChange={setTimeMs}
-              focusTeam={usTeam}
-              focusedPlayerId={followedPlayerId}
-              onFocusPlayerChange={setFollowedPlayerId}
-              selectedPlayerId={selectedPlayerId}
-              selectedDisplaySlot={
-                selectedPlayerId
-                  ? orderedBroadcastPlayers.slotByPlayerId.get(selectedPlayerId)
-                  : undefined
-              }
-              onSelectPlayer={setSelectedPlayerId}
-              broadcastSnapshots={broadcastSnapshots}
-              hideInternalScoreboard={Boolean(liveBroadcastHud && broadcastIndex)}
-              swapTeams={swapTeams}
-              onSwapTeamsChange={setSwapTeams}
-              gunfightStatsByPlayer={gunfightStatsByPlayer}
-              onCreateAnnotation={handleCreateAnnotation}
-              onDeleteAnnotation={handleDeleteAnnotation}
-              onCalibrationSaved={(cal, imgUrl) => {
-                setCalibration(cal);
-                if (imgUrl) setUserImageUrl(imgUrl);
-                if (replay?.meta?.mapId) {
-                  setMemoryCache(`map-detail:${replay.meta.mapId}`, {
-                    calibration: cal,
-                    userImageUrl: imgUrl ?? userImageUrl,
-                  });
+                ghostReplay={ghostReplay}
+                ghostFocusTeam={ghostFocusTeam}
+                calibration={calibration}
+                userImageUrl={userImageUrl}
+                annotations={annotations}
+                rotations={analytics?.hardpoint?.rotations}
+                utilityEvents={utilityAnalysis?.events}
+                timeMs={timeMs}
+                onTimeChange={setTimeMs}
+                focusTeam={usTeam}
+                focusedPlayerId={followedPlayerId}
+                onFocusPlayerChange={setFollowedPlayerId}
+                selectedPlayerId={selectedPlayerId}
+                selectedDisplaySlot={
+                  selectedPlayerId
+                    ? orderedBroadcastPlayers.slotByPlayerId.get(selectedPlayerId)
+                    : undefined
                 }
-              }}
-              onOpenCalibrator={isDeveloper ? () => setShowCalibrator((v) => !v) : undefined}
-              allowMapAlign={isDeveloper}
-              onOpenMergePov={() => setShowMergeModal((v) => !v)}
-            />
-
-            {/* Collapsible GSN Map Control Strip (Desktop lg+) */}
-            {analytics?.mapControl?.hasAxis && (
-              <div className="hidden lg:block mt-2 rounded-lg border border-white/10 bg-[#101214] overflow-hidden text-xs">
-                <button
-                  type="button"
-                  onClick={() => setMapControlOpen((o) => !o)}
-                  className="w-full px-3.5 py-2 flex items-center justify-between hover:bg-white/[0.03] transition-colors"
-                >
-                  <div className="flex items-center gap-3 font-mono">
-                    <span className="text-[11px] text-[#a0a6b2]">
-                      {mapControlOpen ? "▼" : "▶"} Map Control
-                    </span>
-                    <span className="text-prism font-semibold tabular-nums">
-                      Us {analytics.mapControl.teamSharePct[usTeam]}%
-                    </span>
-                    <span className="text-slate-500">vs</span>
-                    <span className="text-rose-400 font-semibold tabular-nums">
-                      Opp {analytics.mapControl.teamSharePct[oppTeam]}%
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                    &gt;50% Hold: {Math.round(analytics.mapControl.majorityHoldMs[usTeam] / 1000)}s vs {Math.round(analytics.mapControl.majorityHoldMs[oppTeam] / 1000)}s
-                  </span>
-                </button>
-                {mapControlOpen && (
-                  <div className="px-3.5 pb-3 pt-1 border-t border-white/10 grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {analytics.mapControl.thirds.map((th) => {
-                      const usPct = usTeam === 0 ? th.team0ControlPct : th.team1ControlPct;
-                      const oppPct = usTeam === 0 ? th.team1ControlPct : th.team0ControlPct;
-                      const usAlive = usTeam === 0 ? th.team0AvgAlive : th.team1AvgAlive;
-                      const oppAlive = usTeam === 0 ? th.team1AvgAlive : th.team0AvgAlive;
-                      return (
-                        <div key={th.zone} className="rounded border border-white/10 bg-[#08090a] p-2.5 space-y-1 font-mono">
-                          <div className="flex justify-between text-[11px]">
-                            <span className="text-slate-300 font-sans font-medium">{th.label}</span>
-                            <span className="text-slate-400">
-                              <span className="text-prism">{usPct}%</span> / <span className="text-rose-400">{oppPct}%</span>
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full rounded bg-slate-800 overflow-hidden flex">
-                            <div className="bg-prism" style={{ width: `${usPct}%` }} />
-                            <div className="bg-rose-400" style={{ width: `${oppPct}%` }} />
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            Avg alive: {usAlive} vs {oppAlive}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Expanded Side-by-Side Inspector Panel (Desktop lg+) / Slide-up Bottom Sheet (Mobile <lg) */}
-          {inspectorOpen && (
-            <>
-              <div
-                aria-hidden="true"
-                onClick={() => setInspectorOpen(false)}
-                className="fixed inset-0 z-[64] bg-black/60 backdrop-blur-[2px] lg:hidden"
+                onSelectPlayer={setSelectedPlayerId}
+                broadcastSnapshots={broadcastSnapshots}
+                hideInternalScoreboard={Boolean(liveBroadcastHud && broadcastIndex)}
+                swapTeams={swapTeams}
+                onSwapTeamsChange={setSwapTeams}
+                gunfightStatsByPlayer={gunfightStatsByPlayer}
+                onCreateAnnotation={handleCreateAnnotation}
+                onDeleteAnnotation={handleDeleteAnnotation}
+                onClearRoundAnnotations={handleClearRoundAnnotations}
+                onCalibrationSaved={(cal, imgUrl) => {
+                  setCalibration(cal);
+                  if (imgUrl) setUserImageUrl(imgUrl);
+                  if (replay?.meta?.mapId) {
+                    setMemoryCache(`map-detail:${replay.meta.mapId}`, {
+                      calibration: cal,
+                      userImageUrl: imgUrl ?? userImageUrl,
+                    });
+                  }
+                }}
+                onOpenCalibrator={isDeveloper ? () => setShowCalibrator((v) => !v) : undefined}
+                allowMapAlign={isDeveloper}
+                showDeveloperInfo={isDeveloper}
+                onOpenMergePov={() => setShowMergeModal((v) => !v)}
               />
-              <aside
-                data-testid="replay-inspector-drawer"
-                className="fixed inset-x-0 bottom-0 z-[65] h-[78dvh] rounded-t-[14px] border-t border-x border-white/15 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:inset-auto lg:z-auto lg:w-full lg:rounded-lg lg:border lg:h-[clamp(480px,calc(100vh-205px),760px)] lg:pb-0 bg-[#101214] overflow-hidden flex flex-col shadow-2xl"
-              >
-              <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/10 bg-[#08090a]">
-                <span className="text-[11px] font-medium text-[#f4f5f7]">
-                  Match Inspector
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setInspectorOpen(false)}
-                  aria-label="Close inspector drawer"
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/5"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className={`grid ${isDeveloper ? "grid-cols-6" : "grid-cols-5"} border-b border-white/10 bg-[#08090a] text-[11px] font-medium`}>
-              {(
-                [
-                  ["players", "Players", Users],
-                  ["kills", "Kills", Crosshair],
-                  ["zones", "Zones", Shield],
-                  ["stuff", "Stuff", Flame],
-                  ["notes", "Notes", FileText],
-                  ...(isDeveloper ? [["forensics", "Bin", Cpu] as const] : []),
-                ] as const
-              ).map(([tabId, label, Icon]) => (
-                <button
-                  key={tabId}
-                  type="button"
-                  onClick={() => setActiveTab(tabId)}
-                  className={`py-2.5 px-1 inline-flex items-center justify-center gap-1 border-b-2 transition-colors ${
-                    activeTab === tabId
-                      ? "border-prism text-white bg-[#101214]"
-                      : "border-transparent text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  <Icon className="w-3 h-3" />
-                  <span>{label}</span>
-                </button>
-              ))}
+
+              {/* Collapsible GSN Map Control Strip (Desktop lg+) */}
+              {analytics?.mapControl?.hasAxis && (
+                <div className="hidden lg:block shrink-0 mt-1.5 rounded-lg border border-white/10 bg-[#101214] overflow-hidden text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMapControlOpen((o) => !o)}
+                    className="w-full px-3.5 py-1.5 flex items-center justify-between hover:bg-white/[0.03] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 font-mono">
+                      <span className="text-[11px] text-[#a0a6b2]">
+                        {mapControlOpen ? "▼" : "▶"} Map Control
+                      </span>
+                      <span className="text-prism font-semibold tabular-nums">
+                        Us {analytics.mapControl.teamSharePct[usTeam]}%
+                      </span>
+                      <span className="text-slate-500">vs</span>
+                      <span className="text-rose-400 font-semibold tabular-nums">
+                        Opp {analytics.mapControl.teamSharePct[oppTeam]}%
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      &gt;50% Hold: {Math.round(analytics.mapControl.majorityHoldMs[usTeam] / 1000)}s vs {Math.round(analytics.mapControl.majorityHoldMs[oppTeam] / 1000)}s
+                    </span>
+                  </button>
+                  {mapControlOpen && (
+                    <div className="px-3.5 pb-3 pt-1 border-t border-white/10 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                      {analytics.mapControl.thirds.map((th) => {
+                        const usPct = usTeam === 0 ? th.team0ControlPct : th.team1ControlPct;
+                        const oppPct = usTeam === 0 ? th.team1ControlPct : th.team0ControlPct;
+                        const usAlive = usTeam === 0 ? th.team0AvgAlive : th.team1AvgAlive;
+                        const oppAlive = usTeam === 0 ? th.team1AvgAlive : th.team0AvgAlive;
+                        return (
+                          <div key={th.zone} className="rounded border border-white/10 bg-[#08090a] p-2.5 space-y-1 font-mono">
+                            <div className="flex justify-between text-[11px]">
+                              <span className="text-slate-300 font-sans font-medium">{th.label}</span>
+                              <span className="text-slate-400">
+                                <span className="text-prism">{usPct}%</span> / <span className="text-rose-400">{oppPct}%</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full rounded bg-slate-800 overflow-hidden flex">
+                              <div className="bg-prism" style={{ width: `${usPct}%` }} />
+                              <div className="bg-rose-400" style={{ width: `${oppPct}%` }} />
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              Avg alive: {usAlive} vs {oppAlive}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Expanded Side-by-Side Inspector Panel (Desktop lg+) / Slide-up Bottom Sheet (Mobile <lg) */}
+            {inspectorOpen && (
+              <>
+                <div
+                  aria-hidden="true"
+                  onClick={() => setInspectorOpen(false)}
+                  className="fixed inset-0 z-[64] bg-black/60 backdrop-blur-[2px] lg:hidden"
+                />
+                <aside
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Match inspector"
+                  data-testid="replay-inspector-drawer"
+                  className="fixed inset-x-0 bottom-0 z-[65] h-[78dvh] rounded-t-[14px] border-t border-x border-white/15 pb-[max(0.5rem,env(safe-area-inset-bottom))] lg:static lg:inset-auto lg:z-auto lg:w-full lg:rounded-lg lg:border lg:h-full lg:min-h-0 lg:pb-0 bg-[#101214] overflow-hidden flex flex-col shadow-2xl"
+                >
+                  <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/10 bg-[#08090a]">
+                    <span className="text-[11px] font-medium text-[#f4f5f7]">
+                      Match Inspector
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setInspectorOpen(false)}
+                      aria-label="Close inspector drawer"
+                      className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 inline-flex items-center justify-center p-1 rounded text-slate-400 hover:text-white hover:bg-white/5"
+                    >
+                      <X className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
+                    </button>
+                  </div>
+                  <div className={`grid ${isDeveloper ? "grid-cols-6" : "grid-cols-5"} border-b border-white/10 bg-[#08090a] text-[11px] font-medium`}>
+                    {(
+                      [
+                        ["players", "Players", Users],
+                        ["kills", "Kills", Crosshair],
+                        ["zones", "Zones", Shield],
+                        ["stuff", "Stuff", Flame],
+                        ["notes", "Notes", FileText],
+                        ...(isDeveloper ? [["forensics", "Bin", Cpu] as const] : []),
+                      ] as const
+                    ).map(([tabId, label, Icon]) => (
+                      <button
+                        key={tabId}
+                        type="button"
+                        onClick={() => setActiveTab(tabId)}
+                        className={`min-h-[44px] lg:min-h-0 py-2.5 px-1 inline-flex items-center justify-center gap-1 border-b-2 transition-colors ${
+                          activeTab === tabId
+                            ? "border-prism text-white bg-[#101214]"
+                            : "border-transparent text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        <Icon className="w-3 h-3" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
 
             <div className="p-3 overflow-y-auto flex-1 text-xs space-y-3">
               {/* TAB 1: PLAYERS */}
@@ -1465,28 +1704,36 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       <div key={team} className="space-y-1.5">
                         <div className="flex items-center justify-between text-[11px] font-medium px-1">
                           <span className={isUs ? "text-prism" : "text-rose-400"}>
-                            {isUs ? "Us" : "Opponent"} ({replay.meta.finalScore[team]})
+                            {isUs ? usTeamLabel : oppTeamLabel} ({replay.meta.finalScore[team]})
                           </span>
-                          <span className="text-slate-500 font-mono">K / D / ADR</span>
+                          <span className="text-slate-400 font-mono">K / D / ADR</span>
                         </div>
                         <div className="divide-y divide-white/5 rounded-md border border-white/10 bg-[#08090a]">
-                          {teamPlayers.map((p) => {
+                          {teamPlayers.length === 0 ? (
+                            <div className="px-3 py-4 text-center text-[11px] text-slate-400">
+                              No active players recorded on this side.
+                            </div>
+                          ) : teamPlayers.map((p) => {
                             const gf = gunfightByPlayer.get(p.id);
+                            const isSelected = selectedPlayerId === p.id;
                             const isFocused = followedPlayerId === p.id;
                             return (
-                              <button
+                              <div
                                 key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedPlayerId(p.id);
-                                  setFollowedPlayerId((prev) => (prev === p.id ? null : p.id));
-                                }}
-                                title="Click to follow player camera in 2D replay"
-                                className={`w-full text-left px-2.5 py-2 flex items-center justify-between gap-2 transition-colors ${
-                                  isFocused ? "bg-amber-500/10" : "hover:bg-white/[0.03]"
+                                className={`flex items-center justify-between gap-1.5 px-2.5 py-2 transition-colors ${
+                                  isFocused
+                                    ? "bg-amber-500/10"
+                                    : isSelected
+                                      ? "bg-white/[0.04]"
+                                      : "hover:bg-white/[0.03]"
                                 }`}
                               >
-                                <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedPlayerId(p.id)}
+                                  title="Select player card in HUD"
+                                  className="min-w-0 flex-1 text-left"
+                                >
                                   <div className="flex items-center gap-1.5">
                                     <span
                                       className={`w-2 h-2 rounded-full shrink-0 ${
@@ -1499,9 +1746,6 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                         POV
                                       </span>
                                     )}
-                                    {isFocused && (
-                                      <Crosshair className="w-3 h-3 text-amber-300 shrink-0" />
-                                    )}
                                   </div>
                                   <div className="text-[10px] text-slate-400 pl-3.5 mt-0.5 flex flex-wrap items-center gap-x-1.5">
                                     {(playerWeaponsMap.get(p.id)?.length ?? 0) > 0 && (
@@ -1509,15 +1753,18 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                         {playerWeaponsMap.get(p.id)!.join(" · ")}
                                       </span>
                                     )}
-                                    <span className="text-slate-500 font-mono">
+                                    <span className="text-slate-400 font-mono">
                                       · {gf?.trades ?? 0}T / {gf?.untradedIsolatedDeaths ?? 0}U
                                     </span>
                                   </div>
-                                  {(p.profile?.deviceModel ||
-                                    (p.profile?.accountBind && p.profile.accountBind !== "none") ||
-                                    p.movement) && (
+                                  {((isDeveloper &&
+                                    (p.profile?.deviceModel ||
+                                      (p.profile?.accountBind && p.profile.accountBind !== "none") ||
+                                      p.profile?.minPingMs !== undefined)) ||
+                                    p.movement ||
+                                    (gf?.avgTtkMs !== null && gf?.avgTtkMs !== undefined)) && (
                                     <div className="text-[10px] text-slate-400 pl-3.5 mt-0.5 flex flex-wrap items-center gap-1 font-mono">
-                                      {p.profile?.accountBind && p.profile.accountBind !== "none" && (
+                                      {isDeveloper && p.profile?.accountBind && p.profile.accountBind !== "none" && (
                                         <span className="px-1 rounded bg-white/10 text-[9px] uppercase text-slate-300">
                                           {p.profile.accountBind === "facebook"
                                             ? "FB"
@@ -1526,16 +1773,16 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                               : "Linked"}
                                         </span>
                                       )}
-                                      {p.profile?.deviceModel && (
+                                      {isDeveloper && p.profile?.deviceModel && (
                                         <span className="text-slate-400 truncate max-w-[115px]">
                                           {p.profile.deviceModel}
                                         </span>
                                       )}
-                                      {p.profile?.minPingMs !== undefined && (
+                                      {isDeveloper && p.profile?.minPingMs !== undefined && (
                                         <span className="text-prism-soft/90">{p.profile.minPingMs}ms</span>
                                       )}
                                       {p.movement && (
-                                        <span className="text-slate-500">
+                                        <span className="text-slate-400">
                                           {p.movement.slides}S/{p.movement.jumps}J
                                         </span>
                                       )}
@@ -1547,17 +1794,36 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                       )}
                                     </div>
                                   )}
-                                </div>
-                                <div className="text-right font-mono tabular-nums shrink-0">
-                                  <div className="text-slate-200">
-                                    {gf?.kills ?? p.stats.kills} / {gf?.deaths ?? p.stats.deaths}
+                                </button>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="text-right font-mono tabular-nums">
+                                    <div className="text-slate-200">
+                                      {gf?.kills ?? p.stats.kills} / {gf?.deaths ?? p.stats.deaths}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400">
+                                      {gf?.adr ?? 0} ADR
+                                      {(gf?.shotsHit ?? 0) > 0 && ` · ${gf!.shotsHit} hit (${gf!.headshotPct}%)`}
+                                    </div>
                                   </div>
-                                  <div className="text-[10px] text-slate-500">
-                                    {gf?.adr ?? 0} ADR
-                                    {(gf?.shotsHit ?? 0) > 0 && ` · ${gf!.shotsHit} hit (${gf!.headshotPct}%)`}
-                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPlayerId(p.id);
+                                      setFollowedPlayerId((prev) => (prev === p.id ? null : p.id));
+                                    }}
+                                    aria-pressed={isFocused}
+                                    aria-label={isFocused ? `Stop following ${p.ign}` : `Follow camera on ${p.ign}`}
+                                    title={isFocused ? "Stop following player camera" : "Follow player camera in 2D replay"}
+                                    className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded border transition-colors ${
+                                      isFocused
+                                        ? "border-amber-400/60 bg-amber-500/20 text-amber-300"
+                                        : "border-white/10 bg-[#101214] text-slate-400 hover:text-white hover:border-white/25"
+                                    }`}
+                                  >
+                                    <Crosshair className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
-                              </button>
+                              </div>
                             );
                           })}
                         </div>
@@ -1573,71 +1839,82 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                   <div className="text-[11px] font-mono text-slate-400">
                     Kill Feed ({killEvents.length}) · click to watch
                   </div>
-                  {killEvents.map((ev, idx) => {
-                    const killer = ev.actorId ? playerMap.get(ev.actorId) : undefined;
-                    const victim = ev.targetId ? playerMap.get(ev.targetId) : undefined;
-                    const wName = ev.weaponId ? lookupWeapon(ev.weaponId).name : null;
-                    const vHeld = (ev.data as { victimHeldWeaponId?: number } | undefined)?.victimHeldWeaponId;
-                    const vMelee = vHeld ? lookupWeapon(vHeld).category === "Melee" : false;
-                    const gfLog = (analytics?.gunfights?.gunfightLogs ?? []).find(
-                      (g) =>
-                        g.tMs === ev.tMs &&
-                        g.killerId === ev.actorId &&
-                        g.victimId === ev.targetId,
-                    );
-                    return (
-                      <button
-                        key={`${ev.tMs}-${idx}`}
-                        type="button"
-                        onClick={() => setTimeMs(Math.max(0, ev.tMs - 800))}
-                        className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 hover:border-prism/50 text-left space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="font-mono tabular-nums text-[11px] text-slate-500 shrink-0">
-                              {formatClockMs(ev.tMs)}
-                            </span>
-                            <span className={`truncate font-medium ${killer?.team === usTeam ? "text-prism" : "text-rose-400"}`}>
-                              {killer?.ign ?? "?"}
-                            </span>
-                            <span className="text-slate-500">›</span>
-                            <span className={`truncate font-medium ${victim?.team === usTeam ? "text-prism" : "text-rose-400"}`}>
-                              {victim?.ign ?? "?"}
-                            </span>
-                            {wName && <span className="text-[10px] font-mono text-slate-400 truncate">({wName})</span>}
-                            {vMelee && <span className="text-[10px] font-mono text-amber-300">no gun</span>}
-                          </div>
-                        </div>
-                        {gfLog && (
-                          <div className="flex flex-wrap items-center gap-1.5 pl-10 text-[10px] font-mono text-slate-400">
-                            {gfLog.bulletsHit > 0 && (
-                              <span className="text-slate-300">{gfLog.bulletsHit}B hit</span>
-                            )}
-                            {gfLog.headshots > 0 && (
-                              <span className="px-1 rounded bg-amber-500/20 text-amber-300">
-                                {gfLog.headshots} HS
+                  {killEvents.length === 0 ? (
+                    <div className="rounded border border-white/10 bg-[#08090a] px-3 py-5 text-center text-slate-400">
+                      No eliminations recorded in this replay yet.
+                    </div>
+                  ) : (
+                    killEvents.map((ev, idx) => {
+                      const killer = ev.actorId ? playerMap.get(ev.actorId) : undefined;
+                      const victim = ev.targetId ? playerMap.get(ev.targetId) : undefined;
+                      const wName = ev.weaponId ? lookupWeapon(ev.weaponId).name : null;
+                      const vHeld = (ev.data as { victimHeldWeaponId?: number } | undefined)?.victimHeldWeaponId;
+                      const vMelee = vHeld ? lookupWeapon(vHeld).category === "Melee" : false;
+                      const gfLog = (analytics?.gunfights?.gunfightLogs ?? []).find(
+                        (g) =>
+                          g.tMs === ev.tMs &&
+                          g.killerId === ev.actorId &&
+                          g.victimId === ev.targetId,
+                      );
+                      return (
+                        <button
+                          key={`${ev.tMs}-${idx}`}
+                          type="button"
+                          onClick={() => jumpFromInspector(ev.tMs - 800)}
+                          className="w-full min-h-[44px] lg:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 hover:border-prism/50 text-left space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-1.5 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
+                                {formatClockMs(ev.tMs)}
                               </span>
-                            )}
-                            {gfLog.ttkMs !== null && (
-                              <span className="text-prism-soft">{Math.round(gfLog.ttkMs)}ms</span>
-                            )}
-                            {gfLog.distanceM !== null && (
-                              <span>{gfLog.distanceM.toFixed(1)}m</span>
-                            )}
-                            {gfLog.killerStance && gfLog.killerStance !== "stand" && (
-                              <span className="uppercase text-sky-300">{gfLog.killerStance}</span>
-                            )}
+                              <span className={`truncate font-medium ${killer?.team === usTeam ? "text-prism" : "text-rose-400"}`}>
+                                {killer?.ign ?? "?"}
+                              </span>
+                              <span className="text-slate-400">›</span>
+                              <span className={`truncate font-medium ${victim?.team === usTeam ? "text-prism" : "text-rose-400"}`}>
+                                {victim?.ign ?? "?"}
+                              </span>
+                              {wName && <span className="text-[10px] font-mono text-slate-400 truncate">({wName})</span>}
+                              {vMelee && <span className="text-[10px] font-mono text-amber-300">no gun</span>}
+                            </div>
                           </div>
-                        )}
-                      </button>
-                    );
-                  })}
+                          {gfLog && (
+                            <div className="flex flex-wrap items-center gap-1.5 pl-10 text-[10px] font-mono text-slate-400">
+                              {gfLog.bulletsHit > 0 && (
+                                <span className="text-slate-300">{gfLog.bulletsHit}B hit</span>
+                              )}
+                              {gfLog.headshots > 0 && (
+                                <span className="px-1 rounded bg-amber-500/20 text-amber-300">
+                                  {gfLog.headshots} HS
+                                </span>
+                              )}
+                              {gfLog.ttkMs !== null && (
+                                <span className="text-prism-soft">{Math.round(gfLog.ttkMs)}ms</span>
+                              )}
+                              {gfLog.distanceM !== null && (
+                                <span>{gfLog.distanceM.toFixed(1)}m</span>
+                              )}
+                              {gfLog.killerStance && gfLog.killerStance !== "stand" && (
+                                <span className="uppercase text-sky-300">{gfLog.killerStance}</span>
+                              )}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               )}
 
               {/* TAB 3: ZONES */}
               {activeTab === "zones" && (
                 <div className="space-y-2.5">
+                  {!analytics?.hardpoint && !analytics?.snd && !analytics?.control ? (
+                    <div className="rounded border border-white/10 bg-[#08090a] px-3 py-5 text-center text-slate-400">
+                      No hill rotations or round objective segments extracted for this mode.
+                    </div>
+                  ) : null}
                   {analytics?.hardpoint && (
                     <div className="space-y-2">
                       <div className="rounded border border-white/10 bg-[#08090a] p-2.5 flex justify-between font-mono tabular-nums text-[11px]">
@@ -1655,8 +1932,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         <button
                           key={rot.rotationIndex}
                           type="button"
-                          onClick={() => setTimeMs(rot.unlockMs)}
-                          className="w-full text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
+                          onClick={() => jumpFromInspector(rot.unlockMs)}
+                          className="w-full min-h-[44px] lg:min-h-0 text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
                         >
                           <div className="flex justify-between font-mono">
                             <span className="font-semibold text-slate-100">
@@ -1670,7 +1947,12 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                               <span className="text-rose-400">{rot.pointsScored[oppTeam]}</span>
                             </span>
                             <span>
-                              Spawns: {rot.spawnsHeldTeam !== null ? `T${rot.spawnsHeldTeam + 1}` : "Split"}
+                              Spawns:{" "}
+                              {rot.spawnsHeldTeam !== null
+                                ? rot.spawnsHeldTeam === usTeam
+                                  ? usTeamLabel
+                                  : oppTeamLabel
+                                : "Split"}
                             </span>
                           </div>
                         </button>
@@ -1682,8 +1964,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       <button
                         key={rnd.index}
                         type="button"
-                        onClick={() => setTimeMs(rnd.startMs)}
-                        className="w-full text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
+                        onClick={() => jumpFromInspector(rnd.startMs)}
+                        className="w-full min-h-[44px] lg:min-h-0 text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
                       >
                         <div className="flex justify-between font-mono">
                           <span className="font-semibold text-slate-100">
@@ -1692,8 +1974,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                           <span className={rnd.winnerTeam === usTeam ? "text-prism" : "text-rose-400"}>
                             {rnd.winnerTeam !== undefined
                               ? rnd.winnerTeam === usTeam
-                                ? `Us (T${rnd.winnerTeam + 1}) Win`
-                                : `Opp (T${rnd.winnerTeam + 1}) Win`
+                                ? `${usTeamLabel} Win`
+                                : `${oppTeamLabel} Win`
                               : "—"}
                           </span>
                         </div>
@@ -1709,15 +1991,17 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       <button
                         key={rnd.index}
                         type="button"
-                        onClick={() => setTimeMs(rnd.startMs)}
-                        className="w-full text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
+                        onClick={() => jumpFromInspector(rnd.startMs)}
+                        className="w-full min-h-[44px] lg:min-h-0 text-left rounded border border-white/10 bg-[#08090a] p-2.5 hover:border-prism/50 space-y-1"
                       >
                         <div className="flex justify-between font-mono">
                           <span className="font-semibold text-slate-100">
                             {rnd.label} · {rnd.winCondition}
                           </span>
                           <span className="text-slate-400">
-                            Lives {rnd.livesRemaining[0]}–{rnd.livesRemaining[1]}
+                            Lives{" "}
+                            <span className="text-prism">{rnd.livesRemaining[usTeam]}</span>–
+                            <span className="text-rose-400">{rnd.livesRemaining[oppTeam]}</span>
                           </span>
                         </div>
                       </button>
@@ -1736,7 +2020,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         {utilityAnalysis.teams.map((t) => (
                           <div key={t.team} className="rounded border border-white/10 bg-[#08090a] p-2 font-mono">
                             <div className={`text-[11px] font-semibold ${t.team === usTeam ? "text-prism" : "text-rose-400"}`}>
-                              {t.team === usTeam ? "Us" : "Opponent"} · {t.pressurePct}% eff
+                              {t.team === usTeam ? usTeamLabel : oppTeamLabel} · {t.pressurePct}% eff
                             </div>
                             <div className="text-[10px] text-slate-400 tabular-nums mt-0.5">
                               {t.direct}✓ · {t.pressure}~ · {t.wasted}✗ · {t.trophyIntercepts} Trophy
@@ -1749,7 +2033,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         <div className="rounded border border-white/10 bg-[#08090a] p-2 space-y-1.5">
                           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-200">
                             <span>Prop Summary (Util · Op · Streaks)</span>
-                            <span className="font-mono text-[10px] text-slate-400">L+T+🛡 / Op / SS</span>
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-400">
+                              L+T+
+                              <Shield className="w-2.5 h-2.5 text-amber-300" aria-label="Trophy" /> / Op / SS
+                            </span>
                           </div>
                           <div className="space-y-1 max-h-40 overflow-y-auto pr-1 font-mono text-[10px] tabular-nums">
                             {[...utilityAnalysis.players]
@@ -1773,7 +2060,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         </div>
                       )}
 
-                      <div className="flex gap-1 text-[11px]">
+                      <div className="flex flex-wrap gap-1 text-[11px]">
                         {(
                           [
                             ["all", "All"],
@@ -1786,7 +2073,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                             key={f}
                             type="button"
                             onClick={() => setStuffFilter(f)}
-                            className={`px-2 py-1 rounded border ${
+                            className={`min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded border ${
                               stuffFilter === f
                                 ? "border-prism/50 bg-prism/15 text-prism-hi"
                                 : "border-white/10 bg-[#08090a] text-slate-400"
@@ -1798,45 +2085,69 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       </div>
 
                       <div className="space-y-1">
-                        {filteredStuffEvents.slice(0, 60).map((ev) => (
-                          <button
-                            key={`${ev.objectId}-${ev.spawnMs}`}
-                            type="button"
-                            onClick={() => setTimeMs(ev.spawnMs)}
-                            className="w-full flex items-center justify-between rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 hover:border-prism/50 text-left"
-                          >
-                            <div className="min-w-0 pr-2">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`font-mono text-[10px] ${
-                                    ev.impact === "Direct"
-                                      ? "text-emerald-400"
-                                      : ev.impact === "Pressure"
-                                        ? "text-prism-soft"
-                                        : ev.impact === "Intercepted"
-                                          ? "text-amber-300"
-                                          : "text-rose-400"
-                                  }`}
+                        {filteredStuffEvents.length === 0 ? (
+                          <div className="rounded border border-white/10 bg-[#08090a] px-3 py-4 text-center text-slate-400">
+                            No utility events match this filter.
+                          </div>
+                        ) : (
+                          <>
+                            {(showAllStuff ? filteredStuffEvents : filteredStuffEvents.slice(0, 60)).map((ev) => (
+                              <button
+                                key={`${ev.objectId}-${ev.spawnMs}`}
+                                type="button"
+                                onClick={() => jumpFromInspector(ev.spawnMs)}
+                                className="w-full min-h-[44px] lg:min-h-0 flex items-center justify-between rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 hover:border-prism/50 text-left"
+                              >
+                                <div className="min-w-0 pr-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex items-center font-mono text-[10px] ${
+                                        ev.impact === "Direct"
+                                          ? "text-emerald-400"
+                                          : ev.impact === "Pressure"
+                                            ? "text-prism-soft"
+                                            : ev.impact === "Intercepted"
+                                              ? "text-amber-300"
+                                              : "text-rose-400"
+                                      }`}
+                                    >
+                                      {ev.impact === "Direct" ? (
+                                        "✓"
+                                      ) : ev.impact === "Pressure" ? (
+                                        "~"
+                                      ) : ev.impact === "Intercepted" ? (
+                                        <Shield className="w-3 h-3" aria-label="Intercepted by Trophy" />
+                                      ) : (
+                                        "✗"
+                                      )}
+                                    </span>
+                                    <span className="text-slate-200 font-medium truncate">
+                                      {ev.ownerIgn ?? "Player"} · {ev.itemName}
+                                    </span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">{ev.impactReason}</div>
+                                </div>
+                                <span className="font-mono tabular-nums text-slate-400 text-[11px] shrink-0">
+                                  {formatClockMs(ev.spawnMs)}
+                                </span>
+                              </button>
+                            ))}
+                            {filteredStuffEvents.length > 60 && (
+                              <div className="flex items-center justify-between pt-1 text-[11px] text-slate-400">
+                                <span>
+                                  Showing {showAllStuff ? filteredStuffEvents.length : 60} of {filteredStuffEvents.length}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAllStuff((v) => !v)}
+                                  className="text-prism hover:underline font-medium"
                                 >
-                                  {ev.impact === "Direct"
-                                    ? "✓"
-                                    : ev.impact === "Pressure"
-                                      ? "~"
-                                      : ev.impact === "Intercepted"
-                                        ? "🛡"
-                                        : "✗"}
-                                </span>
-                                <span className="text-slate-200 font-medium truncate">
-                                  {ev.ownerIgn ?? "Player"} · {ev.itemName}
-                                </span>
+                                  {showAllStuff ? "Show fewer" : "Show all"}
+                                </button>
                               </div>
-                              <div className="text-[10px] text-slate-500 truncate">{ev.impactReason}</div>
-                            </div>
-                            <span className="font-mono tabular-nums text-slate-400 text-[11px] shrink-0">
-                              {formatClockMs(ev.spawnMs)}
-                            </span>
-                          </button>
-                        ))}
+                            )}
+                          </>
+                        )}
                       </div>
                     </>
                   )}
@@ -1848,6 +2159,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 <div className="space-y-3">
                   <div className="space-y-1.5">
                     <textarea
+                      aria-label="Match notes"
                       rows={3}
                       value={notesDraft}
                       onChange={(e) => setNotesDraft(e.target.value)}
@@ -1857,8 +2169,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     <button
                       type="button"
                       disabled={savingNotes}
-                      onClick={handleSaveNotes}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
+                      onClick={() => void handleSaveNotes()}
+                      className="min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism-soft disabled:opacity-50"
                     >
                       <Save className="w-3.5 h-3.5" />
                       {savingNotes ? "Saving..." : "Save Match Notes"}
@@ -1869,51 +2181,57 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     <div className="text-[11px] font-mono text-slate-400">
                       Timestamped Notes &amp; Drawings ({annotations.length})
                     </div>
-                    {annotations.map((ann) => (
-                      <div
-                        key={ann.id}
-                        className="flex items-center justify-between rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => ann.tMs !== null && setTimeMs(ann.tMs)}
-                          className="flex items-center gap-2 text-left min-w-0"
-                        >
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: ann.color ?? "#ef4444" }}
-                          />
-                          <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span className="truncate text-slate-200">
-                            {ann.label ?? `${ann.roundLabel ? `${ann.roundLabel} · ` : ""}${ann.kind}`}
-                          </span>
-                          {ann.tMs !== null && (
-                            <span className="font-mono text-prism shrink-0">
-                              {formatClockMs(ann.tMs)}
-                            </span>
-                          )}
-                        </button>
-                        <div className="flex items-center gap-1.5 ml-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void handleRenameAnnotation(ann)}
-                            aria-label={`Edit annotation ${ann.id}`}
-                            title="Edit note label"
-                            className="text-slate-500 hover:text-prism-soft"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteAnnotation(ann.id)}
-                            aria-label={`Delete annotation ${ann.id}`}
-                            className="text-slate-500 hover:text-rose-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                    {annotations.length === 0 ? (
+                      <div className="rounded border border-white/10 bg-[#08090a] px-3 py-4 text-center text-slate-400">
+                        No drawings or timestamped notes yet. Open Draw on the map to sketch plays and save them here.
                       </div>
-                    ))}
+                    ) : (
+                      annotations.map((ann) => (
+                        <div
+                          key={ann.id}
+                          className="flex items-center justify-between rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => ann.tMs !== null && jumpFromInspector(ann.tMs)}
+                            className="flex items-center gap-2 text-left min-w-0 flex-1 min-h-[36px] lg:min-h-0"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: ann.color ?? "#ef4444" }}
+                            />
+                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span className="truncate text-slate-200">
+                              {ann.label ?? `${ann.roundLabel ? `${ann.roundLabel} · ` : ""}${ann.kind}`}
+                            </span>
+                            {ann.tMs !== null && (
+                              <span className="font-mono text-prism shrink-0">
+                                {formatClockMs(ann.tMs)}
+                              </span>
+                            )}
+                          </button>
+                          <div className="flex items-center gap-1 ml-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleRenameAnnotation(ann)}
+                              aria-label={`Edit annotation ${ann.id}`}
+                              title="Edit note label"
+                              className="min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 inline-flex items-center justify-center rounded p-1 text-slate-400 hover:text-prism-soft"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAnnotation(ann.id)}
+                              aria-label={`Delete annotation ${ann.id}`}
+                              className="min-w-[36px] min-h-[36px] lg:min-w-0 lg:min-h-0 inline-flex items-center justify-center rounded p-1 text-slate-400 hover:text-rose-400"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
                   {(povs.length > 0 || summary.uploadedByName) && (
                     <div className="pt-3 border-t border-white/10 space-y-1.5">
@@ -1990,7 +2308,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       )}
                     </div>
                     {replay.forensics?.serverToken && (
-                      <div className="text-slate-500 truncate">
+                      <div className="text-slate-400 truncate">
                         Server: {replay.forensics.serverToken}
                       </div>
                     )}
@@ -2048,7 +2366,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                               )}
                             </div>
                             {(mov || mastery || prof?.level) && (
-                              <div className="font-mono text-slate-500 flex flex-wrap gap-x-2">
+                              <div className="font-mono text-slate-400 flex flex-wrap gap-x-2">
                                 {prof?.level && <span>Lv.{prof.level}</span>}
                                 {mastery && (
                                   <span className="text-slate-300">
@@ -2074,7 +2392,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         Gunsmith Loadouts &amp; Attachments ({replay.loadoutPresets.length})
                       </div>
                       <div className="space-y-1 max-h-56 overflow-y-auto">
-                        {replay.loadoutPresets.slice(0, 20).map((lp, idx) => {
+                        {(showAllLoadouts
+                          ? replay.loadoutPresets
+                          : replay.loadoutPresets.slice(0, 20)
+                        ).map((lp, idx) => {
                           const owner = playerMap.get(lp.playerId);
                           const primary = lp.primaryId ? lookupWeapon(lp.primaryId).name : null;
                           return (
@@ -2089,7 +2410,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                 {primary && <span className="text-prism-soft">{primary}</span>}
                               </div>
                               {lp.attachmentIds.length > 0 && (
-                                <div className="text-slate-500 truncate">
+                                <div className="text-slate-400 truncate">
                                   Attachments: {lp.attachmentIds.join(", ")}
                                 </div>
                               )}
@@ -2097,6 +2418,20 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                           );
                         })}
                       </div>
+                      {replay.loadoutPresets.length > 20 && (
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>
+                            Showing {showAllLoadouts ? replay.loadoutPresets.length : 20} of {replay.loadoutPresets.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLoadouts((v) => !v)}
+                            className="text-prism hover:underline font-medium"
+                          >
+                            {showAllLoadouts ? "Show fewer" : "Show all"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2145,28 +2480,36 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     focusTeamLabel={debrief.focusTeamLabel}
                     opponentTeamLabel={debrief.opponentTeamLabel}
                     onChangeSide={async (nextSide) => {
+                      const prevSide = debriefSide;
                       setDebriefSide(nextSide);
+                      setActionError(null);
                       try {
                         const res = await fetchReplayDebrief(replayId, { focusSide: nextSide });
                         if (res?.debrief) setDebrief(res.debrief);
-                      } catch {
-                        // ignore transient switch error
+                      } catch (err) {
+                        setDebriefSide(prevSide);
+                        setActionError(
+                          err instanceof Error ? err.message : "Failed to switch debrief perspective",
+                        );
                       }
                     }}
                   />
                   <button
                     type="button"
                     onClick={async () => {
-                      const md = await fetchReplayDebriefMarkdown(replayId, debrief.focusTeam, debriefSide);
-                      const blob = new Blob([md], { type: "text/markdown" });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = `debrief-${replay.meta.mapId}-${replay.meta.mode}.md`;
-                      a.click();
-                      URL.revokeObjectURL(url);
+                      setActionError(null);
+                      try {
+                        const md = await fetchReplayDebriefMarkdown(replayId, debrief.focusTeam, debriefSide);
+                        const blob = new Blob([md], { type: "text/markdown" });
+                        triggerBlobDownload(blob, `debrief-${replay.meta.mapId}-${replay.meta.mode}.md`);
+                        pushToast("Downloaded match debrief Markdown");
+                      } catch (err) {
+                        setActionError(
+                          err instanceof Error ? err.message : "Failed to export debrief Markdown",
+                        );
+                      }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50"
+                    className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50"
                   >
                     <Download className="w-3.5 h-3.5 text-prism" />
                     Export Markdown
@@ -2264,7 +2607,13 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 <RosterDebriefGrid
                   cards={debrief.playerCards}
                   teamLabel={debrief.focusTeamLabel}
-                  onWatchClip={(_rid, tMs) => watchAtTime(tMs)}
+                  onWatchClip={(rid, tMs) => {
+                    if (rid && rid !== replayId && onSelectReplay) {
+                      onSelectReplay(rid);
+                    } else {
+                      watchAtTime(tMs);
+                    }
+                  }}
                 />
               )}
 
@@ -2429,8 +2778,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       <Flame className="w-4 h-4 text-prism" />
                       Post-Game Prop, Utility &amp; Operator Usage
                     </span>
-                    <span className="text-[11px] text-slate-500">
-                      Decoded from 0x13 equip, 0x0140/0x02 projectiles &amp; 110xx operator sessions
+                    <span className="text-[11px] text-slate-400">
+                      {isDeveloper
+                        ? "Decoded from 0x13 equip, 0x0140/0x02 projectiles & 110xx operator sessions"
+                        : "Extracted from match equipment, projectile & operator telemetry"}
                     </span>
                   </div>
                   {utilityAnalysis.players.length === 0 ? (
@@ -2464,15 +2815,15 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                               </div>
                               <div className="grid grid-cols-3 gap-2 font-mono tabular-nums text-[11px] text-slate-300">
                                 <div>
-                                  <div className="text-slate-500 font-sans">Props</div>
+                                  <div className="text-slate-400 font-sans">Props</div>
                                   <div>×{ltTotal} ({ps.pressurePct}%)</div>
                                 </div>
                                 <div>
-                                  <div className="text-slate-500 font-sans">Operator</div>
+                                  <div className="text-slate-400 font-sans">Operator</div>
                                   <div>×{opActs}{opKills > 0 ? ` · ${opKills}K` : ""}</div>
                                 </div>
                                 <div>
-                                  <div className="text-slate-500 font-sans">Streaks</div>
+                                  <div className="text-slate-400 font-sans">Streaks</div>
                                   <div>{ssKills > 0 ? `${ssKills}K` : "—"}</div>
                                 </div>
                               </div>
@@ -2522,8 +2873,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                   <td className="px-4 py-2 text-right font-semibold text-white">{propScore}</td>
                                   <td className="px-4 py-2 text-slate-200">
                                     <span>×{ltTotal}</span>
-                                    <span className="text-slate-500 text-[11px] ml-2">
-                                      ({ps.lethals}L · {ps.smokes + ps.tacticals}T · {ps.trophies}🛡 · {ps.pressurePct}% eff)
+                                    <span className="inline-flex items-center gap-1 text-slate-400 text-[11px] ml-2">
+                                      ({ps.lethals}L · {ps.smokes + ps.tacticals}T · {ps.trophies}
+                                      <Shield className="w-3 h-3 text-amber-300 inline" aria-label="Trophy" /> · {ps.pressurePct}% eff)
                                     </span>
                                   </td>
                                   <td className="px-4 py-2 text-slate-200">
@@ -2563,7 +2915,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
                 {analytics?.gunfights?.teams && analytics.gunfights.teams.length > 0 && (
                   <div className="rounded-lg border border-white/10 bg-[#101214] p-4 space-y-3">
-                    <div className="font-semibold text-slate-100">Why You Died &amp; Shot Precision (0x06)</div>
+                    <div className="font-semibold text-slate-100">
+                      Why You Died &amp; Shot Precision{isDeveloper ? " (0x06)" : ""}
+                    </div>
                     <div className="grid grid-cols-2 gap-2 font-mono">
                       {([usTeam, oppTeam] as const).map((t) => {
                         const ts = analytics.gunfights.teams[t];
@@ -2572,7 +2926,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         return (
                           <div key={t} className="rounded border border-white/10 bg-[#08090a] p-2.5 space-y-1">
                             <div className={isUsCol ? "text-prism font-semibold font-sans" : "text-rose-400 font-semibold font-sans"}>
-                              {isUsCol ? `Us (Team ${t + 1})` : `Opponent (Team ${t + 1})`}
+                              {isUsCol ? usTeamLabel : oppTeamLabel}
                             </div>
                             <div className="text-[11px] text-slate-300">
                               Shots Hit: {ts.shotsHit ?? 0} · HS: {ts.headshotPct ?? 0}%
@@ -2582,7 +2936,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                             </div>
                             {ts.whyYouDied && (
                               <div className="pt-1 border-t border-white/5 text-[10px] text-slate-400 space-y-0.5">
-                                <div>Alone (&gt;12m): <span className="text-rose-300">{ts.whyYouDied.alone}</span></div>
+                                <div>Untraded (&gt;12m): <span className="text-rose-300">{ts.whyYouDied.alone}</span></div>
                                 <div>Caught Sprinting: <span className="text-amber-300">{ts.whyYouDied.caughtSprinting}</span></div>
                                 <div>Mate Near (No Trade): <span className="text-slate-200">{ts.whyYouDied.mateNearDidntTrade}</span></div>
                                 <div>On Hill / Obj: <span className="text-prism-soft">{ts.whyYouDied.onObjective}</span></div>
@@ -2606,43 +2960,62 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     </div>
                     <div className="grid grid-cols-3 gap-2 font-mono text-[11px]">
                       <div className="rounded border border-white/10 bg-[#08090a] p-2">
-                        <div className="text-slate-500 font-sans">Side Split</div>
+                        <div className="text-slate-400 font-sans">Side Split</div>
                         <div className="text-slate-200 mt-0.5">
                           {analytics.spawnRelay.hasSplit ? `${analytics.spawnRelay.centroidSeparationM}m` : "Low (<30m)"}
                         </div>
                       </div>
                       <div className="rounded border border-white/10 bg-[#08090a] p-2">
-                        <div className="text-slate-500 font-sans">Flips Held (Us/Opp)</div>
+                        <div className="text-slate-400 font-sans">Flips Held (Us/Opp)</div>
                         <div className="text-amber-300 mt-0.5">
                           {analytics.spawnRelay.teamHeldFlipCounts[usTeam]} / {analytics.spawnRelay.teamHeldFlipCounts[oppTeam]}
                         </div>
                       </div>
                       <div className="rounded border border-white/10 bg-[#08090a] p-2">
-                        <div className="text-slate-500 font-sans">Flips Open (Us/Opp)</div>
+                        <div className="text-slate-400 font-sans">Flips Open (Us/Opp)</div>
                         <div className="text-slate-200 mt-0.5">
                           {analytics.spawnRelay.teamOpenFlipCounts[usTeam]} / {analytics.spawnRelay.teamOpenFlipCounts[oppTeam]}
                         </div>
                       </div>
                     </div>
                     {analytics.spawnRelay.flips.length > 0 && (
-                      <div className="max-h-32 overflow-y-auto space-y-1 font-mono text-[11px]">
-                        {analytics.spawnRelay.flips.slice(0, 8).map((fl, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => watchAtTime(fl.tMs)}
-                            className="w-full flex items-center justify-between rounded border border-white/5 bg-[#08090a] px-2 py-1 hover:border-prism/40 text-left"
-                          >
+                      <div className="space-y-1.5">
+                        <div className="max-h-40 overflow-y-auto space-y-1 font-mono text-[11px]">
+                          {(showAllFlips
+                            ? analytics.spawnRelay.flips
+                            : analytics.spawnRelay.flips.slice(0, 8)
+                          ).map((fl, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => watchAtTime(fl.tMs)}
+                              className="w-full flex items-center justify-between rounded border border-white/5 bg-[#08090a] px-2 py-1 hover:border-prism/40 text-left"
+                            >
+                              <span>
+                                <span className="text-slate-400 mr-1.5">{formatClockMs(fl.tMs)}</span>
+                                <span className={fl.team === usTeam ? "text-prism-soft" : "text-rose-300"}>{fl.playerIgn}</span>{" "}
+                                ({fl.fromSide}→{fl.toSide})
+                              </span>
+                              <span className={fl.attribution === "held" ? "text-amber-300" : "text-slate-400"}>
+                                {fl.attribution === "held" ? `held (${fl.anchorIgn ?? "anchor"})` : "open"}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                        {analytics.spawnRelay.flips.length > 8 && (
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
                             <span>
-                              <span className="text-slate-500 mr-1.5">{formatClockMs(fl.tMs)}</span>
-                              <span className={fl.team === usTeam ? "text-prism-soft" : "text-rose-300"}>{fl.playerIgn}</span>{" "}
-                              ({fl.fromSide}→{fl.toSide})
+                              Showing {showAllFlips ? analytics.spawnRelay.flips.length : 8} of {analytics.spawnRelay.flips.length} flips
                             </span>
-                            <span className={fl.attribution === "held" ? "text-amber-300" : "text-slate-400"}>
-                              {fl.attribution === "held" ? `held (${fl.anchorIgn ?? "anchor"})` : "open"}
-                            </span>
-                          </button>
-                        ))}
+                            <button
+                              type="button"
+                              onClick={() => setShowAllFlips((v) => !v)}
+                              className="text-prism hover:underline font-medium"
+                            >
+                              {showAllFlips ? "Show fewer" : "Show all"}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2655,11 +3028,18 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                       {analytics.control.rounds.map((cr) => (
                         <div key={cr.index} className="py-2.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-200 font-semibold">{cr.label} · ATK T{cr.atkTeam + 1}</span>
+                            <span className="text-slate-200 font-semibold">
+                              {cr.label} · ATK {cr.atkTeam === usTeam ? usTeamLabel : oppTeamLabel}
+                            </span>
                             <span className="text-amber-300">{cr.winCondition}</span>
                           </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-slate-300">
-                            <span>Lives {cr.livesRemaining[0]}♥/{cr.livesRemaining[1]}♥</span>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-slate-300">
+                            <span className="inline-flex items-center gap-1">
+                              Lives <span className="text-prism">{cr.livesRemaining[usTeam]}</span>
+                              <Heart className="w-3 h-3 text-prism fill-current" aria-hidden="true" /> /{" "}
+                              <span className="text-rose-400">{cr.livesRemaining[oppTeam]}</span>
+                              <Heart className="w-3 h-3 text-rose-400 fill-current" aria-hidden="true" />
+                            </span>
                             <span>A: {cr.zoneA.captured ? "Captured" : `${cr.zoneA.ticks}/3`}</span>
                             <span>B: {cr.zoneB.captured ? "Captured" : `${cr.zoneB.ticks}/3`}</span>
                           </div>
@@ -2673,7 +3053,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                             <th className="px-3 py-1.5">Round</th>
                             <th className="px-3 py-1.5">ATK Side</th>
                             <th className="px-3 py-1.5">Outcome</th>
-                            <th className="px-3 py-1.5">Lives Left (T1/T2)</th>
+                            <th className="px-3 py-1.5">Lives Left (Us / Opp)</th>
                             <th className="px-3 py-1.5">Zone A</th>
                             <th className="px-3 py-1.5">Zone B</th>
                           </tr>
@@ -2682,9 +3062,19 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                           {analytics.control.rounds.map((cr) => (
                             <tr key={cr.index} className="hover:bg-white/[0.02]">
                               <td className="px-3 py-1.5 text-slate-200">{cr.label}</td>
-                              <td className="px-3 py-1.5 text-slate-300">T{cr.atkTeam + 1}</td>
+                              <td className={cr.atkTeam === usTeam ? "px-3 py-1.5 text-prism" : "px-3 py-1.5 text-rose-400"}>
+                                {cr.atkTeam === usTeam ? usTeamLabel : oppTeamLabel}
+                              </td>
                               <td className="px-3 py-1.5 text-amber-300">{cr.winCondition}</td>
-                              <td className="px-3 py-1.5 text-slate-200">{cr.livesRemaining[0]}♥ / {cr.livesRemaining[1]}♥</td>
+                              <td className="px-3 py-1.5 text-slate-200">
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="text-prism">{cr.livesRemaining[usTeam]}</span>
+                                  <Heart className="w-3 h-3 text-prism fill-current" aria-hidden="true" />
+                                  <span className="text-slate-500">/</span>
+                                  <span className="text-rose-400">{cr.livesRemaining[oppTeam]}</span>
+                                  <Heart className="w-3 h-3 text-rose-400 fill-current" aria-hidden="true" />
+                                </span>
+                              </td>
                               <td className="px-3 py-1.5 text-slate-300">
                                 {cr.zoneA.captured ? "Captured" : `${cr.zoneA.ticks}/3 ticks`}
                               </td>

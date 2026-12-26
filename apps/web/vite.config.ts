@@ -29,18 +29,23 @@ function prismSwPlugin(): Plugin {
         "/",
         "/index.html",
         "/offline.html",
-        "/manifest.webmanifest?v=2",
-        "/apple-touch-icon.png?v=2",
-        "/icons/icon-192.png?v=2",
-        "/icons/icon-512.png?v=2",
-        "/icons/icon-maskable-512.png?v=2",
+        "/manifest.webmanifest?v=3",
+        "/apple-touch-icon.png?v=3",
+        "/icons/icon-192.png?v=3",
+        "/icons/icon-512.png?v=3",
+        "/icons/icon-maskable-512.png?v=3",
         ...assetUrls,
       ];
-      const version = crypto
-        .createHash("sha256")
-        .update(precacheUrls.join("|"))
-        .digest("hex")
-        .slice(0, 10);
+      const hasher = crypto.createHash("sha256");
+      for (const url of precacheUrls) {
+        hasher.update(url);
+        const cleanRel = url.split("?")[0].replace(/^\//, "");
+        const filePath = cleanRel ? path.join(outDir, cleanRel) : path.join(outDir, "index.html");
+        if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+          hasher.update(fs.readFileSync(filePath));
+        }
+      }
+      const version = hasher.digest("hex").slice(0, 10);
       const raw = fs.readFileSync(swPath, "utf8");
       const updated = raw
         .replace(/__SW_VERSION__/g, version)
@@ -68,6 +73,12 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) {
             return "react-vendor";
+          }
+          if (id.includes("node_modules/@supabase/")) {
+            return "supabase-vendor";
+          }
+          if (id.includes("node_modules/framer-motion")) {
+            return "motion-vendor";
           }
           if (id.includes("node_modules/lucide-react")) {
             return "icons";

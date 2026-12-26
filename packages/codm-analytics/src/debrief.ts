@@ -521,6 +521,7 @@ interface AggregateEvaluation {
   trophyStops: number;
   clutchesWon: number;
   firstBloods: number;
+  firstBloodWins: number;
   firstDeaths: number;
   oppFirstBloods: number;
   livesUsedFor: number | null;
@@ -636,6 +637,7 @@ function evaluateAggregateScope(
   let trophyStops = 0;
   let clutchesWon = 0;
   let firstBloods = 0;
+  let firstBloodWins = 0;
   let firstDeaths = 0;
   let oppFirstBloods = 0;
   let livesUsedForSum = 0;
@@ -644,6 +646,7 @@ function evaluateAggregateScope(
   let oppKills = 0;
   let oppDeaths = 0;
   let oppDamage = 0;
+  let oppPlayerSlots = 0;
   let oppNadeThrown = 0;
   let oppNadeVoid = 0;
   let oppMapsDenom = 0;
@@ -734,6 +737,7 @@ function evaluateAggregateScope(
     const oppPlayers = bundle.gunfights.players.filter((gp) => gp.team === oTeam && !gp.isBot);
     const slotCount = Math.max(1, targetPlayers.length);
     teamPlayerSlots += slotCount;
+    oppPlayerSlots += oppPlayers.length;
     oppMapsDenom += 1;
 
     const targetIdSet = new Set(targetPlayers.map((tp) => tp.playerId));
@@ -1014,11 +1018,16 @@ function evaluateAggregateScope(
       for (const rd of bundle.snd.rounds) {
         if (rd.firstBlood) {
           if (playerFilterId) {
-            if (rd.firstBlood.killerId === playerFilterId) firstBloods += 1;
+            if (rd.firstBlood.killerId === playerFilterId) {
+              firstBloods += 1;
+              if (rd.winnerTeam === fTeam) firstBloodWins += 1;
+            }
             if (rd.firstBlood.victimId === playerFilterId) firstDeaths += 1;
           } else {
-            if (rd.firstBlood.killerTeam === fTeam) firstBloods += 1;
-            else if (rd.firstBlood.killerTeam === oTeam) oppFirstBloods += 1;
+            if (rd.firstBlood.killerTeam === fTeam) {
+              firstBloods += 1;
+              if (rd.winnerTeam === fTeam) firstBloodWins += 1;
+            } else if (rd.firstBlood.killerTeam === oTeam) oppFirstBloods += 1;
             if (rd.firstBlood.victimTeam === fTeam) firstDeaths += 1;
           }
         }
@@ -1087,7 +1096,7 @@ function evaluateAggregateScope(
   const kd = deaths > 0 ? round2(kills / deaths) : kills;
   const oppKd = oppDeaths > 0 ? round2(oppKills / oppDeaths) : oppKills;
   const adr = teamPlayerSlots > 0 ? round2(totalDamage / teamPlayerSlots) : 0;
-  const oppAdr = oppMapsDenom > 0 ? round2(oppDamage / (oppMapsDenom * Math.max(1, teamPlayerSlots / Math.max(1, mapRows.length)))) : 0;
+  const oppAdr = oppPlayerSlots > 0 ? round2(oppDamage / oppPlayerSlots) : 0;
 
   const hillTimeSecPerMap =
     hpPlayerSlots > 0 ? Math.round(hillTimeMs / 1000 / hpPlayerSlots) : null;
@@ -1154,6 +1163,7 @@ function evaluateAggregateScope(
     trophyStops,
     clutchesWon,
     firstBloods,
+    firstBloodWins,
     firstDeaths,
     oppFirstBloods,
     livesUsedFor: hasLivesData ? livesUsedForSum : null,
@@ -1618,9 +1628,11 @@ function buildTeamBrief(
   const fbTotal = cur.firstBloods + cur.oppFirstBloods;
   const firstBloodSharePct = fbTotal > 0 ? Math.round((cur.firstBloods / fbTotal) * 100) : null;
   const firstBloodWinPct =
-    cur.sndMaps > 0
-      ? firstBloodSharePct
-      : null;
+    cur.sndMaps > 0 && cur.firstBloods > 0
+      ? Math.round((cur.firstBloodWins / cur.firstBloods) * 100)
+      : cur.sndMaps > 0
+        ? firstBloodSharePct
+        : null;
 
   // Standout & Improvement Watchlist
   let standoutPlayer: DebriefStandoutCallout | null = null;

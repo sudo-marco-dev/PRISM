@@ -17,6 +17,7 @@ import {
   Download,
   Flame,
   MapPin,
+  Play,
   Shield,
   Target,
   TrendingUp,
@@ -42,6 +43,28 @@ import { downloadPlayerStatsXlsx } from "../lib/xlsxExport";
 import { PrismSelect } from "./PrismSelect";
 import { PrismDatePicker } from "./PrismDatePicker";
 
+function formatMetricLabel(label: string, keyOrMetric?: string | null): string {
+  if (
+    keyOrMetric === "untraded_isolated_pct" ||
+    keyOrMetric === "iso" ||
+    label.toLowerCase() === "died alone"
+  ) {
+    return "Untraded deaths";
+  }
+  return label;
+}
+
+function isMapSeriesDraw(point: PlayerProfileAnalysis["mapSeries"][number]): boolean {
+  if (point.won) return false;
+  const parts = (point.scoreLabel ?? "").split(/[–-]/).map((s) => Number(s.trim()));
+  return (
+    parts.length === 2 &&
+    Number.isFinite(parts[0]) &&
+    Number.isFinite(parts[1]) &&
+    parts[0] === parts[1]
+  );
+}
+
 export interface PlayerProfilePanelProps {
   mapOptions: Array<{ mapId: number; mapName: string }>;
   catalogMaps: CatalogMapEntry[];
@@ -59,6 +82,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
   teams,
   rosters,
   defaultRoomType = "custom",
+  onOpenReplay,
 }) => {
   const { authEnabled, profile: authProfile, activeTeam } = useAuth();
   const canEditAnyAlias =
@@ -77,6 +101,10 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
   const [fromDate, setFromDate] = useState<string>("");
   const [toDate, setToDate] = useState<string>("");
   const [progressionMetric, setProgressionMetric] = useState<ObjectiveMetricKey>("match_rating");
+
+  useEffect(() => {
+    setRoomType(defaultRoomType);
+  }, [defaultRoomType]);
 
   const [profile, setProfile] = useState<PlayerProfileAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
@@ -331,7 +359,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
         ctx.stroke();
       }
     }
-  }, [profile?.spotMap, spotBgImg, spotBgDims, spotMatrix, spotFilter, showSpotVectors]);
+  }, [profile?.spotMap, spotBgImg, spotBgDims, spotMatrix, spotCatalogMap, spotFilter, showSpotVectors]);
 
   const handleMakeObjective = async (metricKey: ObjectiveMetricKey, customTitle?: string) => {
     const def = OBJECTIVE_METRIC_DEFS[metricKey];
@@ -351,6 +379,15 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
       setErrorMsg(err instanceof Error ? err.message : "Failed to create objective");
     }
   };
+
+  const spotMapMatches = useMemo(() => {
+    if (!profile?.spotMap) return [];
+    return profile.mapSeries.filter((m) => m.mapId === profile.spotMap!.mapId);
+  }, [profile]);
+  const defaultSpotReplayId =
+    spotMapMatches.length > 0
+      ? spotMapMatches[spotMapMatches.length - 1].replayId
+      : profile?.mapSeries[profile.mapSeries.length - 1]?.replayId;
 
   const t = profile?.totals;
   const kdRank = profile?.teamRanks["kd"];
@@ -402,8 +439,8 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2 text-xs">
-          <div className="lg:col-span-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-2 text-xs">
+          <div className="sm:col-span-2 lg:col-span-2">
             <label className="block text-[11px] text-slate-400 mb-1">Focus Player</label>
             <PrismSelect
               aria-label="Focus Player"
@@ -423,10 +460,37 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
             </PrismSelect>
           </div>
 
-          <div className="flex items-end">
-            <span className="inline-flex items-center px-2.5 py-1.5 rounded border border-prism/35 bg-prism/10 text-prism-hi font-medium text-[11px]">
-              Custom Scrims Only
+          <div className="sm:col-span-2 lg:col-span-2">
+            <span id="profile-room-type-label" className="block text-[11px] text-slate-400 mb-1">
+              Room Type
             </span>
+            <div
+              role="group"
+              aria-labelledby="profile-room-type-label"
+              className="inline-flex w-full rounded border border-white/[0.08] bg-[#08090a] p-0.5 gap-0.5"
+            >
+              {(
+                [
+                  ["custom", "Custom Scrims"],
+                  ["ranked", "Ranked"],
+                  ["all", "All"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={roomType === val}
+                  onClick={() => setRoomType(val)}
+                  className={`flex-1 min-h-[34px] md:min-h-[28px] px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    roomType === val
+                      ? "bg-prism/20 border border-prism/40 text-prism-hi"
+                      : "border border-transparent text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div>
@@ -519,10 +583,11 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
               className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 min-w-[126px]"
             />
           </label>
-          {(mapId || mode || lastN || teamTag || fromDate || toDate) && (
+          {(mapId || mode || lastN || teamTag || fromDate || toDate || roomType !== defaultRoomType) && (
             <button
               type="button"
               onClick={() => {
+                setRoomType(defaultRoomType);
                 setMapId("");
                 setMode("");
                 setLastN("");
@@ -580,7 +645,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                       className="rounded-md border border-prism/20 bg-[#08090a] px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-[#f4f5f7] truncate">{s.label}</div>
+                        <div className="font-medium text-[#f4f5f7] truncate">{formatMetricLabel(s.label, s.id)}</div>
                         <div className="text-[11px] text-[#6c7382]">
                           Rank #{s.rank}/{s.totalPeers} · team {s.teamMeanFormatted}
                         </div>
@@ -611,7 +676,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                       className="rounded-md border border-amber-500/20 bg-[#08090a] px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-[#f4f5f7] truncate">{w.label}</div>
+                        <div className="font-medium text-[#f4f5f7] truncate">{formatMetricLabel(w.label, w.id)}</div>
                         <div className="text-[11px] text-[#6c7382]">
                           Rank #{w.rank}/{w.totalPeers} · team {w.teamMeanFormatted}
                         </div>
@@ -632,7 +697,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
               {
                 label: "Win Rate",
                 value: `${t.winRatePct.toFixed(0)}%`,
-                sub: `${t.wins}W – ${t.losses}L (${t.maps} maps)`,
+                sub: `${t.wins}W – ${t.losses}L${t.draws > 0 ? ` – ${t.draws}D` : ""} (${t.maps} maps)`,
                 rank: null,
               },
               {
@@ -734,7 +799,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                     profile.standouts.strengths.map((s) => (
                       <div key={s.id} className="rounded bg-[#08090a] border border-prism/25 p-2 text-[11px]">
                         <div className="flex justify-between font-medium text-slate-100">
-                          <span>{s.label}</span>
+                          <span>{formatMetricLabel(s.label, s.id)}</span>
                           <span className="font-mono text-prism-soft">{s.formatted}</span>
                         </div>
                         <div className="text-slate-500 mt-0.5">
@@ -752,7 +817,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                     profile.standouts.toWorkOn.map((w) => (
                       <div key={w.id} className="rounded bg-[#08090a] border border-amber-500/25 p-2 text-[11px]">
                         <div className="flex justify-between font-medium text-slate-100">
-                          <span>{w.label}</span>
+                          <span>{formatMetricLabel(w.label, w.id)}</span>
                           <span className="font-mono text-amber-300">{w.formatted}</span>
                         </div>
                         <div className="text-slate-500 mt-0.5">
@@ -782,7 +847,10 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                           Biggest Gap
                         </div>
                         <div className="font-medium text-slate-100 mt-0.5">
-                          {profile.youVsLobbies.biggestGap.label}:{" "}
+                          {formatMetricLabel(
+                            profile.youVsLobbies.biggestGap.label,
+                            profile.youVsLobbies.biggestGap.metricKey ?? profile.youVsLobbies.biggestGap.key,
+                          )}:{" "}
                           <span className="font-mono">
                             {profile.youVsLobbies.biggestGap.mine.toFixed(1)}
                             {profile.youVsLobbies.biggestGap.unit}
@@ -800,7 +868,10 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                           onClick={() =>
                             handleMakeObjective(
                               profile.youVsLobbies.biggestGap!.metricKey!,
-                              `Close ${profile.youVsLobbies.biggestGap!.label} gap`,
+                              `Close ${formatMetricLabel(
+                                profile.youVsLobbies.biggestGap!.label,
+                                profile.youVsLobbies.biggestGap!.metricKey ?? profile.youVsLobbies.biggestGap!.key,
+                              )} gap`,
                             )
                           }
                           className="shrink-0 px-2 py-1 rounded border border-rose-400/50 bg-rose-500/20 text-[11px] text-rose-100 hover:bg-rose-500/30 disabled:opacity-50"
@@ -818,7 +889,10 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                         Where You Are Ahead
                       </div>
                       <div className="font-medium text-slate-100 mt-0.5">
-                        {profile.youVsLobbies.ahead.label}:{" "}
+                        {formatMetricLabel(
+                          profile.youVsLobbies.ahead.label,
+                          profile.youVsLobbies.ahead.metricKey ?? profile.youVsLobbies.ahead.key,
+                        )}:{" "}
                         <span className="font-mono text-prism-soft">
                           {profile.youVsLobbies.ahead.mine.toFixed(1)}
                           {profile.youVsLobbies.ahead.unit}
@@ -840,7 +914,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                   return (
                     <div key={r.key} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-slate-200 font-medium">{r.label}</div>
+                        <div className="text-slate-200 font-medium">{formatMetricLabel(r.label, r.metricKey ?? r.key)}</div>
                         <div className="font-mono tabular-nums text-slate-400">
                           You {r.mine.toFixed(1)}{r.unit} · Avg {r.lobby.toFixed(1)}{r.unit}
                         </div>
@@ -881,7 +955,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                       const favorable = r.hiBetter ? diff >= 0 : diff <= 0;
                       return (
                         <tr key={r.key} className="border-b border-white/[0.05]">
-                          <td className="py-1.5 pr-2 text-slate-200 font-medium">{r.label}</td>
+                          <td className="py-1.5 pr-2 text-slate-200 font-medium">{formatMetricLabel(r.label, r.metricKey ?? r.key)}</td>
                           <td className="py-1.5 px-2 text-right font-mono tabular-nums text-slate-100">
                             {r.mine.toFixed(1)}
                             {r.unit}
@@ -979,12 +1053,14 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
           {/* K/D Map After Map SVG Line Chart */}
           {profile.mapSeries.length > 0 && (
             <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-2">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                   <TrendingUp className="w-4 h-4 text-prism" />
                   K/D Map After Map ({profile.mapSeries.length} maps)
                 </h2>
-                <span className="text-[11px] text-slate-400">Dashed line = 1.00 K/D · Teal dot = Win · Rose dot = Loss</span>
+                <span className="text-[11px] text-slate-400">
+                  Dashed line = 1.00 K/D · Lime dot = Win · Slate dot = Draw · Rose dot = Loss
+                </span>
               </div>
               {(() => {
                 const pts = profile.mapSeries;
@@ -1026,17 +1102,23 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                     {pts.map((p, i) => {
                       const cx = xFor(i);
                       const cy = yFor(p.kd);
+                      const isDraw = isMapSeriesDraw(p);
+                      const dotFill = p.won ? "#d4ff3b" : isDraw ? "#94a3b8" : "#f43f5e";
+                      const opponentLabel = p.opponent ? ` vs ${p.opponent}` : "";
+                      const outcomeLabel = p.won ? "Win" : isDraw ? "Draw" : "Loss";
                       return (
                         <g key={`${p.replayId}-${i}`}>
                           <circle
                             cx={cx}
                             cy={cy}
                             r={4}
-                            fill={p.won ? "#d4ff3b" : "#f43f5e"}
+                            fill={dotFill}
                             stroke="#08090a"
                             strokeWidth={1.5}
+                            className={onOpenReplay ? "cursor-pointer" : undefined}
+                            onClick={onOpenReplay ? () => onOpenReplay(p.replayId) : undefined}
                           >
-                            <title>{`${p.dateLabel} ${p.mapName} (${p.mode}) vs ${p.opponent}: ${p.kills}/${p.deaths} (${p.kd.toFixed(2)} K/D) · Rating ${p.rating.toFixed(2)}`}</title>
+                            <title>{`${p.dateLabel} ${p.mapName} (${p.mode})${opponentLabel} · ${outcomeLabel}${p.scoreLabel ? ` ${p.scoreLabel}` : ""}: ${p.kills}/${p.deaths} (${p.kd.toFixed(2)} K/D) · Rating ${p.rating.toFixed(2)}`}</title>
                           </circle>
                           {(pts.length <= 16 || i % Math.ceil(pts.length / 12) === 0) && (
                             <text x={cx} y={H - 6} textAnchor="middle" fontSize="9" fill="#64748b">
@@ -1164,7 +1246,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
                   <Crosshair className="w-4 h-4 text-prism" />
-                  Weapons &amp; Equipment (0x06 Shots Hit + HS %)
+                  Weapons &amp; Equipment (Shots Hit &amp; HS %)
                 </h2>
                 <span className="text-[11px] text-slate-400">
                   Trophy intercepts: <strong className="text-prism-soft">{profile.weaponsAndEquipment.trophyStopsTotal}</strong>
@@ -1286,7 +1368,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                   {profile.fights.lobbySprintPct !== null ? ` (lobby ${profile.fights.lobbySprintPct.toFixed(1)}%)` : ""}
                 </span>
                 <span>
-                  Died alone: <strong className="text-slate-200">{profile.fights.diedAlonePct.toFixed(1)}%</strong>
+                  Untraded deaths: <strong className="text-slate-200">{profile.fights.diedAlonePct.toFixed(1)}%</strong>
                   {profile.fights.lobbyIsoPct !== null ? ` (lobby ${profile.fights.lobbyIsoPct.toFixed(1)}%)` : ""}
                 </span>
               </div>
@@ -1483,28 +1565,74 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                   />
                 </div>
                 <div className="lg:col-span-5 space-y-1.5 max-h-[480px] overflow-y-auto text-[11px]">
-                  <div className="text-slate-400 font-medium mb-1">
-                    Recent engagements ({profile.spotMap.kills.length + profile.spotMap.deaths.length})
+                  <div className="flex items-center justify-between gap-2 text-slate-400 font-medium mb-1">
+                    <span>
+                      Recent engagements ({profile.spotMap.kills.length + profile.spotMap.deaths.length})
+                      {spotMapMatches.length === 1
+                        ? ` · ${spotMapMatches[0].dateLabel}${spotMapMatches[0].opponent ? ` vs ${spotMapMatches[0].opponent}` : ""}`
+                        : spotMapMatches.length > 1
+                          ? ` · ${spotMapMatches.length} matches, latest first`
+                          : ""}
+                    </span>
+                    {onOpenReplay && defaultSpotReplayId && (
+                      <span className="text-[10px] text-prism-soft">Click to watch clip</span>
+                    )}
                   </div>
                   {[
-                    ...profile.spotMap.kills.map((e) => ({ ...e, kind: "kill" as const })),
-                    ...profile.spotMap.deaths.map((e) => ({ ...e, kind: "death" as const })),
+                    ...(spotFilter === "deaths"
+                      ? []
+                      : profile.spotMap.kills.map((e, i) => ({ ...e, kind: "kill" as const, order: i }))),
+                    ...(spotFilter === "kills"
+                      ? []
+                      : profile.spotMap.deaths.map((e, i) => ({ ...e, kind: "death" as const, order: i }))),
                   ]
-                    .sort((a, b) => a.tMs - b.tMs)
+                    .sort((a, b) => b.tMs - a.tMs || b.order - a.order)
                     .slice(0, 30)
-                    .map((ev, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2 rounded bg-[#08090a] px-2.5 py-1.5 border border-white/[0.05]"
-                      >
-                        <span className={ev.kind === "kill" ? "text-prism-soft font-medium" : "text-rose-300 font-medium"}>
-                          {ev.kind === "kill" ? `Killed ${ev.otherIgn}` : `Died to ${ev.otherIgn}`}
-                        </span>
-                        <span className="text-slate-400 truncate">
-                          {ev.weaponName} · {formatClockMs(ev.tMs)}
-                        </span>
-                      </div>
-                    ))}
+                    .map((ev, idx) => {
+                      const evReplayId =
+                        (ev as typeof ev & { replayId?: string }).replayId ?? defaultSpotReplayId;
+                      const canWatch = Boolean(onOpenReplay && evReplayId);
+                      const rowContent = (
+                        <>
+                          <span className={ev.kind === "kill" ? "text-prism-soft font-medium truncate" : "text-rose-300 font-medium truncate"}>
+                            {ev.kind === "kill" ? `Killed ${ev.otherIgn}` : `Died to ${ev.otherIgn}`}
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0 text-slate-400">
+                            <span className="truncate max-w-[140px]">
+                              {ev.weaponName} · {formatClockMs(ev.tMs)}
+                            </span>
+                            {canWatch && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-prism/35 bg-prism/10 text-prism-hi text-[10px] font-medium">
+                                <Play className="w-2.5 h-2.5" />
+                                Watch clip
+                              </span>
+                            )}
+                          </span>
+                        </>
+                      );
+
+                      if (canWatch && onOpenReplay && evReplayId) {
+                        return (
+                          <button
+                            key={`${ev.kind}-${ev.tMs}-${ev.order}-${idx}`}
+                            type="button"
+                            onClick={() => onOpenReplay(evReplayId, ev.tMs)}
+                            className="w-full text-left flex items-center justify-between gap-2 rounded bg-[#08090a] px-2.5 py-1.5 border border-white/[0.05] hover:border-prism/45 hover:bg-[#13161b] transition-colors cursor-pointer"
+                          >
+                            {rowContent}
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={`${ev.kind}-${ev.tMs}-${ev.order}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded bg-[#08090a] px-2.5 py-1.5 border border-white/[0.05]"
+                        >
+                          {rowContent}
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             </div>

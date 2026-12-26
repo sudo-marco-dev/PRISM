@@ -129,7 +129,7 @@ export const annotationsRoutes: FastifyPluginAsync<AnnotationsRouteDeps> = async
         });
       }
       const body = createAnnotationSchema.parse(request.body);
-      const maxTMs = Math.max(replay.durationMs + 60_000, MAX_DURATION_MS);
+      const maxTMs = Math.max((replay.meta.durationMs ?? 0) + 60_000, MAX_DURATION_MS);
       if (body.tMs !== undefined && body.tMs !== null && body.tMs > maxTMs) {
         return reply.code(400).send({ error: "Timestamp exceeds replay duration" });
       }

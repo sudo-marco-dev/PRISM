@@ -312,7 +312,7 @@ export function buildBroadcastHudIndex(replay: MatchReplayV1): BroadcastHudIndex
     }
   }
 
-  const mode = replay.meta.mode;
+  const mode: string = replay.meta.mode;
   const maxFinal = Math.max(replay.meta.finalScore[0], replay.meta.finalScore[1]);
   const defaultTarget =
     mode === "hardpoint"

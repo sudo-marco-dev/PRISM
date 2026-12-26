@@ -181,7 +181,7 @@ export function parseTimestampFilter(
  * Paginates PostgREST `.select()` queries past the default 1,000-row cap.
  */
 export async function fetchAllRows<T>(
-  buildPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  buildPage: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
   pageSize = 1000,
   maxRows = 100_000,
 ): Promise<T[]> {
@@ -190,8 +190,8 @@ export async function fetchAllRows<T>(
   while (offset < maxRows) {
     const { data, error } = await buildPage(offset, offset + pageSize - 1);
     if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-    out.push(...data);
+    if (!Array.isArray(data) || data.length === 0) break;
+    out.push(...(data as T[]));
     if (data.length < pageSize) break;
     offset += data.length;
   }

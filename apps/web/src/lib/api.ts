@@ -456,7 +456,7 @@ function mergeAuthHeaders(headers?: HeadersInit): Headers {
   return merged;
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function fetchWithAuthRetry(url: string, init?: RequestInit): Promise<Response> {
   let res = await fetch(url, {
     ...init,
     headers: mergeAuthHeaders(init?.headers),
@@ -469,6 +469,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       res = await fetch(url, { ...init, headers: retryHeaders });
     }
   }
+  return res;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetchWithAuthRetry(url, init);
   const text = await res.text();
   let data: unknown = null;
   if (text) {
@@ -536,6 +541,7 @@ export async function fetchReplayDetail(
 export interface BulkUploadResponse {
   total: number;
   imported: number;
+  merged?: number;
   duplicates: number;
   errors: Array<{ file: string; error: string }>;
   replays: ReplaySummary[];
@@ -1195,9 +1201,7 @@ export async function fetchReplayDebriefMarkdown(
   focusSide?: "us" | "opponent",
 ): Promise<string> {
   const q = buildQuery({ focusTeam, focusSide, format: "markdown" });
-  const res = await fetch(`/api/analytics/debrief/${encodeURIComponent(id)}${q}`, {
-    headers: mergeAuthHeaders(),
-  });
+  const res = await fetchWithAuthRetry(`/api/analytics/debrief/${encodeURIComponent(id)}${q}`);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -1670,9 +1674,9 @@ export async function downloadDebriefPdf(
 ): Promise<{ blob: Blob; filename: string }> {
   const fmt = body.format === "png" ? "png" : "pdf";
   const endpoint = fmt === "png" ? "/api/analytics/debrief/png" : "/api/analytics/debrief/pdf";
-  const res = await fetch(endpoint, {
+  const res = await fetchWithAuthRetry(endpoint, {
     method: "POST",
-    headers: mergeAuthHeaders({ "Content-Type": "application/json" }),
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ...body, format: fmt }),
   });
   if (!res.ok) {
@@ -1707,7 +1711,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export interface DebriefPngChunk {
@@ -1738,9 +1742,9 @@ export function base64PngToBlob(base64: string): Blob {
 export async function downloadDebriefPngChunks(
   body: Omit<DebriefPdfRequest, "format">,
 ): Promise<DebriefPngChunksResponse> {
-  const res = await fetch("/api/analytics/debrief/png-chunks", {
+  const res = await fetchWithAuthRetry("/api/analytics/debrief/png-chunks", {
     method: "POST",
-    headers: mergeAuthHeaders({ "Content-Type": "application/json" }),
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!res.ok) {

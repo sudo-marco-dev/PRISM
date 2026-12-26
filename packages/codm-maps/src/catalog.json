@@ -2668,8 +2668,8 @@
           "id": "a",
           "label": "A",
           "kind": "bomb_site",
-          "x": 4.49,
-          "z": -43.79,
+          "x": -30,
+          "z": -6.5,
           "radiusM": 5,
           "shape": "circle"
         },
@@ -2677,8 +2677,8 @@
           "id": "b",
           "label": "B",
           "kind": "bomb_site",
-          "x": -60.47,
-          "z": -43.52,
+          "x": 28,
+          "z": -6.5,
           "radiusM": 5,
           "shape": "circle"
         }

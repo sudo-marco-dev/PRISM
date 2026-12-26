@@ -614,13 +614,6 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         </div>
       </div>
 
-      {toastMsg && (
-        <div className="rounded-md border border-prism/40 bg-prism/15 px-3 py-2 text-xs text-prism-hi flex items-center gap-2 no-print">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
-
       {errorMsg && (
         <InlineErrorBanner
           message={errorMsg}
@@ -1413,8 +1406,9 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                             <span className="text-amber-300 font-mono">{rev.stars}★</span>
                             <button
                               type="button"
-                              onClick={() => handleDeleteReview(rev.id)}
-                              className="text-slate-500 hover:text-rose-400 no-print"
+                              disabled={deletingReviewId === rev.id}
+                              onClick={() => handleDeleteReview(rev)}
+                              className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-rose-400 disabled:opacity-50 no-print"
                               aria-label="Delete review"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

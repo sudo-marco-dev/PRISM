@@ -375,7 +375,9 @@ function mapCalibrationRow(row: RawMapCalibrationRow): MapCalibrationRecord {
       row.mode === "local_image" ||
       row.mode === "blueprint" ||
       row.mode === "tactical" ||
-      row.mode === "ingame"
+      row.mode === "ingame" ||
+      row.mode === "v1" ||
+      row.mode === "v2"
         ? row.mode
         : "svg",
     worldToPixel: JSON.parse(row.world_to_pixel_json) as AffineMatrix,
@@ -1282,7 +1284,17 @@ export class AppDatabase {
     if (row) {
       return {
         meta: mapReplayMetaRow(row, customNames),
-        summary: this.enrichSummaryWithFocus(hydrateSummary(row.summary_json, row.map_id, row.room_type, row.team_tag ?? null, customNames)),
+        summary: this.enrichSummaryWithFocus(
+          hydrateSummary(
+            row.summary_json,
+            row.map_id,
+            row.room_type,
+            row.team_tag ?? null,
+            customNames,
+            row.quality_flags_json,
+            row.flag_override,
+          ),
+        ),
       };
     }
     const pov = this.db
@@ -1302,7 +1314,17 @@ export class AppDatabase {
     if (!row) return null;
     return {
       meta: mapReplayMetaRow(row, customNames),
-      summary: this.enrichSummaryWithFocus(hydrateSummary(row.summary_json, row.map_id, row.room_type, row.team_tag ?? null, customNames)),
+      summary: this.enrichSummaryWithFocus(
+        hydrateSummary(
+          row.summary_json,
+          row.map_id,
+          row.room_type,
+          row.team_tag ?? null,
+          customNames,
+          row.quality_flags_json,
+          row.flag_override,
+        ),
+      ),
     };
   }
 
@@ -1317,7 +1339,17 @@ export class AppDatabase {
     const povs = this.listReplayPovs(id);
     return {
       meta: mapReplayMetaRow(row, customNames),
-      summary: this.enrichSummaryWithFocus(hydrateSummary(row.summary_json, row.map_id, row.room_type, row.team_tag ?? null, customNames)),
+      summary: this.enrichSummaryWithFocus(
+        hydrateSummary(
+          row.summary_json,
+          row.map_id,
+          row.room_type,
+          row.team_tag ?? null,
+          customNames,
+          row.quality_flags_json,
+          row.flag_override,
+        ),
+      ),
       replay: hydrateReplay(row.parsed_json, customNames, row.crep_path),
       povs,
     };
@@ -1336,7 +1368,15 @@ export class AppDatabase {
     return {
       meta: mapReplayMetaRow(row, customNames),
       summary: this.enrichSummaryWithFocus(
-        hydrateSummary(row.summary_json, row.map_id, row.room_type, row.team_tag ?? null, customNames),
+        hydrateSummary(
+          row.summary_json,
+          row.map_id,
+          row.room_type,
+          row.team_tag ?? null,
+          customNames,
+          row.quality_flags_json,
+          row.flag_override,
+        ),
       ),
       replay: hydrateReplay(row.parsed_json, customNames, row.crep_path),
     };
@@ -1368,6 +1408,8 @@ export class AppDatabase {
             row.room_type,
             row.team_tag ?? null,
             customNames,
+            row.quality_flags_json,
+            row.flag_override,
           ),
         );
       }
@@ -1487,7 +1529,11 @@ export class AppDatabase {
   public listReplaySummaries(filter?: ReplayQueryFilter): ReplaySummary[] {
     const customNames = this.getMapCustomNames();
     const { whereSql, params, roster } = this.buildReplayWhereClause(filter);
-    const limitSql = !roster && filter?.limit ? ` LIMIT ${Math.max(1, Math.floor(filter.limit))}` : "";
+    const limitVal =
+      !roster && typeof filter?.limit === "number" && Number.isFinite(filter.limit) && filter.limit > 0
+        ? Math.min(10_000, Math.max(1, Math.floor(filter.limit)))
+        : null;
+    const limitSql = limitVal !== null ? ` LIMIT ${limitVal}` : "";
     const sql =
       `SELECT r.map_id, r.room_type, COALESCE(r.team_tag, s.team_tag) AS effective_team_tag, ` +
       `r.quality_flags_json, r.flag_override, r.summary_json ` +

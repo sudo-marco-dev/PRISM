@@ -161,8 +161,8 @@
     min-height: 2.25rem !important;
     height: auto !important;
   }
-  /* Reclaim 64px horizontal width & maximize stage height on landscape phones */
-  [data-testid="tablet-icon-rail"] {
+  /* Reclaim 64px horizontal width & maximize stage height on landscape phones during Replay */
+  [data-replay-view="true"] [data-testid="tablet-icon-rail"] {
     display: none !important;
   }
   .prism-landscape-pad-none {
