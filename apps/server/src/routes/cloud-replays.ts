@@ -95,11 +95,70 @@ async function requireCloudTeamContext(
   return { user, teamId, role };
 }
 
+const MAX_RAW_UPLOAD_BYTES = 26_214_400; // 25 MiB
+const UPLOAD_URL_WINDOW_MS = 60_000;
+const UPLOAD_URL_MAX_REQUESTS = 20;
+const uploadUrlRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkUploadUrlRateLimit(userId: string): boolean {
+  const now = Date.now();
+  const entry = uploadUrlRateMap.get(userId);
+  if (!entry || now >= entry.resetAt) {
+    uploadUrlRateMap.set(userId, { count: 1, resetAt: now + UPLOAD_URL_WINDOW_MS });
+    if (uploadUrlRateMap.size > 500) {
+      for (const [k, v] of uploadUrlRateMap.entries()) {
+        if (now >= v.resetAt) uploadUrlRateMap.delete(k);
+      }
+    }
+    return true;
+  }
+  if (entry.count >= UPLOAD_URL_MAX_REQUESTS) return false;
+  entry.count += 1;
+  return true;
+}
+
+function isValidTeamUploadStoragePath(teamId: string, storagePath: string): boolean {
+  if (!storagePath || storagePath.includes("\\") || storagePath.includes("\0")) return false;
+  let decoded = storagePath;
+  try {
+    decoded = decodeURIComponent(storagePath);
+  } catch {
+    return false;
+  }
+  if (decoded.includes("..") || decoded.includes("\\") || decoded.includes("\0")) return false;
+  const parts = storagePath.split("/");
+  if (parts.length !== 2) return false;
+  if (parts[0] !== teamId) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_[A-Za-z0-9._-]+$/i.test(
+    parts[1],
+  );
+}
+
+async function fetchPaginated<T>(
+  queryPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  pageSize = 1000,
+  maxRows = 50_000,
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const rows: T[] = [];
+  for (let from = 0; from < maxRows; from += pageSize) {
+    const to = from + pageSize - 1;
+    const { data, error } = await queryPage(from, to);
+    if (error) return { data: rows, error };
+    const chunk = data ?? [];
+    rows.push(...chunk);
+    if (chunk.length < pageSize) break;
+  }
+  return { data: rows, error: null };
+}
+
 export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
   // 1. Pre-check SHA-256 duplicates & issue direct-to-Storage signed upload URLs (bypasses Vercel 4.5 MB limit)
   fastify.post("/api/cloud/replays/upload-urls", async (request, reply) => {
     const ctx = await requireCloudTeamContext(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    if (!checkUploadUrlRateLimit(ctx.user.userId)) {
+      return reply.code(429).send({ error: "Too many upload requests; wait a minute and try again." });
+    }
 
     const body = uploadUrlsSchema.parse(request.body);
     const batchId = body.batchId ?? crypto.randomUUID();
@@ -152,7 +211,7 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
           .from(RAW_UPLOADS_BUCKET)
           .createSignedUploadUrl(storagePath);
         if (error || !data) {
-          throw new Error(`Failed to create signed upload URL for ${safeName}: ${error?.message ?? "unknown"}`);
+          throw new Error(`Failed to create signed upload URL for ${safeName}`);
         }
         return {
           filename: f.filename,
@@ -174,16 +233,32 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
 
     const body = ingestUploadedSchema.parse(request.body);
-    if (!body.storagePath.startsWith(`${ctx.teamId}/`)) {
-      return reply.code(403).send({ error: "Forbidden: upload path does not belong to active team" });
+    if (!isValidTeamUploadStoragePath(ctx.teamId, body.storagePath)) {
+      return reply.code(403).send({ error: "Forbidden: invalid upload path for active team" });
     }
 
     const admin = getAdminSupabaseClient();
+    if (body.scrimId) {
+      const { data: scrim } = await admin
+        .from("scrims")
+        .select("id")
+        .eq("id", body.scrimId)
+        .eq("team_id", ctx.teamId)
+        .maybeSingle();
+      if (!scrim) {
+        return reply.code(400).send({ error: "Unknown scrimId for active team" });
+      }
+    }
+
     const { data: blob, error: dlErr } = await admin.storage
       .from(RAW_UPLOADS_BUCKET)
       .download(body.storagePath);
     if (dlErr || !blob) {
-      return reply.code(404).send({ error: `Uploaded file not found: ${dlErr?.message ?? "missing"}` });
+      return reply.code(404).send({ error: "Uploaded file not found" });
+    }
+    if (typeof blob.size === "number" && blob.size > MAX_RAW_UPLOAD_BYTES) {
+      await admin.storage.from(RAW_UPLOADS_BUCKET).remove([body.storagePath]).catch(() => {});
+      return reply.code(413).send({ error: "Uploaded replay exceeds 25 MiB limit" });
     }
 
     const buffer = new Uint8Array(await blob.arrayBuffer());
@@ -217,16 +292,22 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
     const body = z.object({ teamId: z.string().uuid().optional() }).parse(request.body ?? {});
     const admin = getAdminSupabaseClient();
 
-    let query = admin
-      .from("matches")
-      .select("id, map_id, mode, room_type, duration_ms, live_start_ms, score_team0, score_team1, quality_flags, summary_json");
-    if (body.teamId) query = query.eq("team_id", body.teamId);
-
-    const { data, error } = await query;
-    if (error) return reply.code(500).send({ error: error.message });
+    const { data, error } = await fetchPaginated((from, to) => {
+      let query = admin
+        .from("matches")
+        .select("id, map_id, mode, room_type, duration_ms, live_start_ms, score_team0, score_team1, quality_flags, summary_json")
+        .order("recorded_at", { ascending: false })
+        .range(from, to);
+      if (body.teamId) query = query.eq("team_id", body.teamId);
+      return query;
+    }, 500, 10_000);
+    if (error) {
+      console.error("[cloud-replays] recompute-flags query failed:", error.message);
+      return reply.code(500).send({ error: "Failed to scan replays" });
+    }
 
     let updated = 0;
-    for (const row of data ?? []) {
+    for (const row of data) {
       const s = (row.summary_json ?? {}) as {
         scoreLimit?: number;
         timeLimitSec?: number;
@@ -246,20 +327,20 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
       const prev = Array.isArray(row.quality_flags) ? row.quality_flags : [];
       const next = quality.qualityFlags;
       if (prev.length !== next.length || prev.some((f, idx) => f !== next[idx])) {
-        await admin
+        const { error: uErr } = await admin
           .from("matches")
           .update({
             quality_flags: next,
             summary_json: { ...s, qualityFlags: next },
           })
           .eq("id", row.id);
-        updated += 1;
+        if (!uErr) updated += 1;
       }
     }
-    return { ok: true, scanned: (data ?? []).length, updated };
+    return { ok: true, scanned: data.length, updated };
   });
 
-  // 3. Team-scoped lightweight match list
+  // 3. Team-scoped lightweight match list (paginated past 250/1,000-row limits)
   fastify.get("/api/cloud/replays", async (request, reply) => {
     const ctx = await requireCloudTeamContext(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
@@ -274,24 +355,44 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
           .enum(["true", "false", "1", "0"])
           .optional()
           .transform((v) => v === "true" || v === "1"),
+        limit: z.coerce.number().int().min(1).max(2000).optional(),
+        offset: z.coerce.number().int().min(0).optional(),
       })
       .parse(request.query ?? {});
 
     const admin = getAdminSupabaseClient();
-    let query = admin
-      .from("matches")
-      .select(
-        "id, scrim_id, match_session_id, primary_sha256, filename, crep_version, pov_count, pov_player_uids, recorded_at, map_id, map_name, mode, room_type, duration_ms, score_team0, score_team1, focus_team, team_tag, quality_flags, flag_override, is_flagged_effective, uploaded_by, summary_json",
-      )
-      .eq("team_id", ctx.teamId)
-      .order("recorded_at", { ascending: false })
-      .limit(250);
-
-    if (q.onlyFlagged) query = query.eq("is_flagged_effective", true);
-    else if (!q.includeFlagged) query = query.eq("is_flagged_effective", false);
+    const fetchList = async () => {
+      if (q.limit !== undefined) {
+        const start = q.offset ?? 0;
+        let query = admin
+          .from("matches")
+          .select(
+            "id, scrim_id, match_session_id, primary_sha256, filename, crep_version, pov_count, pov_player_uids, recorded_at, map_id, map_name, mode, room_type, duration_ms, score_team0, score_team1, focus_team, team_tag, quality_flags, flag_override, is_flagged_effective, uploaded_by, summary_json",
+          )
+          .eq("team_id", ctx.teamId)
+          .order("recorded_at", { ascending: false })
+          .range(start, start + q.limit - 1);
+        if (q.onlyFlagged) query = query.eq("is_flagged_effective", true);
+        else if (!q.includeFlagged) query = query.eq("is_flagged_effective", false);
+        return query;
+      }
+      return fetchPaginated((from, to) => {
+        let query = admin
+          .from("matches")
+          .select(
+            "id, scrim_id, match_session_id, primary_sha256, filename, crep_version, pov_count, pov_player_uids, recorded_at, map_id, map_name, mode, room_type, duration_ms, score_team0, score_team1, focus_team, team_tag, quality_flags, flag_override, is_flagged_effective, uploaded_by, summary_json",
+          )
+          .eq("team_id", ctx.teamId)
+          .order("recorded_at", { ascending: false })
+          .range(from, to);
+        if (q.onlyFlagged) query = query.eq("is_flagged_effective", true);
+        else if (!q.includeFlagged) query = query.eq("is_flagged_effective", false);
+        return query;
+      }, 500, 5000);
+    };
 
     const [{ data, error }, { count: flaggedCount }] = await Promise.all([
-      query,
+      fetchList(),
       admin
         .from("matches")
         .select("id", { count: "exact", head: true })
@@ -299,16 +400,20 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
         .eq("is_flagged_effective", true),
     ]);
 
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) {
+      console.error("[cloud-replays] list failed:", error.message);
+      return reply.code(500).send({ error: "Failed to load replays" });
+    }
 
+    const listRows = data ?? [];
     const nameMap = await resolveProfileNameMap(
       admin,
-      (data ?? []).map((row) => row.uploaded_by as string | null),
+      listRows.map((row) => row.uploaded_by as string | null),
     );
 
     return {
       flaggedCount: flaggedCount ?? 0,
-      replays: (data ?? []).map((row) => ({
+      replays: listRows.map((row) => ({
         ...row.summary_json,
         id: row.id,
         crepVersion: row.crep_version,
@@ -416,7 +521,10 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
       .eq("match_id", match.id);
 
     const { error } = await admin.from("matches").delete().eq("id", match.id).eq("team_id", ctx.teamId);
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) {
+      console.error("[cloud-replays] delete failed:", error.message);
+      return reply.code(500).send({ error: "Failed to delete replay" });
+    }
 
     await admin.storage.from(REPLAYS_CREP_BUCKET).remove([match.crep_storage_path]).catch(() => {});
     const rawPaths = (povs ?? []).map((p) => p.raw_storage_path).filter((p): p is string => Boolean(p));
@@ -438,29 +546,40 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
     return { ok: true, id: match.id };
   });
 
-  // 6. Fast indexed SQL player stats leaderboard (headshots, K/D, ADR, rating, movement, ping)
+  // 6. Fast indexed SQL player stats leaderboard (paginated past PostgREST 1,000-row cap)
   fastify.get("/api/cloud/stats/players", async (request, reply) => {
     const ctx = await requireCloudTeamContext(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
 
     const admin = getAdminSupabaseClient();
-    const { data: flaggedRows } = await admin
-      .from("matches")
-      .select("id")
-      .eq("team_id", ctx.teamId)
-      .eq("is_flagged_effective", true);
-    const flaggedIds = new Set((flaggedRows ?? []).map((r) => String(r.id)));
+    const [flaggedRes, playersRes] = await Promise.all([
+      fetchPaginated((from, to) =>
+        admin
+          .from("matches")
+          .select("id")
+          .eq("team_id", ctx.teamId)
+          .eq("is_flagged_effective", true)
+          .range(from, to),
+      ),
+      fetchPaginated((from, to) =>
+        admin
+          .from("match_players")
+          .select(
+            "match_id, player_uid, ign, kills, deaths, assists, damage, shots_hit, headshots, headshot_pct, match_rating, trades_made, untraded_deaths, no_gun_deaths, slides, jumps, distance_m, avg_ping_ms, isp_carrier, device_model",
+          )
+          .eq("team_id", ctx.teamId)
+          .eq("is_bot", false)
+          .eq("is_spectator", false)
+          .range(from, to),
+      ),
+    ]);
+    const flaggedIds = new Set(flaggedRes.data.map((r) => String(r.id)));
+    const { data, error } = playersRes;
 
-    const { data, error } = await admin
-      .from("match_players")
-      .select(
-        "match_id, player_uid, ign, kills, deaths, assists, damage, shots_hit, headshots, headshot_pct, match_rating, trades_made, untraded_deaths, no_gun_deaths, slides, jumps, distance_m, avg_ping_ms, isp_carrier, device_model",
-      )
-      .eq("team_id", ctx.teamId)
-      .eq("is_bot", false)
-      .eq("is_spectator", false);
-
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) {
+      console.error("[cloud-replays] stats/players failed:", error.message);
+      return reply.code(500).send({ error: "Failed to load player stats" });
+    }
 
     const byUid = new Map<
       string,

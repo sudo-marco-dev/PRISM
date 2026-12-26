@@ -8,8 +8,16 @@ import { parseBuffersParallel } from "../services/parse-worker.js";
 import { computeSha256Hex, ingestParsedReplay } from "../services/replay-ingest.js";
 import type { DriveRunner, ReplaySummary } from "../types.js";
 
-export const DRIVE_FOLDER_ID = "1rdQmkHZ6d5G1yCe9n5w8mIrxlHxQoZpq";
-export const DRIVE_FOLDER_URL = `https://drive.google.com/drive/folders/${DRIVE_FOLDER_ID}`;
+const DRIVE_FOLDER_ID_RE = /^[a-zA-Z0-9_-]{10,128}$/;
+
+function getConfiguredDriveFolderId(): string {
+  return (process.env.PRISM_DRIVE_FOLDER_ID ?? process.env.GAL_DRIVE_FOLDER_ID ?? "").trim();
+}
+
+export const DRIVE_FOLDER_ID = getConfiguredDriveFolderId();
+export const DRIVE_FOLDER_URL = DRIVE_FOLDER_ID
+  ? `https://drive.google.com/drive/folders/${DRIVE_FOLDER_ID}`
+  : "";
 
 export interface DriveRouteDeps {
   db: AppDatabase;
@@ -39,8 +47,36 @@ export function extractDriveFolderId(rawInput: string): string {
   return trimmed;
 }
 
+function isWithinRoots(candidateRealPath: string, realRoots: string[]): boolean {
+  return realRoots.some(
+    (root) => candidateRealPath === root || candidateRealPath.startsWith(root + path.sep),
+  );
+}
+
+function resolveAllowedRealRoots(samplesDir: string, dataDir: string): string[] {
+  const extraRoots = (process.env.GAL_ALLOWED_IMPORT_DIRS ?? "")
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const candidates = [
+    path.resolve(samplesDir),
+    path.resolve(dataDir),
+    ...extraRoots.map((r) => path.resolve(r)),
+  ];
+  const realRoots: string[] = [];
+  for (const dir of candidates) {
+    try {
+      realRoots.push(fs.realpathSync(dir));
+    } catch {
+      realRoots.push(dir);
+    }
+  }
+  return realRoots;
+}
+
 function listBinFilesInDir(
   dirPath: string,
+  realRoots: string[],
   recursive = true,
   rootDir = dirPath,
 ): Array<{ filename: string; fullPath: string; sizeBytes: number }> {
@@ -49,16 +85,30 @@ function listBinFilesInDir(
   const results: Array<{ filename: string; fullPath: string; sizeBytes: number }> = [];
   for (const e of entries) {
     const fullPath = path.join(dirPath, e.name);
-    if (e.isDirectory()) {
-      if (recursive) {
-        results.push(...listBinFilesInDir(fullPath, true, rootDir));
+    let realPath: string;
+    try {
+      realPath = fs.realpathSync(fullPath);
+    } catch {
+      continue;
+    }
+    // Reject symlinks or entries resolving outside allowed roots.
+    if (!isWithinRoots(realPath, realRoots)) continue;
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(realPath);
+    } catch {
+      continue;
+    }
+    if (stat.isDirectory()) {
+      if (recursive && !e.isSymbolicLink()) {
+        results.push(...listBinFilesInDir(realPath, realRoots, true, rootDir));
       }
       continue;
     }
-    if (e.isFile() && e.name.toLowerCase().endsWith(".bin")) {
-      const st = fs.statSync(fullPath);
-      const rel = path.relative(rootDir, fullPath);
-      results.push({ filename: rel || e.name, fullPath, sizeBytes: st.size });
+    if (stat.isFile() && e.name.toLowerCase().endsWith(".bin")) {
+      const rel = path.relative(rootDir, fullPath).split(path.sep).join("/");
+      results.push({ filename: rel || e.name, fullPath: realPath, sizeBytes: stat.size });
     }
   }
   return results.sort((a, b) => a.filename.localeCompare(b.filename));
@@ -69,13 +119,15 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
   const driveRunner = opts.driveRunner ?? new DefaultDriveRunner();
 
   fastify.get("/api/drive/status", async () => {
+    const configuredId = getConfiguredDriveFolderId();
     const resolvedSamples = path.resolve(samplesDir);
+    const realRoots = resolveAllowedRealRoots(samplesDir, dataDir);
     return {
-      folderId: DRIVE_FOLDER_ID,
-      folderUrl: DRIVE_FOLDER_URL,
-      localSamplesDir: resolvedSamples,
+      folderId: configuredId || null,
+      folderUrl: configuredId ? `https://drive.google.com/drive/folders/${configuredId}` : null,
+      localSamplesDir: path.basename(resolvedSamples),
       exists: fs.existsSync(resolvedSamples),
-      availableFiles: listBinFilesInDir(resolvedSamples, true).map(({ filename, sizeBytes }) => ({
+      availableFiles: listBinFilesInDir(resolvedSamples, realRoots, true).map(({ filename, sizeBytes }) => ({
         filename,
         sizeBytes,
       })),
@@ -85,37 +137,48 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
   fastify.post("/api/drive/import-local", async (request, reply) => {
     const body = importLocalBodySchema.parse(request.body);
     const targetDir = body.dir ? path.resolve(body.dir) : path.resolve(samplesDir);
-    const extraRoots = (process.env.GAL_ALLOWED_IMPORT_DIRS ?? "")
-      .split(/[;,]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const allowedRoots = [path.resolve(samplesDir), path.resolve(dataDir), ...extraRoots.map((r) => path.resolve(r))];
-    const isAllowed = allowedRoots.some((root) => {
-      const rel = path.relative(root, targetDir);
-      return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-    });
-    if (!isAllowed) {
+    const realRoots = resolveAllowedRealRoots(samplesDir, dataDir);
+
+    if (!fs.existsSync(targetDir)) {
+      return reply.code(400).send({ error: "Directory does not exist" });
+    }
+    let realTargetDir: string;
+    try {
+      realTargetDir = fs.realpathSync(targetDir);
+    } catch {
+      return reply.code(400).send({ error: "Directory is not accessible" });
+    }
+    if (!isWithinRoots(realTargetDir, realRoots)) {
       return reply.code(403).send({
-        error: `Directory is outside allowed import roots (samples/, data/, or GAL_ALLOWED_IMPORT_DIRS): ${targetDir}`,
+        error: "Directory is outside allowed import roots (samples/, data/, or GAL_ALLOWED_IMPORT_DIRS)",
       });
     }
-    const scrimId = body.scrimId ?? null;
+    if (!fs.statSync(realTargetDir).isDirectory()) {
+      return reply.code(400).send({ error: "Target path is not a directory" });
+    }
 
+    const scrimId = body.scrimId ?? null;
     if (scrimId && !db.getScrimById(scrimId)) {
       return reply.code(400).send({ error: `Unknown scrimId: ${scrimId}` });
     }
 
-    if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
-      return reply.code(400).send({ error: `Directory does not exist: ${targetDir}` });
+    let files = listBinFilesInDir(realTargetDir, realRoots, body.recursive, realTargetDir);
+    if (body.filenames && body.filenames.length > 0) {
+      const wantedNormalized = new Set(
+        body.filenames.map((f) => path.posix.normalize(f.replace(/\\/g, "/")).replace(/^\.\//, "")),
+      );
+      files = files.filter((f) => {
+        const relNorm = path.posix.normalize(f.filename.replace(/\\/g, "/"));
+        return wantedNormalized.has(relNorm) || (!relNorm.includes("/") && wantedNormalized.has(path.basename(relNorm)));
+      });
     }
 
-    let files = listBinFilesInDir(targetDir, body.recursive);
-    if (body.filenames && body.filenames.length > 0) {
-      const wanted = new Set(body.filenames.map((f) => path.basename(f)));
-      files = files.filter((f) => wanted.has(path.basename(f.filename)) || wanted.has(f.filename));
-    }
+    const MAX_IMPORT_FILES = 200;
+    const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
+    let totalBytes = 0;
 
     let imported = 0;
+    let merged = 0;
     let duplicates = 0;
     const replays: ReplaySummary[] = [];
     const errors: Array<{ file: string; error: string }> = [];
@@ -127,11 +190,23 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
       sha256: string;
     }> = [];
 
-    for (const file of files) {
+    for (const file of files.slice(0, MAX_IMPORT_FILES)) {
       const fullPath = file.fullPath;
       const baseName = path.basename(file.filename);
       try {
-        const buf = fs.readFileSync(fullPath);
+        // Re-verify realpath before reading in case of concurrent symlink swap.
+        const realFile = fs.realpathSync(fullPath);
+        if (!isWithinRoots(realFile, realRoots)) {
+          errors.push({ file: file.filename, error: "File resolves outside allowed import roots" });
+          continue;
+        }
+        const st = fs.statSync(realFile);
+        if (totalBytes + st.size > MAX_IMPORT_BYTES) {
+          errors.push({ file: file.filename, error: "Batch exceeds 256 MB RAM safety limit" });
+          break;
+        }
+        const buf = fs.readFileSync(realFile);
+        totalBytes += buf.byteLength;
         const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
         const sha256 = computeSha256Hex(bytes);
         const existing = db.findReplayBySha256(sha256);
@@ -183,6 +258,8 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
           });
           if (res.duplicate) {
             duplicates++;
+          } else if (res.merged) {
+            merged++;
           } else {
             imported++;
           }
@@ -196,12 +273,14 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
       }
     }
 
+    const configuredId = getConfiguredDriveFolderId();
     return {
-      folderId: DRIVE_FOLDER_ID,
-      folderUrl: DRIVE_FOLDER_URL,
-      dir: targetDir,
+      folderId: configuredId || null,
+      folderUrl: configuredId ? `https://drive.google.com/drive/folders/${configuredId}` : null,
+      dir: path.basename(realTargetDir),
       found: files.length,
       imported,
+      merged,
       duplicates,
       errors,
       replays,
@@ -222,7 +301,16 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
       .default({})
       .parse(request.body);
 
-    const folderId = body.folderId ? extractDriveFolderId(body.folderId) : DRIVE_FOLDER_ID;
+    const configuredId = getConfiguredDriveFolderId();
+    const rawFolderId = body.folderId ? extractDriveFolderId(body.folderId) : configuredId;
+    if (!rawFolderId || !DRIVE_FOLDER_ID_RE.test(rawFolderId)) {
+      return reply.code(400).send({
+        error: rawFolderId
+          ? "Invalid Google Drive folder ID format"
+          : "No Google Drive folder ID configured. Pass a folder URL/ID or set PRISM_DRIVE_FOLDER_ID.",
+      });
+    }
+    const folderId = rawFolderId;
     const scrimId = body.scrimId ?? null;
     if (scrimId && !db.getScrimById(scrimId)) {
       return reply.code(400).send({ error: `Unknown scrimId: ${scrimId}` });
@@ -247,6 +335,7 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
     }
 
     let imported = 0;
+    let merged = 0;
     let duplicates = 0;
     const replays: ReplaySummary[] = [];
     const errors: Array<{ file: string; error: string }> = [];
@@ -309,6 +398,8 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
           });
           if (res.duplicate) {
             duplicates++;
+          } else if (res.merged) {
+            merged++;
           } else {
             imported++;
           }
@@ -327,6 +418,7 @@ export const driveRoutes: FastifyPluginAsync<DriveRouteDeps> = async (fastify, o
       folderUrl: `https://drive.google.com/drive/folders/${folderId}`,
       found: remoteFiles.length,
       imported,
+      merged,
       duplicates,
       errors,
       replays,

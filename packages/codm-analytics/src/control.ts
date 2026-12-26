@@ -98,7 +98,8 @@ export function analyzeControl(
   replay: MatchReplayV1,
   options?: AnalyzeControlOptions,
 ): ControlAnalysis {
-  const livesPerTeam = options?.livesPerTeam ?? 30;
+  const rawLivesPerTeam = options?.livesPerTeam ?? 30;
+  const livesPerTeam = Number.isFinite(rawLivesPerTeam) && rawLivesPerTeam > 0 ? rawLivesPerTeam : 30;
   const includeBots = shouldIncludeBots(replay, options?.includeBots);
   const activePlayers = getActivePlayers(replay, includeBots);
   const playerById = new Map(activePlayers.map((p) => [p.id, p]));

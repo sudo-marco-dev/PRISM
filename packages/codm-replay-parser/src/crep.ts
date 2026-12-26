@@ -103,9 +103,12 @@ export function encodeCrepV1(
 
   let pos = 4 + jsonBytes.byteLength;
   for (let i = 0; i < ticks.length; i++) {
+    if (ticks[i].entities.length > 65535) {
+      throw new ReplayDecodeError("Tick entity count exceeds uint16 maximum (65535)", "CREP_OVERFLOW");
+    }
     view.setUint32(pos, Math.max(0, Math.round(ticks[i].tMs)), true);
     pos += 4;
-    view.setUint16(pos, Math.min(65535, ticks[i].entities.length), true);
+    view.setUint16(pos, ticks[i].entities.length, true);
     pos += 2;
   }
 
@@ -114,6 +117,9 @@ export function encodeCrepV1(
     for (let j = 0; j < ents.length; j++) {
       const e = ents[j];
       const pIdx = ensurePlayerIdx(e.playerId);
+      if (pIdx > 65535) {
+        throw new ReplayDecodeError("Player table exceeds uint16 maximum (65535)", "CREP_OVERFLOW");
+      }
       const yawNorm = (((e.yawDeg % 360) + 360) % 360);
       const stanceCode = e.stance !== undefined ? (STANCE_TO_CODE[e.stance] ?? 7) : 7;
       const hasStance = e.stance !== undefined;
@@ -204,10 +210,24 @@ export function decodeCrepV1(
   const headerObj = JSON.parse(
     new TextDecoder().decode(raw.subarray(4, 4 + jsonLen)),
   ) as CrepHeaderJson;
+  if (
+    !headerObj ||
+    typeof headerObj !== "object" ||
+    !headerObj.replay ||
+    typeof headerObj.replay !== "object" ||
+    !Array.isArray(headerObj.playerIdTable)
+  ) {
+    throw new ReplayDecodeError("Invalid .crep JSON header structure", "CORRUPT_CREP");
+  }
 
   let tickMetaPos = 4 + jsonLen;
   const tickCount = headerObj.tickCount;
-  if (!Number.isInteger(tickCount) || tickCount < 0 || tickMetaPos + tickCount * 6 > raw.byteLength) {
+  if (
+    !Number.isInteger(tickCount) ||
+    tickCount < 0 ||
+    tickCount > 2_000_000 ||
+    tickMetaPos + tickCount * 6 > raw.byteLength
+  ) {
     throw new ReplayDecodeError(`Invalid .crep tickCount (${tickCount})`, "CORRUPT_CREP");
   }
   const tickTimes = new Uint32Array(tickCount);

@@ -48,29 +48,37 @@ export function SortableHeader<K extends string>({
 
   return (
     <th
+      scope="col"
       aria-sort={ariaSort}
       className={`px-3 py-2.5 font-medium whitespace-nowrap select-none ${
         align === "right" ? "text-right" : "text-left"
       } ${className}`}
     >
-      <button
-        type="button"
-        onClick={() => onSort(sortKey)}
-        className={`inline-flex items-center gap-1 text-xs font-medium transition-colors ${
-          active ? "text-[#f4f5f7]" : "text-[#a0a6b2] hover:text-[#f4f5f7]"
-        } ${align === "right" ? "flex-row-reverse" : ""}`}
+      <div
+        className={`inline-flex items-center gap-0.5 ${
+          align === "right" ? "flex-row-reverse justify-end" : ""
+        }`}
       >
-        {tip ? <StatTooltip label={label} tip={tip} /> : <span>{label}</span>}
-        {active ? (
-          sort.dir === "asc" ? (
-            <ChevronUp className="w-3.5 h-3.5 text-prism shrink-0" />
+        <button
+          type="button"
+          onClick={() => onSort(sortKey)}
+          className={`inline-flex items-center gap-1 text-xs font-medium transition-colors rounded px-0.5 py-0.5 ${
+            active ? "text-[#f4f5f7]" : "text-[#a0a6b2] hover:text-[#f4f5f7]"
+          } ${align === "right" ? "flex-row-reverse" : ""}`}
+        >
+          <span>{label}</span>
+          {active ? (
+            sort.dir === "asc" ? (
+              <ChevronUp className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+            )
           ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-prism shrink-0" />
-          )
-        ) : (
-          <ChevronsUpDown className="w-3 h-3 text-[#6c7382] shrink-0" />
-        )}
-      </button>
+            <ChevronsUpDown className="w-3 h-3 text-[#6c7382] shrink-0" aria-hidden="true" />
+          )}
+        </button>
+        {tip && <StatTooltip label={label} tip={tip} iconOnly />}
+      </div>
     </th>
   );
 }

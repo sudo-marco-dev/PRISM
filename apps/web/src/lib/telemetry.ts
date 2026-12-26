@@ -278,6 +278,8 @@ export function resolveBombStateAtTime(
     } else if (ev.type === "bomb_defuse") {
       defused = true;
       planted = null;
+    } else if ((ev.type as string) === "bomb_drop") {
+      carrierId = null;
     } else if (ev.type === "kill" && ev.targetId && ev.targetId === carrierId) {
       carrierId = null;
     }
@@ -602,18 +604,31 @@ export function buildSmoothMotionTracks(replay: MatchReplayV1): SmoothMotionCach
     spawnTimesByPlayer.set(pid, [...arr].sort((a, b) => a - b));
   }
 
-  if (replay.posTracks) {
+  // Sample elevation values from primary source per player without double-counting ticks + posTracks
+  const sampledYValues: number[] = [];
+  if (replay.posTracks && Object.keys(replay.posTracks).length > 0) {
+    let totalPts = 0;
+    for (const pts of Object.values(replay.posTracks)) totalPts += pts.length;
+    const stride = Math.max(1, Math.floor(totalPts / 2000));
+    let seen = 0;
     for (const pts of Object.values(replay.posTracks)) {
       for (const pt of pts) {
-        if (Number.isFinite(pt[3])) {
-          yValues.push(pt[3]);
+        if (seen % stride === 0 && Number.isFinite(pt[3])) {
+          sampledYValues.push(pt[3]);
         }
+        seen++;
       }
+    }
+  } else {
+    const stride = Math.max(1, Math.floor(yValues.length / 2000));
+    for (let i = 0; i < yValues.length; i += stride) {
+      sampledYValues.push(yValues[i]);
     }
   }
 
-  yValues.sort((a, b) => a - b);
-  const medianY = yValues.length > 0 ? yValues[Math.floor(yValues.length / 2)] : 0;
+  sampledYValues.sort((a, b) => a - b);
+  const medianY =
+    sampledYValues.length > 0 ? sampledYValues[Math.floor(sampledYValues.length / 2)] : 0;
 
   const segmentsByPlayer = new Map<string, GsnTrackSegment[]>();
   const viewTracksByPlayer = new Map<string, ViewKeyframe[]>();
@@ -917,6 +932,156 @@ function resolvePointAtTime(
   return null;
 }
 
+const teamByIdCache = new WeakMap<MatchReplayV1, Map<string, TeamId>>();
+
+function getTeamById(replay: MatchReplayV1): Map<string, TeamId> {
+  let cached = teamByIdCache.get(replay);
+  if (!cached) {
+    cached = new Map<string, TeamId>();
+    for (const p of replay.players) cached.set(p.id, p.team);
+    teamByIdCache.set(replay, cached);
+  }
+  return cached;
+}
+
+interface ReplayHudIndex {
+  hillChanges: ReplayEvent[];
+  controlLivesByRound: Map<number, NonNullable<MatchReplayV1["controlLives"]>>;
+  controlCapturesByRound: Map<number, NonNullable<MatchReplayV1["controlCaptures"]>>;
+}
+
+const replayHudIndexCache = new WeakMap<MatchReplayV1, ReplayHudIndex>();
+
+function getReplayHudIndex(replay: MatchReplayV1): ReplayHudIndex {
+  let idx = replayHudIndexCache.get(replay);
+  if (idx) return idx;
+
+  const hillChanges = replay.events
+    .filter((e) => e.type === "hill_change")
+    .sort((a, b) => a.tMs - b.tMs);
+
+  const controlLivesByRound = new Map<number, NonNullable<MatchReplayV1["controlLives"]>>();
+  for (const l of replay.controlLives ?? []) {
+    let arr = controlLivesByRound.get(l.roundIndex);
+    if (!arr) {
+      arr = [];
+      controlLivesByRound.set(l.roundIndex, arr);
+    }
+    arr.push(l);
+  }
+  for (const arr of controlLivesByRound.values()) arr.sort((a, b) => a.tMs - b.tMs);
+
+  const controlCapturesByRound = new Map<number, NonNullable<MatchReplayV1["controlCaptures"]>>();
+  for (const c of replay.controlCaptures ?? []) {
+    let arr = controlCapturesByRound.get(c.roundIndex);
+    if (!arr) {
+      arr = [];
+      controlCapturesByRound.set(c.roundIndex, arr);
+    }
+    arr.push(c);
+  }
+  for (const arr of controlCapturesByRound.values()) arr.sort((a, b) => a.tMs - b.tMs);
+
+  idx = { hillChanges, controlLivesByRound, controlCapturesByRound };
+  replayHudIndexCache.set(replay, idx);
+  return idx;
+}
+
+export function resolveActiveRoundAtTime<T extends { startMs: number; endMs: number }>(
+  rounds: T[],
+  tMs: number,
+): T | null {
+  if (rounds.length === 0) return null;
+  for (const r of rounds) {
+    if (tMs >= r.startMs && tMs <= r.endMs) return r;
+  }
+  if (tMs < rounds[0].startMs) return rounds[0];
+  // Between rounds or post-match: stay on the most recently completed round instead of snapping back to R1
+  let prior: T = rounds[0];
+  for (const r of rounds) {
+    if (r.startMs <= tMs) prior = r;
+    else break;
+  }
+  return prior;
+}
+
+function integrateHillScoreAtTime(
+  hillChanges: ReplayEvent[],
+  unlockMs: number,
+  endMs: number,
+  tMs: number,
+  finalPoints: [number, number],
+  rotStartMs: number,
+): { s0: number; s1: number; usedEvents: boolean; latestEvent: ReplayEvent | null } {
+  const clampedT = Math.min(endMs, Math.max(unlockMs, tMs));
+  const relevant: ReplayEvent[] = [];
+  for (const ev of hillChanges) {
+    if (ev.tMs >= rotStartMs && ev.tMs <= endMs) {
+      relevant.push(ev);
+    }
+  }
+  if (relevant.length === 0) {
+    const frac = Math.min(1, Math.max(0, (clampedT - unlockMs) / Math.max(1, endMs - unlockMs)));
+    return {
+      s0: Math.round(finalPoints[0] * frac),
+      s1: Math.round(finalPoints[1] * frac),
+      usedEvents: false,
+      latestEvent: null,
+    };
+  }
+
+  let heldMs0 = 0;
+  let heldMs1 = 0;
+  let totalHeld0 = 0;
+  let totalHeld1 = 0;
+  let curHolder: TeamId | null = null;
+  let curContested = false;
+  let latestEvent: ReplayEvent | null = null;
+  let cursor = unlockMs;
+
+  const accumulate = (from: number, to: number, countForLive: boolean) => {
+    const segStart = Math.max(unlockMs, from);
+    const segEnd = Math.min(endMs, to);
+    if (segEnd <= segStart || curContested || curHolder === null) return;
+    const totalSeg = segEnd - segStart;
+    if (curHolder === 0) totalHeld0 += totalSeg;
+    else totalHeld1 += totalSeg;
+
+    if (countForLive && clampedT > segStart) {
+      const liveEnd = Math.min(clampedT, segEnd);
+      if (liveEnd > segStart) {
+        if (curHolder === 0) heldMs0 += liveEnd - segStart;
+        else heldMs1 += liveEnd - segStart;
+      }
+    }
+  };
+
+  for (const ev of relevant) {
+    if (ev.tMs > cursor) {
+      accumulate(cursor, ev.tMs, true);
+      cursor = ev.tMs;
+    }
+    if (ev.tMs <= tMs) {
+      latestEvent = ev;
+    }
+    const raw = ev.team;
+    curHolder = raw === 0 || raw === 1 ? raw : null;
+    curContested = Boolean(ev.data && (ev.data as Record<string, unknown>).contested);
+  }
+  accumulate(cursor, endMs, true);
+
+  const s0 =
+    totalHeld0 > 0
+      ? Math.min(finalPoints[0], Math.round((heldMs0 / totalHeld0) * finalPoints[0]))
+      : Math.min(finalPoints[0], Math.floor(heldMs0 / 1000));
+  const s1 =
+    totalHeld1 > 0
+      ? Math.min(finalPoints[1], Math.round((heldMs1 / totalHeld1) * finalPoints[1]))
+      : Math.min(finalPoints[1], Math.floor(heldMs1 / 1000));
+
+  return { s0, s1, usedEvents: true, latestEvent };
+}
+
 export function evaluateBulletTracersAtTime(
   replay: MatchReplayV1,
   tMs: number,
@@ -935,8 +1100,7 @@ export function evaluateBulletTracersAtTime(
     else hi = mid;
   }
 
-  const teamById = new Map<string, TeamId>();
-  for (const p of replay.players) teamById.set(p.id, p.team);
+  const teamById = getTeamById(replay);
 
   const out: BulletTracerFrame[] = [];
   for (let i = lo; i < events.length; i++) {
@@ -949,8 +1113,7 @@ export function evaluateBulletTracersAtTime(
       typeof ev.x === "number" &&
       typeof ev.z === "number" &&
       Number.isFinite(ev.x) &&
-      Number.isFinite(ev.z) &&
-      (Math.abs(ev.x) > 0.01 || Math.abs(ev.z) > 0.01);
+      Number.isFinite(ev.z);
     const toPt = hasImpactCoords
       ? { x: ev.x!, z: ev.z! }
       : resolvePointAtTime(replay, ev.targetId, ev.tMs, smoothCache);
@@ -991,10 +1154,13 @@ export function resolveLiveMatchHudAtTime(
     spawnsHeldTeam?: TeamId | null;
   }>,
 ): LiveMatchHudState {
+  const hudIdx = getReplayHudIndex(replay);
+
   if (replay.meta.mode === "hardpoint" && rotations && rotations.length > 0) {
     let s0 = 0;
     let s1 = 0;
     let activeRot = rotations[0];
+    let hillEvt: ReplayEvent | null = null;
     for (const rot of rotations) {
       if (tMs >= rot.endMs) {
         s0 += rot.pointsScored[0];
@@ -1002,24 +1168,37 @@ export function resolveLiveMatchHudAtTime(
         activeRot = rot;
       } else if (tMs >= rot.startMs) {
         activeRot = rot;
+        const integrated = integrateHillScoreAtTime(
+          hudIdx.hillChanges,
+          rot.unlockMs,
+          rot.endMs,
+          tMs,
+          rot.pointsScored,
+          rot.startMs,
+        );
+        hillEvt = integrated.latestEvent;
         if (tMs > rot.unlockMs) {
-          const frac = Math.min(
-            1,
-            Math.max(0, (tMs - rot.unlockMs) / Math.max(1, rot.endMs - rot.unlockMs)),
-          );
-          s0 += Math.round(rot.pointsScored[0] * frac);
-          s1 += Math.round(rot.pointsScored[1] * frac);
+          s0 += integrated.s0;
+          s1 += integrated.s1;
         }
         break;
       }
     }
 
-    const isRotating = tMs < activeRot.unlockMs;
+    const isPostMatch = tMs > rotations[rotations.length - 1].endMs;
+    const isRotating = !isPostMatch && tMs < activeRot.unlockMs;
     const targetEnd = isRotating ? activeRot.unlockMs : activeRot.endMs;
-    const countdownSec = Math.max(0, Math.ceil((targetEnd - tMs) / 1000));
-    const hillEvt = [...replay.events]
-      .filter((e) => e.type === "hill_change" && e.tMs <= tMs && e.tMs >= activeRot.startMs)
-      .pop();
+    const countdownSec = isPostMatch ? 0 : Math.max(0, Math.ceil((targetEnd - tMs) / 1000));
+    if (!hillEvt && !isPostMatch) {
+      for (let i = hudIdx.hillChanges.length - 1; i >= 0; i--) {
+        const e = hudIdx.hillChanges[i];
+        if (e.tMs <= tMs && e.tMs >= activeRot.startMs) {
+          hillEvt = e;
+          break;
+        }
+        if (e.tMs < activeRot.startMs) break;
+      }
+    }
 
     const holderRaw = hillEvt?.team;
     const holderTeam: TeamId | null = holderRaw === 0 || holderRaw === 1 ? holderRaw : null;
@@ -1028,14 +1207,16 @@ export function resolveLiveMatchHudAtTime(
     return {
       score0: Math.min(replay.meta.finalScore[0], s0),
       score1: Math.min(replay.meta.finalScore[1], s1),
-      phaseLabel: isRotating ? "Rotating" : activeRot.label,
-      subLabel: isRotating
-        ? `${activeRot.label} in ${countdownSec} s`
-        : isContested
-          ? `${countdownSec} s · Contested`
-          : holderTeam !== null
-            ? `${countdownSec} s · Held by T${holderTeam + 1}`
-            : `${countdownSec} s`,
+      phaseLabel: isPostMatch ? "Final" : isRotating ? "Rotating" : activeRot.label,
+      subLabel: isPostMatch
+        ? "Match complete"
+        : isRotating
+          ? `${activeRot.label} in ${countdownSec} s`
+          : isContested
+            ? `${countdownSec} s · Contested`
+            : holderTeam !== null
+              ? `${countdownSec} s · Held`
+              : `${countdownSec} s`,
       countdownSec,
       holderTeam,
       isContested,
@@ -1044,8 +1225,7 @@ export function resolveLiveMatchHudAtTime(
   }
 
   // S&D / Control live round score resolution
-  const activeRnd =
-    replay.rounds.find((r) => tMs >= r.startMs && tMs <= r.endMs) ?? replay.rounds[0];
+  const activeRnd = resolveActiveRoundAtTime(replay.rounds, tMs);
   let score0 = 0;
   let score1 = 0;
   for (const r of replay.rounds) {
@@ -1057,7 +1237,9 @@ export function resolveLiveMatchHudAtTime(
       else if (r.winnerTeam === 1) score1++;
     }
   }
-  const remSec = activeRnd ? Math.max(0, Math.ceil((activeRnd.endMs - tMs) / 1000)) : null;
+  const lastRound = replay.rounds[replay.rounds.length - 1];
+  const isPostMatch = Boolean(lastRound && tMs > lastRound.endMs);
+  const remSec = activeRnd && !isPostMatch ? Math.max(0, Math.ceil((activeRnd.endMs - tMs) / 1000)) : null;
 
   let lives0: number | undefined;
   let lives1: number | undefined;
@@ -1068,14 +1250,27 @@ export function resolveLiveMatchHudAtTime(
 
   if (replay.meta.mode === "control") {
     const rndIdx = activeRnd?.index ?? 1;
-    const livesList = (replay.controlLives ?? []).filter((l) => l.roundIndex === rndIdx && l.tMs <= tMs);
-    const latestLives = livesList[livesList.length - 1];
+    const livesList = hudIdx.controlLivesByRound.get(rndIdx) ?? [];
+    let latestLives: (typeof livesList)[number] | undefined;
+    for (let i = livesList.length - 1; i >= 0; i--) {
+      if (livesList[i].tMs <= tMs) {
+        latestLives = livesList[i];
+        break;
+      }
+    }
     lives0 = latestLives ? latestLives.lives[0] : 30;
     lives1 = latestLives ? latestLives.lives[1] : 30;
 
-    const caps = (replay.controlCaptures ?? []).filter((c) => c.roundIndex === rndIdx && c.tMs <= tMs);
-    const lastA = [...caps].reverse().find((c) => c.zone === "A");
-    const lastB = [...caps].reverse().find((c) => c.zone === "B");
+    const caps = hudIdx.controlCapturesByRound.get(rndIdx) ?? [];
+    let lastA: (typeof caps)[number] | undefined;
+    let lastB: (typeof caps)[number] | undefined;
+    for (let i = caps.length - 1; i >= 0; i--) {
+      const c = caps[i];
+      if (c.tMs > tMs) continue;
+      if (!lastA && c.zone === "A") lastA = c;
+      else if (!lastB && c.zone === "B") lastB = c;
+      if (lastA && lastB) break;
+    }
     zoneAProgressPct = lastA ? Math.min(100, Math.round((lastA.progress / 3000) * 100)) : 0;
     zoneBProgressPct = lastB ? Math.min(100, Math.round((lastB.progress / 3000) * 100)) : 0;
     zoneACaptured = Boolean(lastA && (lastA.state === 4 || lastA.progress >= 3000));
@@ -1085,13 +1280,19 @@ export function resolveLiveMatchHudAtTime(
   return {
     score0,
     score1,
-    phaseLabel: activeRnd?.label ?? formatModeLabel(replay.meta.mode),
-    subLabel: remSec !== null ? `${remSec} s` : formatDurationCompact(replay.meta.durationMs),
+    phaseLabel: isPostMatch ? "Final" : activeRnd?.label ?? formatModeLabel(replay.meta.mode),
+    subLabel: isPostMatch
+      ? "Match complete"
+      : remSec !== null
+        ? `${remSec} s`
+        : formatDurationCompact(replay.meta.durationMs),
     countdownSec: remSec,
     holderTeam: null,
     isContested: false,
     isRotating: false,
-    ...(lives0 !== undefined ? { lives0, lives1, zoneAProgressPct, zoneBProgressPct, zoneACaptured, zoneBCaptured } : {}),
+    ...(lives0 !== undefined
+      ? { lives0, lives1, zoneAProgressPct, zoneBProgressPct, zoneACaptured, zoneBCaptured }
+      : {}),
   };
 }
 

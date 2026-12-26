@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { ReplayEvent, RoundSegment } from "@codm/replay-parser";
+import type { GameMode, ReplayEvent, RoundSegment } from "@codm/replay-parser";
 import {
   ChevronLeft,
   ChevronRight,
@@ -19,6 +19,7 @@ export interface TimelineScrubberProps {
   durationMs: number;
   timeMs: number;
   liveStartMs?: number;
+  mode?: GameMode;
   showPreMatch?: boolean;
   onTogglePreMatch?: () => void;
   playing: boolean;
@@ -39,6 +40,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   durationMs,
   timeMs,
   liveStartMs = 0,
+  mode,
   showPreMatch = false,
   onTogglePreMatch,
   playing,
@@ -63,13 +65,16 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   const [trackDims, setTrackDims] = useState<{ w: number; h: number }>({ w: 920, h: 40 });
   const hasPreMatch = liveStartMs > 3500;
   const windowStartMs = !showPreMatch && hasPreMatch ? Math.max(0, liveStartMs - 3000) : 0;
+  const isHardpoint = mode === "hardpoint" || (!mode && rounds.some((r) => /^P\d+/i.test(r.label)));
+  const unitShort = isHardpoint ? "P" : "R";
+  const unitName = isHardpoint ? "hill" : "round";
 
-  // Match scrubber backing canvas to actual displayed width at HiDPI (prevents P1-P4 label horizontal stretch)
+  // Match scrubber backing canvas to actual displayed width at HiDPI
   useEffect(() => {
     const syncTrackSize = () => {
       const wrap = trackWrapRef.current;
       const w = wrap && wrap.clientWidth > 0 ? Math.floor(wrap.clientWidth) : 920;
-      const h = 40;
+      const h = wrap && wrap.clientHeight > 0 ? Math.min(44, Math.max(32, Math.floor(wrap.clientHeight))) : 40;
       setTrackDims((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     syncTrackSize();
@@ -88,7 +93,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     };
   }, []);
 
-  // Effect 1: Render and cache static round blocks & kill density ticks (GSN V.tlImg pattern)
+  // Effect 1: Render and cache static round blocks & kill density ticks
   useEffect(() => {
     const canvas = trackRef.current;
     if (!canvas) return;
@@ -112,7 +117,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     ctx.fillStyle = "#08090a";
     ctx.fillRect(0, 0, w, h);
 
-    // Track 1 (top 18px): Phase / Hill / Round blocks
+    const track1H = Math.max(14, Math.floor(h * 0.45));
+    const track2Y = track1H + 3;
+    const track2H = Math.max(12, h - track2Y - 2);
+
+    // Track 1: Phase / Hill / Round blocks
     for (let i = 0; i < rounds.length; i++) {
       const r = rounds[i];
       if (r.endMs < windowStartMs) continue;
@@ -128,37 +137,38 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           ? "rgba(239, 68, 68, 0.20)"
           : i % 2 === 0
             ? "#171a1f"
-            : "#171a1f";
-      ctx.fillRect(x0, 2, rw - 1, 16);
+            : "#13161b";
+      ctx.fillRect(x0, 2, Math.max(1, rw - 1), track1H);
 
       ctx.strokeStyle = "rgba(255,255,255,0.08)";
       ctx.lineWidth = 1;
-      ctx.strokeRect(x0, 2, rw - 1, 16);
+      ctx.strokeRect(x0, 2, Math.max(1, rw - 1), track1H);
 
       if (rw >= 24) {
         ctx.fillStyle = "#cbd5e1";
         ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "center";
-        ctx.fillText(r.label, x0 + rw / 2, 13);
+        ctx.fillText(r.label, x0 + rw / 2, 2 + Math.round(track1H * 0.72));
       }
     }
 
-    // Track 2 (y=21..38): Dual-team kill density ticks
+    // Track 2: Dual-team kill density ticks
     ctx.fillStyle = "#101214";
-    ctx.fillRect(0, 21, w, 17);
+    ctx.fillRect(0, track2Y, w, track2H);
+    const halfH = Math.max(4, Math.floor((track2H - 2) / 2));
 
     for (const ev of events) {
       if (ev.type !== "kill" || ev.tMs < windowStartMs) continue;
       const kx = Math.round(toX(ev.tMs));
       if (ev.team === 0) {
         ctx.fillStyle = "rgba(212, 255, 59, 0.78)";
-        ctx.fillRect(kx, 22, 2, 7);
+        ctx.fillRect(kx, track2Y + 1, 2, halfH);
       } else if (ev.team === 1) {
         ctx.fillStyle = "rgba(239, 68, 68, 0.78)";
-        ctx.fillRect(kx, 30, 2, 7);
+        ctx.fillRect(kx, track2Y + halfH + 2, 2, halfH);
       } else {
         ctx.fillStyle = "rgba(250, 204, 21, 0.7)";
-        ctx.fillRect(kx, 26, 2, 6);
+        ctx.fillRect(kx, track2Y + Math.floor(track2H / 3), 2, halfH);
       }
     }
 
@@ -187,7 +197,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Hover marker
     if (hoverTimeMs !== null) {
       const hx = toX(hoverTimeMs);
       ctx.strokeStyle = "rgba(255,255,255,0.35)";
@@ -198,7 +207,6 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       ctx.stroke();
     }
 
-    // Playhead
     const px = Math.min(w - 1, Math.max(1, toX(timeMs)));
     ctx.strokeStyle = "#f8fafc";
     ctx.lineWidth = 2;
@@ -207,10 +215,11 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     ctx.lineTo(px, h);
     ctx.stroke();
     ctx.restore();
-  }, [durationMs, windowStartMs, timeMs, rounds, events, hoverTimeMs, trackDims]);
+  }, [durationMs, windowStartMs, timeMs, hoverTimeMs, trackDims]);
 
   const timeFromPointer = (e: React.PointerEvent<HTMLCanvasElement>): number => {
-    const c = trackRef.current!;
+    const c = trackRef.current;
+    if (!c) return timeMs;
     const rect = c.getBoundingClientRect();
     const clientX = Number.isFinite(e.clientX) ? e.clientX : rect.left;
     const ratio = rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0;
@@ -218,15 +227,55 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
     return Math.round(Math.min(durationMs, Math.max(windowStartMs, windowStartMs + ratio * span)));
   };
 
+  const formattedTime =
+    hasPreMatch && !showPreMatch ? formatSignedMatchClockMs(timeMs, liveStartMs) : formatClockMs(timeMs);
+  const formattedTotal =
+    hasPreMatch && !showPreMatch
+      ? formatClockMs(Math.max(0, durationMs - liveStartMs))
+      : formatClockMs(durationMs);
+
+  const handleSliderKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const step = e.shiftKey ? 100 : 1000;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      e.stopPropagation();
+      onTimeChange(Math.max(windowStartMs, timeMs - step));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      onTimeChange(Math.min(durationMs, timeMs + step));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      e.stopPropagation();
+      onTimeChange(windowStartMs);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      e.stopPropagation();
+      onTimeChange(durationMs);
+    } else if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      onTogglePlay();
+    }
+  };
+
   return (
-    <div className="shrink-0 border-t border-white/10 bg-[#101214] px-2.5 lg:px-3 py-1.5 lg:py-2.5 space-y-1.5 lg:space-y-2 prism-safe-bottom lg:pb-2.5 replay-landscape-compact">
+    <div className="shrink-0 border-t border-white/10 bg-[#101214] px-2.5 lg:px-3 py-1.5 lg:py-2 space-y-1.5 prism-safe-bottom lg:pb-2 replay-landscape-compact">
       {/* Multi-Track Canvas Scrubber */}
-      <div ref={trackWrapRef} className="relative prism-touch-stage">
+      <div ref={trackWrapRef} className="relative prism-touch-stage h-11 lg:h-10 replay-landscape-scrubber">
         <canvas
           ref={trackRef}
           width={920}
           height={40}
+          tabIndex={0}
+          role="slider"
+          aria-label="Replay timeline scrubber"
+          aria-valuemin={windowStartMs}
+          aria-valuemax={Math.max(windowStartMs + 1, durationMs)}
+          aria-valuenow={Math.min(durationMs, Math.max(windowStartMs, timeMs))}
+          aria-valuetext={`${formattedTime} of ${formattedTotal}`}
           data-testid="timeline-scrubber-canvas"
+          onKeyDown={handleSliderKeyDown}
           onPointerDown={(e) => {
             draggingRef.current = true;
             e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -255,11 +304,12 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             draggingRef.current = false;
             setHoverTimeMs(null);
           }}
-          onPointerLeave={() => {
-            setHoverTimeMs(null);
-            draggingRef.current = false;
+          onPointerLeave={(e) => {
+            if (!e.currentTarget.hasPointerCapture?.(e.pointerId) && !draggingRef.current) {
+              setHoverTimeMs(null);
+            }
           }}
-          className="w-full h-11 lg:h-10 replay-landscape-scrubber rounded border border-white/10 block cursor-pointer select-none prism-touch-stage"
+          className="w-full h-full rounded border border-white/10 block cursor-pointer select-none prism-touch-stage focus-visible:outline-2 focus-visible:outline-prism"
         />
         {hoverTimeMs !== null && (
           <div className="pointer-events-none absolute -top-6 right-1 rounded bg-[#08090a]/95 border border-white/10 px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-200">
@@ -268,9 +318,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         )}
       </div>
 
-      {/* Mobile (<md) single-row compact transport dock */}
-      <div className="flex md:hidden items-center justify-between gap-1.5 text-xs">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Mobile & Tablet/Landscape (<lg) single-row compact transport dock (>=44px targets) */}
+      <div className="flex lg:hidden items-center justify-between gap-1.5 text-xs">
+        <div className="flex items-center gap-1 min-w-0">
           <button
             type="button"
             onClick={onTogglePlay}
@@ -283,30 +333,24 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           <button
             type="button"
             onClick={() => onJumpRoundDelta(-1)}
-            aria-label="Previous round"
-            className="h-11 px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] font-mono text-[11px] text-ink-2 active:text-bone shrink-0"
+            aria-label={`Previous ${unitName}`}
+            className="h-11 min-w-[44px] px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] font-mono text-[11px] text-ink-2 active:text-bone shrink-0"
           >
-            « P
+            « {unitShort}
           </button>
           <button
             type="button"
             onClick={() => onJumpRoundDelta(1)}
-            aria-label="Next round"
-            className="h-11 px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] font-mono text-[11px] text-ink-2 active:text-bone shrink-0"
+            aria-label={`Next ${unitName}`}
+            className="h-11 min-w-[44px] px-2.5 rounded-[6px] border border-white/10 bg-[#08090a] font-mono text-[11px] text-ink-2 active:text-bone shrink-0"
           >
-            P »
+            {unitShort} »
           </button>
         </div>
 
         <span className="font-mono tabular-nums text-[11px] text-bone truncate px-1">
-          {hasPreMatch && !showPreMatch
-            ? formatSignedMatchClockMs(timeMs, liveStartMs)
-            : formatClockMs(timeMs)}
-          <span className="text-ink-3">
-            /{hasPreMatch && !showPreMatch
-              ? formatClockMs(Math.max(0, durationMs - liveStartMs))
-              : formatClockMs(durationMs)}
-          </span>
+          {formattedTime}
+          <span className="text-ink-3">/{formattedTotal}</span>
         </span>
 
         <button
@@ -324,7 +368,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         open={moreSheetOpen}
         onClose={() => setMoreSheetOpen(false)}
         title="Replay Controls"
-        subtitle={`Speed ${speed}× · ${formatClockMs(timeMs)}`}
+        subtitle={`Speed ${speed}× · ${formattedTime}`}
         testId="mobile-controls-sheet"
       >
         <div className="space-y-4 text-xs">
@@ -335,6 +379,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
                 <button
                   key={s}
                   type="button"
+                  aria-pressed={speed === s}
                   onClick={() => onSpeedChange(s)}
                   className={`h-11 rounded-[6px] border font-mono tabular-nums text-xs ${
                     speed === s
@@ -353,7 +398,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             <div className="grid grid-cols-4 gap-1.5">
               <button
                 type="button"
-                onClick={() => onTimeChange(Math.max(0, timeMs - 1000))}
+                onClick={() => onTimeChange(Math.max(windowStartMs, timeMs - 1000))}
                 className="h-11 rounded-[6px] border border-white/10 bg-[#08090a] font-mono text-ink-2"
               >
                 -1s
@@ -386,6 +431,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             {hasPreMatch && onTogglePreMatch && (
               <button
                 type="button"
+                aria-pressed={showPreMatch}
                 onClick={onTogglePreMatch}
                 className={`flex-1 h-11 rounded-[6px] border text-xs font-medium ${
                   showPreMatch
@@ -402,7 +448,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               className="flex-1 h-11 inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/12 bg-raised text-bone font-medium"
             >
               <Link2 className="w-3.5 h-3.5 text-prism" />
-              {copiedLink ? "Copied link" : "Share ?t="}
+              {copiedLink ? "Link copied" : "Copy clip link"}
             </button>
           </div>
 
@@ -414,8 +460,8 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
         </div>
       </MobileSheet>
 
-      {/* Tablet (md) + Desktop (lg+) full transport & speed controls */}
-      <div className="hidden md:flex flex-wrap items-center justify-between gap-2 text-xs">
+      {/* Desktop (lg+) full transport & speed controls */}
+      <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -439,9 +485,9 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => onTimeChange(Math.max(0, timeMs - 1000))}
+            onClick={() => onTimeChange(Math.max(windowStartMs, timeMs - 1000))}
             aria-label="Step back 1s"
-            title="Step Back 1s (←)"
+            title="Step Back 1s (←, Shift+← for 0.1s)"
             className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -450,7 +496,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             type="button"
             onClick={() => onTimeChange(Math.min(durationMs, timeMs + 1000))}
             aria-label="Step forward 1s"
-            title="Step Forward 1s (→)"
+            title="Step Forward 1s (→, Shift+→ for 0.1s)"
             className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
           >
             <ChevronRight className="w-3.5 h-3.5" />
@@ -459,7 +505,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             type="button"
             onClick={() => onTimeChange(durationMs)}
             aria-label="Jump to end"
-            title="End"
+            title="End (End)"
             className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
           >
             <SkipForward className="w-3.5 h-3.5" />
@@ -469,20 +515,20 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             <button
               type="button"
               onClick={() => onJumpRoundDelta(-1)}
-              aria-label="Previous round"
-              title="Previous Hill / Round ([)"
+              aria-label={`Previous ${unitName}`}
+              title={`Previous ${isHardpoint ? "Hill" : "Round"} ([ or P)`}
               className="px-2 py-1 rounded border border-white/10 bg-[#08090a] font-mono text-[11px] text-slate-300 hover:text-white"
             >
-              « P
+              « {unitShort}
             </button>
             <button
               type="button"
               onClick={() => onJumpRoundDelta(1)}
-              aria-label="Next round"
-              title="Next Hill / Round (])"
+              aria-label={`Next ${unitName}`}
+              title={`Next ${isHardpoint ? "Hill" : "Round"} (] or N)`}
               className="px-2 py-1 rounded border border-white/10 bg-[#08090a] font-mono text-[11px] text-slate-300 hover:text-white"
             >
-              P »
+              {unitShort} »
             </button>
             <button
               type="button"
@@ -503,14 +549,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           </div>
 
           <span className="ml-2 font-mono tabular-nums text-slate-200">
-            {hasPreMatch && !showPreMatch
-              ? formatSignedMatchClockMs(timeMs, liveStartMs)
-              : formatClockMs(timeMs)}{" "}
-            <span className="text-slate-500">
-              / {hasPreMatch && !showPreMatch
-                ? formatClockMs(Math.max(0, durationMs - liveStartMs))
-                : formatClockMs(durationMs)}
-            </span>
+            {formattedTime} <span className="text-slate-400">/ {formattedTotal}</span>
           </span>
         </div>
 
@@ -518,13 +557,14 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
           {hasPreMatch && onTogglePreMatch && (
             <button
               type="button"
+              aria-pressed={showPreMatch}
               onClick={onTogglePreMatch}
               className={`px-2 py-1 rounded border text-[11px] transition-colors ${
                 showPreMatch
                   ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                  : "border-white/10 bg-[#08090a] text-slate-400 hover:text-slate-200"
+                  : "border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
               }`}
-              title="Toggle pre-match setup countdown before -0:03"
+              title="Toggle pre-match countdown"
             >
               Pre-Match
             </button>
@@ -533,10 +573,10 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
             type="button"
             onClick={onShareTimestamp}
             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
-            title="Copy deep-link at current time"
+            title="Copy deep-link at current timestamp"
           >
             <Link2 className="w-3.5 h-3.5 text-prism" />
-            {copiedLink ? "Copied ?t=" : "Share"}
+            {copiedLink ? "Copied link" : "Share"}
           </button>
 
           <div className="flex items-center gap-0.5 rounded border border-white/10 bg-[#08090a] p-0.5">
@@ -544,6 +584,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
               <button
                 key={s}
                 type="button"
+                aria-pressed={speed === s}
                 onClick={() => onSpeedChange(s)}
                 className={`px-1.5 py-0.5 rounded text-[11px] font-mono tabular-nums transition-colors ${
                   speed === s

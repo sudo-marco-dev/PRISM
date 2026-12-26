@@ -129,7 +129,7 @@ const replayAnalyticsQuerySchema = z.object({
 });
 
 const heatmapBodySchema = z.object({
-  replayIds: z.array(z.string().min(1)).optional(),
+  replayIds: z.array(z.string().min(1)).max(200).optional(),
   kind: z.enum(["deaths", "kills", "positions"]),
   playerIds: z.array(z.string().min(1)).optional(),
   team: z.union([z.literal(0), z.literal(1)]).optional(),
@@ -141,11 +141,23 @@ const heatmapBodySchema = z.object({
   minPoints: z.number().int().min(1).max(100).optional(),
 });
 
-function parseTimestampFilter(raw: string | undefined): number | undefined {
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseTimestampFilter(
+  raw: string | undefined,
+  kind: "from" | "to" = "from",
+): number | undefined {
   if (!raw) return undefined;
-  const asNum = Number(raw);
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const asNum = Number(trimmed);
   if (Number.isFinite(asNum)) return asNum;
-  const parsed = Date.parse(raw);
+  if (DATE_ONLY_RE.test(trimmed)) {
+    const iso = kind === "to" ? `${trimmed}T23:59:59.999Z` : `${trimmed}T00:00:00.000Z`;
+    const parsed = Date.parse(iso);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
@@ -373,6 +385,13 @@ function buildDebriefSessionSummaryGroups(
   },
 ): ResolvedSessionSummaryGroup[] {
   const scrimMap = new Map(db.listScrims().map((s) => [s.id, s]));
+  const focusCtx = resolveActiveFocusContext(db, {
+    teamTag: opts.teamTag,
+    rosterId: opts.rosterId,
+    focusPlayerId: opts.focusPlayerId,
+  });
+  const wantedIds = new Set(focusCtx.focusPlayerIds);
+  const clanNeedle = focusCtx.focusClanTag?.toLowerCase();
   const summaries = db.listReplaySummaries({
     roomType: opts.roomType,
     teamTag: opts.teamTag,
@@ -389,7 +408,23 @@ function buildDebriefSessionSummaryGroups(
     const recordedAt = s.recordedAt > 0 ? s.recordedAt : s.createdAt;
     const date = toUtcDateKey(recordedAt);
     const scrim = s.scrimId ? scrimMap.get(s.scrimId) : undefined;
-    const focusTeam: TeamId = s.focusTeam ?? 0;
+    let focusTeam: TeamId = s.focusTeam === 1 ? 1 : 0;
+    if (wantedIds.size > 0) {
+      let t0 = 0;
+      let t1 = 0;
+      for (const pl of s.players) {
+        if (!pl.isSpectator && wantedIds.has(pl.id)) {
+          if (pl.team === 0) t0 += 1;
+          else t1 += 1;
+        }
+      }
+      if (t0 !== t1) focusTeam = t0 > t1 ? 0 : 1;
+    } else if (clanNeedle) {
+      const matched = s.players.find(
+        (pl) => !pl.isSpectator && pl.ign.toLowerCase().includes(clanNeedle),
+      );
+      if (matched) focusTeam = matched.team;
+    }
     const inferredOpp = scrim?.opponent ?? inferOpponentLabelFromPlayers(s.players, focusTeam);
 
     const sessionKey = scrim ? `scrim:${scrim.id}` : `date:${date}:${rt}`;
@@ -458,7 +493,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
     const includeTraining = q.includeTraining || q.mode === "training";
     const includeBots = q.includeBots ?? includeTraining;
     const fromMs = parseTimestampFilter(q.from);
-    const toMs = parseTimestampFilter(q.to);
+    const toMs = parseTimestampFilter(q.to, "to");
 
     const cacheKey = `${db.getMutationVersion()}|overview|${JSON.stringify({
       ...q,
@@ -1068,7 +1103,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       .parse(request.query);
 
     const fromMs = parseTimestampFilter(q.from);
-    const toMs = parseTimestampFilter(q.to);
+    const toMs = parseTimestampFilter(q.to, "to");
     const cacheKey = `${db.getMutationVersion()}|utility-meta|${JSON.stringify({ ...q, fromMs, toMs })}`;
     return responseCache.getOrCompute(cacheKey, () => {
       const sqlFilter = {
@@ -1080,6 +1115,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
         opponent: q.opponent,
         fromMs,
         toMs,
+        includeTraining: q.mode === "training",
       };
 
       if (!q.includeBots) {
@@ -1098,7 +1134,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
   fastify.post("/api/analytics/spawns", async (request) => {
     const body = z
       .object({
-        replayIds: z.array(z.string().min(1)).optional(),
+        replayIds: z.array(z.string().min(1)).max(200).optional(),
         mapId: z.coerce.number().int().optional(),
         hillIndex: z.coerce.number().int().min(1).max(6).optional(),
         timing: z.enum(["all", "first_15s", "mid", "last_15s"]).optional().default("all"),
@@ -1114,7 +1150,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       .parse(request.body ?? {});
 
     const fromMs = parseTimestampFilter(body.from);
-    const toMs = parseTimestampFilter(body.to);
+    const toMs = parseTimestampFilter(body.to, "to");
     const cacheKey = `${db.getMutationVersion()}|spawns|${JSON.stringify({ ...body, fromMs, toMs })}`;
     return responseCache.getOrCompute(cacheKey, () => {
       const replays =
@@ -1167,7 +1203,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       .parse(request.query);
 
     const fromMs = parseTimestampFilter(q.from);
-    const toMs = parseTimestampFilter(q.to);
+    const toMs = parseTimestampFilter(q.to, "to");
     const cacheKey = `${db.getMutationVersion()}|scouting|${JSON.stringify({ ...q, fromMs, toMs })}`;
     return responseCache.getOrCompute(cacheKey, () => {
       const persp = db.getActivePerspective();
@@ -1272,7 +1308,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
     });
   });
 
-  fastify.get("/api/analytics/debrief/session", async (request) => {
+  fastify.get("/api/analytics/debrief/session", async (request, reply) => {
     const q = z
       .object({
         sessionKey: z.string().trim().min(1).optional(),
@@ -1290,7 +1326,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       .parse(request.query);
 
     const cacheKey = `${db.getMutationVersion()}|debrief-session|${JSON.stringify(q)}`;
-    return responseCache.getOrCompute(cacheKey, () => {
+    const payload = responseCache.getOrCompute(cacheKey, () => {
       const focusCtx = resolveActiveFocusContext(db, {
         teamTag: q.teamTag,
         rosterId: q.rosterId,
@@ -1306,10 +1342,13 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       });
 
       const targetGroup = q.sessionKey
-        ? groups.find((g) => g.sessionKey === q.sessionKey) ?? groups[0] ?? null
+        ? groups.find((g) => g.sessionKey === q.sessionKey) ?? null
         : groups[0] ?? null;
 
       if (!targetGroup) {
+        if (q.sessionKey && groups.length > 0) {
+          return { __notFound: true as const };
+        }
         const emptyDebrief = analyzeSessionDebrief([], {
           focusPlayerId: q.focusPlayerId,
           focusTeam: q.focusTeam as TeamId | undefined,
@@ -1352,7 +1391,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
       for (const g of groups) {
         if (g.sessionKey === targetGroup.sessionKey) continue;
         for (const item of g.items) {
-          if (item.recordedAt <= minSessionTs) {
+          if (item.recordedAt < minSessionTs) {
             baselineCandidates.push(item);
           }
         }
@@ -1404,6 +1443,10 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
         reviews,
       };
     });
+    if ("__notFound" in payload) {
+      return reply.code(404).send({ error: `Session "${q.sessionKey}" not found` });
+    }
+    return payload;
   });
 
   const handleDebriefExport = async (
@@ -1658,7 +1701,7 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
     const persp = db.getActivePerspective();
     const resolvedPlayerId = q.playerId ?? persp.playerId ?? undefined;
     const fromMs = parseTimestampFilter(q.from);
-    const toMs = parseTimestampFilter(q.to);
+    const toMs = parseTimestampFilter(q.to, "to");
 
     const cacheKey = `${db.getMutationVersion()}|my-stats|${JSON.stringify({
       ...q,

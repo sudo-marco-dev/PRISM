@@ -19,10 +19,12 @@ import {
 } from "@codm/maps";
 import { lookupWeapon, type MatchReplayV1, type TeamId } from "@codm/replay-parser";
 import {
+  Camera,
   Crosshair,
   Eye,
   EyeOff,
   Flame,
+  Heart,
   HelpCircle,
   Layers,
   Map as MapIcon,
@@ -34,8 +36,10 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Smartphone,
   Target,
+  Tv,
   Users,
   Volume2,
   VolumeX,
@@ -68,6 +72,7 @@ import {
   extractSmoothTrails,
   formatClockMs,
   formatSignedMatchClockMs,
+  resolveActiveRoundAtTime,
   resolveBombStateAtTime,
   resolveLiveMatchHudAtTime,
   type LiveMatchHudState,
@@ -110,9 +115,17 @@ export interface LocalDraftStroke {
   persistedId?: string;
 }
 
+export interface ReplayCanvasHandle {
+  enterFullscreen: () => void;
+  toggleFullscreen: () => void;
+  exportSnapshotPng: () => void;
+}
+
 export interface ReplayCanvasProps {
+  replayId?: string;
   replay: MatchReplayV1;
   ghostReplay?: MatchReplayV1 | null;
+  ghostFocusTeam?: TeamId;
   calibration?: MapCalibrationRecord | null;
   userImageUrl?: string | null;
   annotations?: AnnotationRecord[];
@@ -139,10 +152,12 @@ export interface ReplayCanvasProps {
     color: string;
   }) => Promise<AnnotationRecord | void> | void;
   onDeleteAnnotation?: (annotationId: string) => Promise<void> | void;
+  onClearRoundAnnotations?: (annotationIds: string[]) => Promise<void> | void;
   onCalibrationSaved?: (cal: MapCalibrationRecord, newImageUrl: string | null) => void;
   onOpenMergePov?: () => void;
   onOpenCalibrator?: () => void;
   allowMapAlign?: boolean;
+  showDeveloperInfo?: boolean;
   onShareTimestamp?: (tMs: number) => void;
   fillMobileViewport?: boolean;
   mobileOverflowSlot?: React.ReactNode;
@@ -150,6 +165,10 @@ export interface ReplayCanvasProps {
   liveHudOverride?: LiveMatchHudState | null;
   targetScore?: number;
   modeLabel?: string;
+  usTeamName?: string;
+  oppTeamName?: string;
+  usLogoUrl?: string | null;
+  oppLogoUrl?: string | null;
   fullscreenRequestNonce?: number;
   gunfightStatsByPlayer?: Map<
     string,
@@ -255,9 +274,37 @@ function pointToSegmentDist(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
+function lowerBoundByTime<T extends { tMs: number }>(items: readonly T[], minMs: number): number {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (items[mid].tMs < minMs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function truncateIgn(ign: string, maxLen = 14): string {
+  return ign.length > maxLen ? `${ign.slice(0, maxLen - 1)}…` : ign;
+}
+
+function readInitialCleanFeed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return new URLSearchParams(window.location.search).get("clean") === "1";
+  } catch {
+    return false;
+  }
+}
+
+type ActivePopover = "none" | "layers" | "map" | "draw" | "audio" | "legend";
+
+export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasProps>(({
+  replayId,
   replay,
   ghostReplay = null,
+  ghostFocusTeam,
   calibration = null,
   userImageUrl = null,
   annotations = [],
@@ -277,10 +324,12 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   onSwapTeamsChange,
   onCreateAnnotation,
   onDeleteAnnotation,
+  onClearRoundAnnotations,
   onCalibrationSaved,
   onOpenMergePov,
   onOpenCalibrator,
   allowMapAlign = true,
+  showDeveloperInfo = false,
   onShareTimestamp,
   fillMobileViewport = false,
   mobileOverflowSlot,
@@ -288,13 +337,19 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   liveHudOverride,
   targetScore = 250,
   modeLabel = "Match",
+  usTeamName = "Us",
+  oppTeamName = "Opponent",
+  usLogoUrl = null,
+  oppLogoUrl = null,
   fullscreenRequestNonce = 0,
   gunfightStatsByPlayer,
-}) => {
+}, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageDimsRef = useRef<{ w: number; h: number }>({ w: 960, h: 660 });
+  const copiedLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deletingIdsRef = useRef<Set<string>>(new Set());
 
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<number>(loadInitialPlaybackSpeed);
@@ -313,6 +368,18 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   if (!audioEngineRef.current) {
     audioEngineRef.current = new ReplayAudioEngine();
   }
+  useEffect(() => {
+    const engine = audioEngineRef.current;
+    return () => {
+      engine?.dispose();
+      audioEngineRef.current = null;
+      if (copiedLinkTimerRef.current) {
+        clearTimeout(copiedLinkTimerRef.current);
+        copiedLinkTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const [audioSettings, setAudioSettings] = useState<ReplayAudioSettings>(() =>
     audioEngineRef.current!.getSettings(),
   );
@@ -323,15 +390,61 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   const latestEntitiesRef = useRef<SmoothedEntityFrame[]>([]);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [cleanFeed, setCleanFeed] = useState<boolean>(readInitialCleanFeed);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [bgLoading, setBgLoading] = useState(false);
+  const [alignError, setAlignError] = useState<string | null>(null);
+  const [telestratorError, setTelestratorError] = useState<string | null>(null);
+  const [snapshotError, setSnapshotError] = useState<string | null>(null);
 
-  // Top-right Popover Toggles
-  const [showMapMenu, setShowMapMenu] = useState(false);
-  const [showLayersMenu, setShowLayersMenu] = useState(false);
-  const [showDrawMenu, setShowDrawMenu] = useState(false);
-  const [showAudioMenu, setShowAudioMenu] = useState(false);
-  const [showLegend, setShowLegend] = useState(false);
+  // Unified mutually exclusive popover state
+  const [activePopover, setActivePopover] = useState<ActivePopover>("none");
+  const showMapMenu = activePopover === "map";
+  const showLayersMenu = activePopover === "layers";
+  const showDrawMenu = activePopover === "draw";
+  const showAudioMenu = activePopover === "audio";
+  const showLegend = activePopover === "legend";
+  const setShowMapMenu = useCallback(
+    (u: boolean | ((p: boolean) => boolean)) =>
+      setActivePopover((cur) => {
+        const next = typeof u === "function" ? u(cur === "map") : u;
+        return next ? "map" : cur === "map" ? "none" : cur;
+      }),
+    [],
+  );
+  const setShowLayersMenu = useCallback(
+    (u: boolean | ((p: boolean) => boolean)) =>
+      setActivePopover((cur) => {
+        const next = typeof u === "function" ? u(cur === "layers") : u;
+        return next ? "layers" : cur === "layers" ? "none" : cur;
+      }),
+    [],
+  );
+  const setShowDrawMenu = useCallback(
+    (u: boolean | ((p: boolean) => boolean)) =>
+      setActivePopover((cur) => {
+        const next = typeof u === "function" ? u(cur === "draw") : u;
+        return next ? "draw" : cur === "draw" ? "none" : cur;
+      }),
+    [],
+  );
+  const setShowAudioMenu = useCallback(
+    (u: boolean | ((p: boolean) => boolean)) =>
+      setActivePopover((cur) => {
+        const next = typeof u === "function" ? u(cur === "audio") : u;
+        return next ? "audio" : cur === "audio" ? "none" : cur;
+      }),
+    [],
+  );
+  const setShowLegend = useCallback(
+    (u: boolean | ((p: boolean) => boolean)) =>
+      setActivePopover((cur) => {
+        const next = typeof u === "function" ? u(cur === "legend") : u;
+        return next ? "legend" : cur === "legend" ? "none" : cur;
+      }),
+    [],
+  );
 
   const staticMaps = useMemo(() => listTacticalMaps(), []);
   const catalogOrFallbackMap = useMemo(() => resolveTacticalMapForReplay(replay), [replay]);
@@ -502,6 +615,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [heatmapKind, setHeatmapKind] = useState<HeatmapKind>("deaths");
   const [showGhost, setShowGhost] = useState(true);
+  const [showAllAnnotations, setShowAllAnnotations] = useState(false);
   const [internalFollowedId, setInternalFollowedId] = useState<string | null>(null);
   const followedPlayerId = focusedPlayerId !== undefined ? focusedPlayerId : internalFollowedId;
   const followedPlayerIdRef = useRef<string | null>(followedPlayerId);
@@ -526,7 +640,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     setCamera(resetState);
   }, [updateFollowedPlayer]);
 
-  // Telestrator State with Local Undo/Redo/Eraser History
+  // Telestrator State with Local Undo/Redo/Eraser History (drafts stay local until explicit Save)
   const [drawTool, setDrawTool] = useState<DrawToolMode>("select");
   const [drawColor, setDrawColor] = useState<string>(TELESTRATOR_COLORS[0]);
   const [localStrokes, setLocalStrokes] = useState<LocalDraftStroke[]>([]);
@@ -541,6 +655,35 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   const [noteText, setNoteText] = useState("");
   const [savingNote, setSavingNote] = useState(false);
   const [draftPointsPx, setDraftPointsPx] = useState<Array<{ x: number; y: number }>>([]);
+  const draftPointsPxRef = useRef<Array<{ x: number; y: number }>>([]);
+
+  // Clear draft telestrator strokes, popovers, errors, and camera cleanly when switching to a different replay
+  const replayKey = replayId ?? replay.meta.replayHash;
+  const prevReplayKeyRef = useRef<string>(replayKey);
+  useEffect(() => {
+    if (prevReplayKeyRef.current === replayKey) return;
+    prevReplayKeyRef.current = replayKey;
+    setPlaying(false);
+    setLocalStrokes([]);
+    localStrokesRef.current = [];
+    setUndoStack([]);
+    undoStackRef.current = [];
+    setRedoStack([]);
+    redoStackRef.current = [];
+    setDraftPointsPx([]);
+    draftPointsPxRef.current = [];
+    setNoteText("");
+    setTelestratorError(null);
+    setAlignError(null);
+    setSnapshotError(null);
+    setActivePopover("none");
+    setMobileToolsOpen(false);
+    setDrawTool("select");
+    deletingIdsRef.current.clear();
+    const resetState = { zoom: 1, panX: 0, panY: 0 };
+    cameraRef.current = resetState;
+    setCamera(resetState);
+  }, [replayKey]);
 
   // Pointer interaction refs (supports multi-touch pinch-to-zoom + 2-finger pan)
   const activePointersRef = useRef<Map<number, Point2D>>(new Map());
@@ -753,10 +896,15 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     return out;
   }, [replay.ticks]);
 
-  // Reactive image-wall polygons for Hardpoint hills when curated shapes are absent
+  // Reactive image-wall polygons for Hardpoint hills when curated shapes are absent (deferred during live align drag)
+  const extractedHillPolygonsRef = useRef<Map<string, ZonePoint2D[]>>(new Map());
   const extractedHillPolygons = useMemo(() => {
+    if (alignOpen) return extractedHillPolygonsRef.current;
     const out = new Map<string, ZonePoint2D[]>();
-    if (!bgImg || !bgImg.complete || bgImg.naturalWidth <= 0) return out;
+    if (!bgImg || !bgImg.complete || bgImg.naturalWidth <= 0) {
+      extractedHillPolygonsRef.current = out;
+      return out;
+    }
     if (
       layerMode !== "v1" &&
       layerMode !== "v2" &&
@@ -765,6 +913,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       layerMode !== "blueprint" &&
       layerMode !== "local_image"
     ) {
+      extractedHillPolygonsRef.current = out;
       return out;
     }
     const curatedByLabel = new Map<string, (typeof activeVectorMeta.objectives)[number]>();
@@ -785,8 +934,9 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         out.set(h.label, poly);
       }
     }
+    extractedHillPolygonsRef.current = out;
     return out;
-  }, [bgImg, activeMatrix, layerMode, replay.hills, activeVectorMeta.objectives]);
+  }, [alignOpen, bgImg, activeMatrix, layerMode, replay.hills, activeVectorMeta.objectives]);
 
   // Merged Hardpoint hills with curated geometry, reactive wall-hugging polygons, or user overrides
   const effectiveHills = useMemo(() => {
@@ -986,6 +1136,8 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   }, [layerMode, userImageUrl, activeVectorMeta]);
 
   const durationMs = Math.max(1000, replay.meta.durationMs);
+  const hasPreMatch = (replay.meta.liveStartMs ?? 0) > 3500;
+  const windowStartMs = !showPreMatch && hasPreMatch ? Math.max(0, (replay.meta.liveStartMs ?? 0) - 3000) : 0;
   const timeRef = useRef(timeMs);
   if (!playing) {
     timeRef.current = timeMs;
@@ -993,28 +1145,29 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   const onTimeChangeRef = useRef(onTimeChange);
   onTimeChangeRef.current = onTimeChange;
 
-  const activeRound = useMemo(() => {
-    return (
-      replay.rounds.find((r) => timeMs >= r.startMs && timeMs <= r.endMs) ??
-      replay.rounds[0] ??
-      null
-    );
-  }, [replay.rounds, timeMs]);
+  const activeRound = useMemo(
+    () => resolveActiveRoundAtTime(replay.rounds, timeMs),
+    [replay.rounds, timeMs],
+  );
 
   const jumpToRoundIndex = useCallback(
     (delta: number) => {
       if (replay.rounds.length === 0) return;
       const idx = activeRound ? replay.rounds.findIndex((r) => r.index === activeRound.index) : 0;
       const targetIdx = Math.min(replay.rounds.length - 1, Math.max(0, idx + delta));
-      const target = replay.rounds[targetIdx].startMs;
+      const target = Math.max(windowStartMs, replay.rounds[targetIdx].startMs);
       timeRef.current = target;
       onTimeChange(target);
     },
-    [replay.rounds, activeRound, onTimeChange],
+    [replay.rounds, activeRound, onTimeChange, windowStartMs],
   );
 
   const killEventsSorted = useMemo(
     () => replay.events.filter((e) => e.type === "kill").sort((a, b) => a.tMs - b.tMs),
+    [replay.events],
+  );
+  const spawnEventsSorted = useMemo(
+    () => replay.events.filter((e) => e.type === "spawn").sort((a, b) => a.tMs - b.tMs),
     [replay.events],
   );
 
@@ -1025,18 +1178,24 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       let targetMs = curT;
       if (delta > 0) {
         const next = killEventsSorted.find((k) => k.tMs > curT + 250);
-        targetMs = next ? Math.max(0, next.tMs - 800) : killEventsSorted[killEventsSorted.length - 1].tMs;
+        targetMs = next ? Math.max(windowStartMs, next.tMs - 800) : killEventsSorted[killEventsSorted.length - 1].tMs;
       } else {
-        const prev = [...killEventsSorted].reverse().find((k) => k.tMs < curT - 800);
-        targetMs = prev ? Math.max(0, prev.tMs - 800) : killEventsSorted[0].tMs;
+        let prev: (typeof killEventsSorted)[number] | undefined;
+        for (let i = killEventsSorted.length - 1; i >= 0; i--) {
+          if (killEventsSorted[i].tMs < curT - 800) {
+            prev = killEventsSorted[i];
+            break;
+          }
+        }
+        targetMs = prev ? Math.max(windowStartMs, prev.tMs - 800) : Math.max(windowStartMs, killEventsSorted[0].tMs);
       }
       timeRef.current = targetMs;
       onTimeChange(targetMs);
     },
-    [killEventsSorted, onTimeChange],
+    [killEventsSorted, onTimeChange, windowStartMs],
   );
 
-  // Telestrator Undo / Redo / Clear helpers (using refs to keep React updaters pure)
+  // Telestrator Undo / Redo / Clear helpers (strictly local draft stack — never deletes server rows on Undo/Redo)
   const pushLocalStroke = useCallback((nextStroke: LocalDraftStroke) => {
     const prev = localStrokesRef.current;
     const next = [...prev, nextStroke];
@@ -1044,6 +1203,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     setUndoStack((u) => [...u.slice(-24), prev]);
     setRedoStack([]);
     setLocalStrokes(next);
+    setTelestratorError(null);
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -1051,19 +1211,11 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     if (u.length === 0) return;
     const prevState = u[u.length - 1];
     const curr = localStrokesRef.current;
-    if (onDeleteAnnotation) {
-      const prevIds = new Set(prevState.map((s) => s.id));
-      for (const s of curr) {
-        if (!prevIds.has(s.id) && s.persistedId) {
-          Promise.resolve(onDeleteAnnotation(s.persistedId)).catch(() => {});
-        }
-      }
-    }
     localStrokesRef.current = prevState;
     setUndoStack(u.slice(0, -1));
     setRedoStack((r) => [...r, curr]);
     setLocalStrokes(prevState);
-  }, [onDeleteAnnotation]);
+  }, []);
 
   const handleRedo = useCallback(() => {
     const r = redoStackRef.current;
@@ -1078,20 +1230,55 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
 
   const handleClearStrokes = useCallback(() => {
     const curr = localStrokesRef.current;
-    if (onDeleteAnnotation) {
-      for (const s of curr) {
-        if (s.persistedId) Promise.resolve(onDeleteAnnotation(s.persistedId)).catch(() => {});
-      }
-      for (const ann of annotations) {
-        Promise.resolve(onDeleteAnnotation(ann.id)).catch(() => {});
-      }
-    }
     if (curr.length === 0) return;
     localStrokesRef.current = [];
     setUndoStack((u) => [...u.slice(-24), curr]);
     setRedoStack([]);
     setLocalStrokes([]);
-  }, [annotations, onDeleteAnnotation]);
+  }, []);
+
+  const roundSavedAnnotations = useMemo(() => {
+    if (!activeRound) return annotations;
+    return annotations.filter(
+      (a) =>
+        (a.roundLabel && a.roundLabel === activeRound.label) ||
+        (a.tMs !== null && a.tMs >= activeRound.startMs && a.tMs <= activeRound.endMs),
+    );
+  }, [annotations, activeRound]);
+
+  const handleClearSavedRound = useCallback(async () => {
+    const ids = roundSavedAnnotations.map((a) => a.id);
+    if (ids.length === 0) return;
+    if (onClearRoundAnnotations) {
+      await onClearRoundAnnotations(ids);
+      return;
+    }
+    if (onDeleteAnnotation) {
+      for (const id of ids) {
+        try {
+          await onDeleteAnnotation(id);
+        } catch (err) {
+          setTelestratorError(err instanceof Error ? err.message : "Failed to delete saved annotation");
+          break;
+        }
+      }
+    }
+  }, [roundSavedAnnotations, onClearRoundAnnotations, onDeleteAnnotation]);
+
+  const togglePlaySafe = useCallback(() => {
+    setPlaying((p) => {
+      if (!p) {
+        audioEngineRef.current?.ensureContext();
+        if (timeRef.current >= durationMs - 20) {
+          timeRef.current = windowStartMs;
+          onTimeChangeRef.current(windowStartMs);
+        }
+      }
+      return !p;
+    });
+  }, [durationMs, windowStartMs]);
+
+  const toggleFullscreenRef = useRef<() => void>(() => {});
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1107,6 +1294,20 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         return;
       }
       if (e.key === "Escape") {
+        if (activePopover !== "none") {
+          setActivePopover("none");
+          if (activePopover === "draw") setDrawTool("select");
+          return;
+        }
+        if (alignOpen) {
+          setAlignOpen(false);
+          setEditZonesMode(false);
+          return;
+        }
+        if (cleanFeed) {
+          setCleanFeed(false);
+          return;
+        }
         if (document.fullscreenElement) {
           document.exitFullscreen?.().catch(() => {});
         }
@@ -1125,18 +1326,33 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         return;
       }
       if (e.code === "Space") {
+        // Do not hijack Spacebar when activating a focused button, link, or slider
+        const tag = target?.tagName;
+        if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY" || target?.getAttribute?.("role") === "slider") {
+          return;
+        }
         e.preventDefault();
-        setPlaying((p) => !p);
+        togglePlaySafe();
       } else if (e.code === "ArrowLeft") {
         e.preventDefault();
-        const t = Math.max(0, timeRef.current - 1000);
+        const step = e.shiftKey ? 100 : 1000;
+        const t = Math.max(windowStartMs, timeRef.current - step);
         timeRef.current = t;
         onTimeChange(t);
       } else if (e.code === "ArrowRight") {
         e.preventDefault();
-        const t = Math.min(durationMs, timeRef.current + 1000);
+        const step = e.shiftKey ? 100 : 1000;
+        const t = Math.min(durationMs, timeRef.current + step);
         timeRef.current = t;
         onTimeChange(t);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        timeRef.current = windowStartMs;
+        onTimeChange(windowStartMs);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        timeRef.current = durationMs;
+        onTimeChange(durationMs);
       } else if (e.key === "]" || e.key === "n" || e.key === "N") {
         e.preventDefault();
         jumpToRoundIndex(1);
@@ -1149,11 +1365,33 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       } else if (e.key === ",") {
         e.preventDefault();
         jumpToKillDelta(-1);
+      } else if (e.key === "m" || e.key === "M") {
+        e.preventDefault();
+        audioEngineRef.current?.ensureContext();
+        updateAudioSettings({ muted: !audioEngineRef.current?.getSettings().muted });
+      } else if (e.key === "f" || e.key === "F") {
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          toggleFullscreenRef.current();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [durationMs, jumpToRoundIndex, jumpToKillDelta, onTimeChange, handleUndo, handleRedo]);
+  }, [
+    activePopover,
+    alignOpen,
+    cleanFeed,
+    durationMs,
+    windowStartMs,
+    jumpToRoundIndex,
+    jumpToKillDelta,
+    onTimeChange,
+    handleUndo,
+    handleRedo,
+    togglePlaySafe,
+    updateAudioSettings,
+  ]);
 
   const getViewportTransform = useCallback(
     (logicalW: number, logicalH: number) => {
@@ -1202,10 +1440,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         return { cx: p.x * scale + offsetX, cy: p.y * scale + offsetY };
       };
 
-      const roundObj =
-        replay.rounds.find((r) => frameMs >= r.startMs && frameMs <= r.endMs) ??
-        replay.rounds[0] ??
-        null;
+      const roundObj = resolveActiveRoundAtTime(replay.rounds, frameMs);
       const hudState = resolveLiveMatchHudAtTime(replay, frameMs, rotations);
 
       const tColors =
@@ -1521,19 +1756,35 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
         if (bombState.planted) {
           const bp = toCanvas(bombState.planted.x, bombState.planted.z);
+          const bombDurMs = 40_000;
+          const remMs = Math.max(0, bombDurMs - (frameMs - bombState.planted.tMs));
+          const remFrac = Math.min(1, remMs / bombDurMs);
+          const remSec = Math.ceil(remMs / 1000);
+          const pulse = 0.65 + 0.35 * Math.sin(frameMs / 180);
+          ctx.save();
           ctx.beginPath();
-          ctx.arc(bp.cx, bp.cy, 15, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
-          ctx.lineWidth = 2;
+          ctx.arc(bp.cx, bp.cy, 16, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(239, 68, 68, ${(0.28 * pulse).toFixed(2)})`;
+          ctx.lineWidth = 3;
           ctx.stroke();
           ctx.beginPath();
-          ctx.arc(bp.cx, bp.cy, 7, 0, Math.PI * 2);
+          ctx.arc(bp.cx, bp.cy, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remFrac);
+          ctx.strokeStyle = remSec <= 7 ? "#facc15" : "#ef4444";
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(bp.cx, bp.cy, 9, 0, Math.PI * 2);
           ctx.fillStyle = "#ef4444";
           ctx.fill();
           ctx.fillStyle = "#ffffff";
-          ctx.font = "700 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
           ctx.textAlign = "center";
-          ctx.fillText("C4", bp.cx, bp.cy + 3);
+          ctx.fillText("C4", bp.cx, bp.cy + 3.5);
+          ctx.fillStyle = "rgba(11, 13, 17, 0.92)";
+          ctx.fillRect(bp.cx - 15, bp.cy + 18, 30, 13);
+          ctx.fillStyle = remSec <= 7 ? "#facc15" : "#fca5a5";
+          ctx.fillText(`${remSec}s`, bp.cx, bp.cy + 28);
+          ctx.restore();
         }
       }
 
@@ -1614,15 +1865,16 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
       }
 
-      // 6. Spawns (◆ spawns this rotation + ○ recent individual respawns)
-      if (showSpawns) {
+      // 6. Spawns (◆ spawns this rotation + ○ recent individual respawns) — binary-searched
+      if (showSpawns && spawnEventsSorted.length > 0) {
         const spawnWindowStart =
           replay.meta.mode === "hardpoint" && roundObj
             ? roundObj.startMs
             : Math.max(0, frameMs - 15_000);
-        for (const ev of replay.events) {
-          if (ev.type !== "spawn" || ev.x === undefined || ev.z === undefined) continue;
-          if (ev.tMs > frameMs || ev.tMs < spawnWindowStart) continue;
+        for (let i = lowerBoundByTime(spawnEventsSorted, spawnWindowStart); i < spawnEventsSorted.length; i++) {
+          const ev = spawnEventsSorted[i];
+          if (ev.tMs > frameMs) break;
+          if (ev.x === undefined || ev.z === undefined) continue;
           const sp = toCanvas(ev.x, ev.z);
           const col = ev.team === 1 ? tColors[1].fill : tColors[0].fill;
           const isFreshRespawn = frameMs - ev.tMs <= 4500;
@@ -1630,12 +1882,13 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
       }
 
-      // 6b. Standalone 0x07 Spawn Pop Ripples (drawn directly from events so occluded respawns still pulse without drifting dots)
-      if (showSpawnPops) {
-        for (const ev of replay.events) {
-          if (ev.type !== "spawn" || ev.x === undefined || ev.z === undefined) continue;
+      // 6b. Standalone Spawn Pop Ripples — binary-searched
+      if (showSpawnPops && spawnEventsSorted.length > 0) {
+        for (let i = lowerBoundByTime(spawnEventsSorted, frameMs - 450); i < spawnEventsSorted.length; i++) {
+          const ev = spawnEventsSorted[i];
+          if (ev.tMs > frameMs) break;
+          if (ev.x === undefined || ev.z === undefined) continue;
           const popAge = frameMs - ev.tMs;
-          if (popAge < 0 || popAge > 450) continue;
           const spPt = toCanvas(ev.x, ev.z);
           const spCol = ev.team === 1 ? tColors[1].fill : tColors[0].fill;
           const spProg = Math.min(1, Math.max(0, popAge / 450));
@@ -1650,20 +1903,36 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
       }
 
-      // 7. Ghost Replay Overlay
-      if (ghostSmoothCache && showGhost) {
-        const gEntities = evaluateSmoothFrame(ghostSmoothCache, frameMs, ghostPlayerMap);
+      // 7. Ghost Replay Overlay (aligned by liveStartMs and matched team perspective)
+      if (ghostSmoothCache && ghostReplay && showGhost) {
+        const ghostFrameMs = Math.max(
+          0,
+          frameMs - (replay.meta.liveStartMs ?? 0) + (ghostReplay.meta.liveStartMs ?? 0),
+        );
+        const gUsTeam: TeamId =
+          ghostFocusTeam ??
+          ghostReplay.players.find((p) => !p.isSpectator && (ghostReplay.meta.povPlayerIds.includes(p.id) || p.isPov))
+            ?.team ??
+          0;
+        const gColors =
+          gUsTeam === 0 ? DEFAULT_TEAM_PALETTE : { 0: DEFAULT_TEAM_PALETTE[1], 1: DEFAULT_TEAM_PALETTE[0] };
+        const gEntities = evaluateSmoothFrame(ghostSmoothCache, ghostFrameMs, ghostPlayerMap);
         for (const ge of gEntities) {
           if (!ge.alive) continue;
           const c = toCanvas(ge.x, ge.z);
           ctx.save();
           ctx.setLineDash([3, 3]);
           ctx.beginPath();
-          ctx.arc(c.cx, c.cy, 6, 0, Math.PI * 2);
-          ctx.strokeStyle = tColors[ge.player.team].fill;
-          ctx.globalAlpha = 0.5;
-          ctx.lineWidth = 1.5;
+          ctx.arc(c.cx, c.cy, 6.5, 0, Math.PI * 2);
+          ctx.strokeStyle = gColors[ge.player.team].fill;
+          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1.6;
           ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.font = "600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.fillStyle = gColors[ge.player.team].fill;
+          ctx.fillText(`G`, c.cx, c.cy + 3);
           ctx.restore();
         }
       }
@@ -1691,16 +1960,17 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
       }
 
-      // 9. Persistent Death ✕ Spots
-      if (showDeathMarks) {
+      // 9. Persistent Death ✕ Spots — binary-searched
+      if (showDeathMarks && killEventsSorted.length > 0) {
         const killWindowStart = showAllMatchDeaths
           ? 0
           : replay.meta.mode === "snd" && roundObj
             ? roundObj.startMs
             : Math.max(0, frameMs - 12_000);
 
-        for (const kev of replay.events) {
-          if (kev.type !== "kill" || kev.tMs > frameMs || kev.tMs < killWindowStart) continue;
+        for (let i = lowerBoundByTime(killEventsSorted, killWindowStart); i < killEventsSorted.length; i++) {
+          const kev = killEventsSorted[i];
+          if (kev.tMs > frameMs) break;
           const vPlayer = kev.targetId ? playerMap.get(kev.targetId) : undefined;
           const kx = kev.x;
           const kz = kev.z;
@@ -1739,18 +2009,23 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
 
       // 10. Smoothed 60fps Player Entities + Support Lines + Aim Cones + Knife Badges
       const entities = evaluateSmoothFrame(smoothCache, frameMs, playerMap);
+      const entityById = new Map<string, SmoothedEntityFrame>();
+      for (const e of entities) entityById.set(e.playerId, e);
 
-      if (showKillLines) {
-        for (const kev of replay.events) {
-          if (kev.type !== "kill" || kev.tMs > frameMs || kev.tMs < frameMs - 3000) continue;
-          const kEnt = kev.actorId ? entities.find((e) => e.playerId === kev.actorId) : undefined;
+      if (showKillLines && killEventsSorted.length > 0) {
+        for (let i = lowerBoundByTime(killEventsSorted, frameMs - 3000); i < killEventsSorted.length; i++) {
+          const kev = killEventsSorted[i];
+          if (kev.tMs > frameMs) break;
+          const kEnt = kev.actorId ? entityById.get(kev.actorId) : undefined;
           if (kEnt && kev.x !== undefined && kev.z !== undefined) {
             const from = toCanvas(kEnt.x, kEnt.z);
             const to = toCanvas(kev.x, kev.z);
+            const killerColor = tColors[kEnt.player.team].fill;
             ctx.save();
             ctx.setLineDash([4, 3]);
-            ctx.strokeStyle = "rgba(239, 68, 68, 0.85)";
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = killerColor;
+            ctx.globalAlpha = 0.85;
+            ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.moveTo(from.cx, from.cy);
             ctx.lineTo(to.cx, to.cy);
@@ -1763,7 +2038,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       if (showTeamShape) {
         const focusTeamId: TeamId = effectiveUsTeam;
         const focusAlive = entities.filter((e) => e.alive && e.player.team === focusTeamId);
-        ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
         ctx.textAlign = "center";
         for (let i = 0; i < focusAlive.length; i++) {
           let bestNbr: (typeof focusAlive)[number] | null = null;
@@ -2045,34 +2320,24 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
 
         if (bombState.carrierId === ent.playerId) {
           ctx.fillStyle = "#ef4444";
-          ctx.fillRect(pt.cx + 5, pt.cy - 11, 10, 10);
+          ctx.fillRect(pt.cx + 5, pt.cy - 13, 13, 13);
           ctx.fillStyle = "#ffffff";
-          ctx.font = "700 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
           ctx.textAlign = "center";
-          ctx.fillText("B", pt.cx + 10, pt.cy - 3);
+          ctx.fillText("B", pt.cx + 11.5, pt.cy - 3);
         }
 
         // Compact 24px Live HP Bar under player dot
         if (showHpBars) {
           const hpFrac = Math.max(0, Math.min(1, (ent.hp ?? 100) / 100));
           const barW = 24;
-          const barH = 3;
+          const barH = 3.5;
           const bx = pt.cx - barW / 2;
           const by = pt.cy + 9;
-          ctx.fillStyle = "rgba(11, 13, 17, 0.86)";
+          ctx.fillStyle = "rgba(11, 13, 17, 0.88)";
           ctx.fillRect(bx - 0.5, by - 0.5, barW + 1, barH + 1);
           ctx.fillStyle = hpFrac > 0.6 ? "#10b981" : hpFrac >= 0.3 ? "#f59e0b" : "#ef4444";
           ctx.fillRect(bx, by, Math.max(1, barW * hpFrac), barH);
-        }
-
-        if (showNames) {
-          ctx.font = "500 10px ui-sans-serif, system-ui, sans-serif";
-          ctx.textAlign = "center";
-          const labelW = ctx.measureText(ent.player.ign).width + 6;
-          ctx.fillStyle = "rgba(11, 13, 17, 0.78)";
-          ctx.fillRect(pt.cx - labelW / 2, pt.cy - 22, labelW, 13);
-          ctx.fillStyle = "#f1f5f9";
-          ctx.fillText(ent.player.ign, pt.cx, pt.cy - 12);
         }
 
         if (showStancePills) {
@@ -2085,14 +2350,14 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
               : "";
           const pillText = [stShort, ammoTxt].filter(Boolean).join(" · ");
           if (pillText) {
-            ctx.font = "600 8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
             ctx.textAlign = "center";
-            const pw = ctx.measureText(pillText).width + 6;
+            const pw = ctx.measureText(pillText).width + 8;
             const py = pt.cy + (showHpBars ? 14 : 10);
-            ctx.fillStyle = "rgba(11, 13, 17, 0.82)";
-            ctx.fillRect(pt.cx - pw / 2, py, pw, 10.5);
-            ctx.fillStyle = "#cbd5e1";
-            ctx.fillText(pillText, pt.cx, py + 8);
+            ctx.fillStyle = "rgba(11, 13, 17, 0.88)";
+            ctx.fillRect(pt.cx - pw / 2, py, pw, 12.5);
+            ctx.fillStyle = "#e2e8f0";
+            ctx.fillText(pillText, pt.cx, py + 9.5);
           }
         }
 
@@ -2102,8 +2367,50 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         ctx.restore();
       }
 
-      // 11. Draw Saved Annotations + Local Telestrator Strokes
-      const drawGeom = (geom: AnnotationGeometry, color: string) => {
+      // Second pass: Player IGN labels with truncation, viewport clamping & vertical collision dodge
+      if (showNames) {
+        const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+        const labelH = 14;
+        const sortedForLabels = entities
+          .filter((e) => e.alive)
+          .sort((a, b) => {
+            const aPri = a.playerId === followedPlayerId || a.playerId === selectedPlayerId ? 1 : 0;
+            const bPri = b.playerId === followedPlayerId || b.playerId === selectedPlayerId ? 1 : 0;
+            return bPri - aPri;
+          });
+        ctx.save();
+        ctx.font = "500 10.5px ui-sans-serif, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        for (const ent of sortedForLabels) {
+          const pt = toCanvas(ent.x, ent.z);
+          const displayIgn = truncateIgn(ent.player.ign, logicalW < 520 ? 11 : 14);
+          const labelW = ctx.measureText(displayIgn).width + 8;
+          let lx = Math.max(labelW / 2 + 2, Math.min(logicalW - labelW / 2 - 2, pt.cx));
+          let ly = pt.cy - 24;
+          const overlaps = (x: number, y: number) =>
+            placed.some(
+              (b) => x - labelW / 2 < b.x1 + 2 && x + labelW / 2 > b.x0 - 2 && y < b.y1 + 1 && y + labelH > b.y0 - 1,
+            );
+          for (let attempt = 0; attempt < 4 && overlaps(lx, ly); attempt++) {
+            const dir = attempt % 2 === 0 ? -1 : 1;
+            const step = Math.ceil((attempt + 1) / 2) * (labelH + 2);
+            ly = pt.cy - 24 + dir * step;
+          }
+          ly = Math.max(2, Math.min(logicalH - labelH - 2, ly));
+          placed.push({ x0: lx - labelW / 2, y0: ly, x1: lx + labelW / 2, y1: ly + labelH });
+
+          const staleAlpha = (1 - 0.65 * ent.stale) * (ent.isEstimated ? 0.8 : 1);
+          ctx.globalAlpha = Math.max(0.35, staleAlpha);
+          ctx.fillStyle = "rgba(8, 9, 10, 0.84)";
+          ctx.fillRect(lx - labelW / 2, ly, labelW, labelH);
+          ctx.fillStyle = ent.playerId === followedPlayerId ? "#facc15" : "#f1f5f9";
+          ctx.fillText(displayIgn, lx, ly + 10.5);
+        }
+        ctx.restore();
+      }
+
+      // 11. Draw Saved Annotations (scoped to active round or ±5s unless showAllAnnotations) + Local Draft Strokes
+      const drawGeom = (geom: AnnotationGeometry, color: string, label?: string | null) => {
         ctx.save();
         ctx.strokeStyle = color;
         ctx.fillStyle = color;
@@ -2140,15 +2447,48 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
           ctx.fill();
           ctx.globalAlpha = 0.9;
           ctx.stroke();
+        } else if (geom.type === "pin" && geom.point) {
+          const c = toCanvas(geom.point.x, geom.point.z);
+          ctx.beginPath();
+          ctx.arc(c.cx, c.cy, 7, 0, Math.PI * 2);
+          ctx.fillStyle = color;
+          ctx.fill();
+          ctx.strokeStyle = "#08090a";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(c.cx, c.cy, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#08090a";
+          ctx.fill();
+          if (label) {
+            const shortLbl = truncateIgn(label, 24);
+            ctx.font = "600 10.5px ui-sans-serif, system-ui, sans-serif";
+            const lw = ctx.measureText(shortLbl).width + 10;
+            ctx.fillStyle = "rgba(8, 9, 10, 0.9)";
+            ctx.fillRect(c.cx - lw / 2, c.cy - 24, lw, 15);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(c.cx - lw / 2, c.cy - 24, lw, 15);
+            ctx.fillStyle = "#f4f5f7";
+            ctx.textAlign = "center";
+            ctx.fillText(shortLbl, c.cx, c.cy - 13);
+          }
         }
         ctx.restore();
       };
 
       const persistedAnnotationIds = new Set(annotations.map((a) => a.id));
       for (const ann of annotations) {
+        if (!showAllAnnotations) {
+          const inRound = Boolean(roundObj && ann.roundLabel && ann.roundLabel === roundObj.label);
+          const nearTime = ann.tMs !== null && Math.abs(ann.tMs - frameMs) <= 5000;
+          if (!inRound && !nearTime && (ann.roundLabel !== null || ann.tMs !== null)) {
+            continue;
+          }
+        }
         const g = ann.geometry as AnnotationGeometry | undefined;
         if (g && typeof g === "object" && "type" in g) {
-          drawGeom(g, ann.color ?? "#ef4444");
+          drawGeom(g, ann.color ?? "#ef4444", ann.label);
         }
       }
       for (const ls of localStrokes) {
@@ -2156,30 +2496,31 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         drawGeom(ls.geometry, ls.color);
       }
 
-      // 12. In-Progress Drawing Preview
-      if (draftPointsPx.length > 0) {
+      // 12. In-Progress Drawing Preview (read from ref so rAF loop never restarts per pointermove)
+      const liveDraft = draftPointsPxRef.current;
+      if (liveDraft.length > 0) {
         ctx.save();
         ctx.strokeStyle = drawColor;
         ctx.lineWidth = 2.5;
         ctx.lineCap = "round";
-        if (drawTool === "arrow" && draftPointsPx.length >= 2) {
-          const f = draftPointsPx[0];
-          const l = draftPointsPx[draftPointsPx.length - 1];
+        if (drawTool === "arrow" && liveDraft.length >= 2) {
+          const f = liveDraft[0];
+          const l = liveDraft[liveDraft.length - 1];
           ctx.beginPath();
           ctx.moveTo(f.x, f.y);
           ctx.lineTo(l.x, l.y);
           ctx.stroke();
           drawArrowHead(ctx, f.x, f.y, l.x, l.y, 11);
-        } else if (drawTool === "circle" && draftPointsPx.length >= 2) {
-          const f = draftPointsPx[0];
-          const l = draftPointsPx[draftPointsPx.length - 1];
+        } else if (drawTool === "circle" && liveDraft.length >= 2) {
+          const f = liveDraft[0];
+          const l = liveDraft[liveDraft.length - 1];
           const r = Math.max(8, Math.hypot(l.x - f.x, l.y - f.y));
           ctx.beginPath();
           ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
           ctx.stroke();
         } else {
           ctx.beginPath();
-          draftPointsPx.forEach((p, i) => {
+          liveDraft.forEach((p, i) => {
             if (i === 0) ctx.moveTo(p.x, p.y);
             else ctx.lineTo(p.x, p.y);
           });
@@ -2203,7 +2544,6 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       alignOpen,
       editZonesMode,
       selectedZoneId,
-      effectiveHills,
       alignFootprints,
       alignOpacity,
       alignContrast,
@@ -2223,6 +2563,8 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       showDamageNumbers,
       showStancePills,
       ghostSmoothCache,
+      ghostReplay,
+      ghostFocusTeam,
       showGhost,
       ghostPlayerMap,
       showTrails,
@@ -2231,6 +2573,8 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       showDeathMarks,
       showAllMatchDeaths,
       smoothCache,
+      spawnEventsSorted,
+      killEventsSorted,
       showKillLines,
       showTeamShape,
       showRotationLines,
@@ -2238,6 +2582,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       utilityImpactMap,
       showCones,
       showNames,
+      showAllAnnotations,
       swapTeams,
       effectiveUsTeam,
       basePixelToAlignedPixel,
@@ -2245,7 +2590,6 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       selectedPlayerId,
       annotations,
       localStrokes,
-      draftPointsPx,
       drawTool,
       drawColor,
       getViewportTransform,
@@ -2509,7 +2853,7 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
           const b = toLx(geom.to);
           return pointToSegmentDist(lx, ly, a.x, a.y, b.x, b.y) <= 14;
         }
-        if ((geom.type === "stroke" || geom.type === "polyline") && geom.points.length > 0) {
+        if ((geom.type === "stroke" || geom.type === "polyline" || geom.type === "polygon") && geom.points.length > 0) {
           for (let i = 0; i < geom.points.length - 1; i++) {
             const a = toLx(geom.points[i]);
             const b = toLx(geom.points[i + 1]);
@@ -2520,34 +2864,48 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         }
         if (geom.type === "circle" && geom.center) {
           const c = toLx(geom.center);
-          const rPx = Math.max(8, geom.radiusM * Math.abs(activeMatrix[0]) * scale);
+          const rPx = Math.max(8, geom.radiusM * Math.max(1, Math.hypot(activeMatrix[0], activeMatrix[3]) * scale));
           return Math.abs(Math.hypot(lx - c.x, ly - c.y) - rPx) <= 16;
+        }
+        if (geom.type === "pin" && geom.point) {
+          const c = toLx(geom.point);
+          return Math.hypot(lx - c.x, ly - c.y) <= 16;
         }
         return false;
       };
 
-      setLocalStrokes((prev) => {
-        const hitIdx = prev.findIndex((s) => hitStroke(s.geometry));
-        if (hitIdx < 0) return prev;
-        setUndoStack((u) => [...u.slice(-24), prev]);
+      // Pure update outside React state updater (safe under StrictMode; never triggers confirm() storms)
+      const curr = localStrokesRef.current;
+      const hitIdx = curr.findIndex((s) => hitStroke(s.geometry));
+      if (hitIdx >= 0) {
+        const next = curr.filter((_, idx) => idx !== hitIdx);
+        localStrokesRef.current = next;
+        setUndoStack((u) => [...u.slice(-24), curr]);
         setRedoStack([]);
-        const removed = prev[hitIdx];
-        if (removed.persistedId && onDeleteAnnotation) {
-          Promise.resolve(onDeleteAnnotation(removed.persistedId)).catch(() => {});
-        }
-        return prev.filter((_, idx) => idx !== hitIdx);
-      });
+        setLocalStrokes(next);
+        return;
+      }
 
-      if (onDeleteAnnotation) {
-        for (const ann of annotations) {
+      // If user explicitly taps/drags over a single saved annotation (with dedupe guard), delete cleanly once
+      if (onDeleteAnnotation && interactionRef.current.kind === "erase") {
+        const hitAnn = annotations.find((ann) => {
+          if (deletingIdsRef.current.has(ann.id)) return false;
           const g = ann.geometry as AnnotationGeometry | undefined;
-          if (g && hitStroke(g)) {
-            Promise.resolve(onDeleteAnnotation(ann.id)).catch(() => {});
-          }
+          return Boolean(g && hitStroke(g));
+        });
+        if (hitAnn) {
+          deletingIdsRef.current.add(hitAnn.id);
+          Promise.resolve(onDeleteAnnotation(hitAnn.id))
+            .catch((err) => {
+              setTelestratorError(err instanceof Error ? err.message : "Failed to delete annotation");
+            })
+            .finally(() => {
+              deletingIdsRef.current.delete(hitAnn.id);
+            });
         }
       }
     },
-    [activeMatrix, getViewportTransform, annotations, onDeleteAnnotation],
+    [activeMatrix, getViewportTransform, worldToAlignedPixel, annotations, onDeleteAnnotation],
   );
 
   const handleWheelRef = useRef<(e: WheelEvent) => void>(() => {});
@@ -2635,7 +2993,9 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     // 2nd finger down always transitions seamlessly into pinch-to-zoom + 2-finger pan
     if (activePointersRef.current.size === 2) {
       const [baseP1, baseP2] = Array.from(activePointersRef.current.values());
+      draftPointsPxRef.current = [];
       setDraftPointsPx([]);
+      renderFrameRef.current(timeRef.current);
       if (followedPlayerIdRef.current) updateFollowedPlayer(null);
       if (autoFocusRef.current) setAutoFocus(false);
       interactionRef.current = {
@@ -2682,7 +3042,9 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     }
     if (drawTool !== "select") {
       interactionRef.current = { kind: "draw" };
+      draftPointsPxRef.current = [pt];
       setDraftPointsPx([pt]);
+      renderFrameRef.current(timeRef.current);
       return;
     }
     interactionRef.current = {
@@ -2723,15 +3085,36 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
 
     if (inter.kind === "zone_drag") {
       const worldPt = logicalToWorld(pt.x, pt.y);
+      const nx = Math.round(worldPt.x * 100) / 100;
+      const nz = Math.round(worldPt.z * 100) / 100;
       setZoneOverrides((prev) => {
+        const existingOv = prev.find(
+          (z) => z.id === inter.zoneId || z.label.trim().toUpperCase() === inter.zoneLabel.trim().toUpperCase(),
+        );
         const baseHill = effectiveHills.find((h) => canonicalHillZoneId(h) === inter.zoneId);
+        const prevX = existingOv?.x ?? baseHill?.x ?? nx;
+        const prevZ = existingOv?.z ?? baseHill?.z ?? nz;
+        const dx = nx - prevX;
+        const dz = nz - prevZ;
+        const srcPoly = existingOv?.polygon ?? baseHill?.polygon;
+        const srcShape =
+          existingOv?.shape ??
+          (baseHill && "shape" in baseHill ? baseHill.shape : undefined);
+        const shiftedPoly = srcPoly?.map((v) => ({
+          x: Math.round((v.x + dx) * 100) / 100,
+          z: Math.round((v.z + dz) * 100) / 100,
+        }));
         const nextEntry: ZoneOverride = {
+          ...(existingOv ?? {}),
           id: inter.zoneId,
           label: inter.zoneLabel,
-          x: Math.round(worldPt.x * 100) / 100,
-          z: Math.round(worldPt.z * 100) / 100,
-          widthM: baseHill?.widthM ?? 10.5,
-          depthM: baseHill?.depthM ?? 10.5,
+          x: nx,
+          z: nz,
+          widthM: existingOv?.widthM ?? baseHill?.widthM ?? 10.5,
+          depthM: existingOv?.depthM ?? baseHill?.depthM ?? 10.5,
+          ...(srcShape ? { shape: srcShape } : {}),
+          ...(shiftedPoly ? { polygon: shiftedPoly } : {}),
+          ...(existingOv?.pixelPolygon ? { pixelPolygon: undefined } : {}),
         };
         return [
           ...prev.filter(
@@ -2796,14 +3179,17 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     }
 
     if (inter.kind === "draw") {
-      setDraftPointsPx((prev) => {
-        if (drawTool === "arrow" || drawTool === "circle") {
-          return prev.length > 0 ? [prev[0], pt] : [pt];
-        }
+      const prev = draftPointsPxRef.current;
+      let next: Array<{ x: number; y: number }>;
+      if (drawTool === "arrow" || drawTool === "circle") {
+        next = prev.length > 0 ? [prev[0], pt] : [pt];
+      } else {
         const last = prev[prev.length - 1];
-        if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 3) return prev;
-        return [...prev, pt];
-      });
+        if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 3) return;
+        next = [...prev, pt];
+      }
+      draftPointsPxRef.current = next;
+      renderFrameRef.current(timeRef.current);
     }
   };
 
@@ -2877,21 +3263,20 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     }
 
     if (inter.kind !== "draw") return;
-    const pts = draftPointsPx;
+    const pts = draftPointsPxRef.current;
+    draftPointsPxRef.current = [];
     setDraftPointsPx([]);
+    renderFrameRef.current(timeRef.current);
     if (pts.length < 2) return;
 
     let geometry: AnnotationGeometry;
-    let kind: "stroke" | "arrow" | "circle" = "stroke";
     if (drawTool === "arrow") {
-      kind = "arrow";
       geometry = {
         type: "arrow",
         from: logicalToWorld(pts[0].x, pts[0].y),
         to: logicalToWorld(pts[pts.length - 1].x, pts[pts.length - 1].y),
       };
     } else if (drawTool === "circle") {
-      kind = "circle";
       const cWorld = logicalToWorld(pts[0].x, pts[0].y);
       const edgeWorld = logicalToWorld(pts[pts.length - 1].x, pts[pts.length - 1].y);
       geometry = {
@@ -2907,33 +3292,17 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
     }
 
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    // Keep stroke as local draft until coach clicks Save note (prevents duplicate rows & server deletes on Undo)
     pushLocalStroke({
       id: localId,
       color: drawColor,
       geometry,
     });
-
-    if (onCreateAnnotation) {
-      try {
-        const res = await onCreateAnnotation({
-          roundLabel: activeRound?.label ?? null,
-          tMs: Math.round(timeRef.current),
-          kind,
-          geometry,
-          color: drawColor,
-        });
-        if (res && typeof res === "object" && "id" in res) {
-          const pid = res.id;
-          setLocalStrokes((prev) => prev.map((s) => (s.id === localId ? { ...s, persistedId: pid } : s)));
-        }
-      } catch {
-        // local stroke still rendered cleanly
-      }
-    }
   };
 
   const handleSaveAlign = async () => {
     setSavingAlign(true);
+    setAlignError(null);
     try {
       const saveMode: MapCalibrationRecord["mode"] =
         layerMode === "local_image"
@@ -2993,6 +3362,10 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       );
       setAlignOpen(false);
       setEditZonesMode(false);
+    } catch (err) {
+      setAlignError(
+        err instanceof Error ? err.message : "Failed to save map alignment. Check permissions or server connection.",
+      );
     } finally {
       setSavingAlign(false);
     }
@@ -3000,38 +3373,89 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
 
   const handleUploadCustomMap = async (file: File) => {
     setSavingAlign(true);
+    setAlignError(null);
     try {
       const up = await uploadMapImage(replay.meta.mapId, file);
       setLayerMode("local_image");
       setCustomMatrixOverride(up.calibration.worldToPixel);
       onCalibrationSaved?.(up.calibration, up.imageUrl);
+    } catch (err) {
+      setAlignError(
+        err instanceof Error
+          ? err.message
+          : "Failed to upload custom map image (not supported in cloud mode).",
+      );
     } finally {
       setSavingAlign(false);
     }
   };
 
-  const handleSaveAsNote = async () => {
-    if (!onCreateAnnotation || (localStrokes.length === 0 && !noteText.trim())) return;
+  const handleSaveAsNote = async (): Promise<boolean> => {
+    if (!onCreateAnnotation || (localStrokes.length === 0 && !noteText.trim())) return false;
     setSavingNote(true);
+    setTelestratorError(null);
+    const trimmedNote = noteText.trim() || null;
+    const roundLabel = activeRound?.label ?? null;
+    const savedTMs = Math.round(timeRef.current);
+
     try {
-      const targetStroke = localStrokes[localStrokes.length - 1];
-      await onCreateAnnotation({
-        roundLabel: activeRound?.label ?? null,
-        tMs: Math.round(timeRef.current),
-        kind:
-          targetStroke?.geometry.type === "arrow"
-            ? "arrow"
-            : targetStroke?.geometry.type === "circle"
-              ? "circle"
-              : targetStroke
-                ? "stroke"
-                : "pin",
-        geometry: targetStroke?.geometry ?? { type: "pin", point: { x: 0, z: 0 } },
-        label: noteText.trim() || null,
-        color: targetStroke?.color ?? drawColor,
-      });
+      if (localStrokes.length === 0) {
+        const { w, h } = stageDimsRef.current;
+        const centerWorld = logicalToWorld(w / 2, h / 2);
+        await onCreateAnnotation({
+          roundLabel,
+          tMs: savedTMs,
+          kind: "pin",
+          geometry: { type: "pin", point: { x: Math.round(centerWorld.x * 100) / 100, z: Math.round(centerWorld.z * 100) / 100 } },
+          label: trimmedNote,
+          color: drawColor,
+        });
+      } else {
+        // Persist EVERY draft stroke in order (attach note label to the last stroke so no strokes are dropped or duplicated)
+        const strokesToSave = [...localStrokes];
+        const remaining: LocalDraftStroke[] = [];
+        for (let i = 0; i < strokesToSave.length; i++) {
+          const st = strokesToSave[i];
+          const kind: "stroke" | "arrow" | "circle" =
+            st.geometry.type === "arrow"
+              ? "arrow"
+              : st.geometry.type === "circle"
+                ? "circle"
+                : "stroke";
+          try {
+            await onCreateAnnotation({
+              roundLabel,
+              tMs: savedTMs,
+              kind,
+              geometry: st.geometry,
+              label: i === strokesToSave.length - 1 ? trimmedNote : null,
+              color: st.color,
+            });
+          } catch (err) {
+            remaining.push(...strokesToSave.slice(i));
+            localStrokesRef.current = remaining;
+            setLocalStrokes(remaining);
+            setTelestratorError(
+              err instanceof Error ? err.message : "Failed to save telestrator note. Unsaved strokes retained.",
+            );
+            return false;
+          }
+        }
+      }
+
+      localStrokesRef.current = [];
+      setLocalStrokes([]);
+      setUndoStack([]);
+      setRedoStack([]);
       setNoteText("");
       setShowDrawMenu(false);
+      setDrawTool("select");
+      return true;
+    } catch (err) {
+      setTelestratorError(
+        err instanceof Error ? err.message : "Failed to save note. Your draft is still here.",
+      );
+      return false;
     } finally {
       setSavingNote(false);
     }
@@ -3048,41 +3472,85 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
       navigator.clipboard?.writeText(url.toString()).catch(() => {});
     }
     setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 1800);
+    if (copiedLinkTimerRef.current) clearTimeout(copiedLinkTimerRef.current);
+    copiedLinkTimerRef.current = setTimeout(() => {
+      copiedLinkTimerRef.current = null;
+      setCopiedLink(false);
+    }, 1800);
   };
 
-  const toggleFullscreen = () => {
+  const exportSnapshotPng = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    setSnapshotError(null);
+    try {
+      const dataUrl = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      const slug = activeVectorMeta.slug || "replay";
+      a.download = `prism-${slug}-${Math.round(timeRef.current)}ms.png`;
+      a.click();
+    } catch (err) {
+      setSnapshotError(
+        err instanceof Error
+          ? `Snapshot failed: ${err.message}`
+          : "Cannot export PNG — active map image blocks cross-origin canvas export.",
+      );
+    }
+  }, [activeVectorMeta.slug]);
+
+  const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el || typeof document === "undefined") return;
-    const next = !isFullscreen;
-    setIsFullscreen(next);
-    const orientation = (screen as unknown as { orientation?: { lock?: (o: string) => Promise<void>; unlock?: () => void } }).orientation;
-    if (next) {
-      setRotateHintDismissed(false);
-      el.requestFullscreen?.()
-        .then(() => orientation?.lock?.("landscape")?.catch(() => {}))
-        .catch(() => {
-          orientation?.lock?.("landscape")?.catch(() => {});
-        });
-    } else {
-      setImmersiveHud(false);
-      try {
-        orientation?.unlock?.();
-      } catch {
-        // Ignore browsers that block unlock
+    setIsFullscreen((prev) => {
+      const next = !prev;
+      const orientation = (
+        screen as unknown as { orientation?: { lock?: (o: string) => Promise<void>; unlock?: () => void } }
+      ).orientation;
+      if (next) {
+        setRotateHintDismissed(false);
+        el.requestFullscreen?.()
+          .then(() => orientation?.lock?.("landscape")?.catch(() => {}))
+          .catch(() => {
+            orientation?.lock?.("landscape")?.catch(() => {});
+          });
+      } else {
+        setImmersiveHud(false);
+        setCleanFeed(false);
+        try {
+          orientation?.unlock?.();
+        } catch {
+          // Ignore browsers that block unlock
+        }
+        if (document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => {});
+        }
       }
-      if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch(() => {});
-      }
-    }
-  };
+      return next;
+    });
+  }, []);
 
+  toggleFullscreenRef.current = toggleFullscreen;
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      enterFullscreen: () => {
+        if (!isFullscreen) toggleFullscreen();
+      },
+      toggleFullscreen,
+      exportSnapshotPng,
+    }),
+    [isFullscreen, toggleFullscreen, exportSnapshotPng],
+  );
+
+  // Kept strictly for backwards compatibility if a caller still increments fullscreenRequestNonce
   useEffect(() => {
     if (fullscreenRequestNonce !== lastFsNonceRef.current) {
       lastFsNonceRef.current = fullscreenRequestNonce;
       if (!isFullscreen) toggleFullscreen();
     }
-  }, [fullscreenRequestNonce]);
+  }, [fullscreenRequestNonce, isFullscreen, toggleFullscreen]);
 
   const liveHud = useMemo(
     () => resolveLiveMatchHudAtTime(replay, timeMs, rotations),
@@ -3090,11 +3558,15 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
   );
 
   const recentFeedKills = useMemo(() => {
-    return replay.events
-      .filter((ev) => ev.type === "kill" && ev.tMs <= timeMs && ev.tMs >= timeMs - 5000)
-      .slice(-3)
-      .reverse();
-  }, [replay.events, timeMs]);
+    if (killEventsSorted.length === 0) return [];
+    const out: (typeof killEventsSorted)[number][] = [];
+    for (let i = lowerBoundByTime(killEventsSorted, timeMs - 5000); i < killEventsSorted.length; i++) {
+      const ev = killEventsSorted[i];
+      if (ev.tMs > timeMs) break;
+      out.push(ev);
+    }
+    return out.slice(-3).reverse();
+  }, [killEventsSorted, timeMs]);
 
   const activeSelectedId = selectedPlayerId !== undefined ? selectedPlayerId : followedPlayerId;
   const selectedBroadcastSnap =
@@ -3120,8 +3592,8 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
             : "relative rounded-lg border border-white/10"
       }`}
     >
-      {/* CODM-Style Horizontal Spectator Top Bar (always visible in Fullscreen, incl. Immersive mode) */}
-      {isFullscreen && broadcastSnapshots && orderedBroadcastPlayers && (
+      {/* CODM-Style Horizontal Spectator Top Bar (hidden in Clean Feed OBS capture mode) */}
+      {isFullscreen && !cleanFeed && broadcastSnapshots && orderedBroadcastPlayers && (
         <SpectatorHudBar
           snapshots={broadcastSnapshots}
           orderedPlayers={orderedBroadcastPlayers}
@@ -3138,15 +3610,15 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
         />
       )}
 
-      {/* Main Interactive Map Stage (dynamic stage width × height at uniform 1:1 scale — zero dead space & zero stretch) */}
+      {/* Main Interactive Map Stage (dynamic stage width × height at uniform 1:1 scale) */}
       <div
         ref={stageRef}
         className={`relative w-full bg-[#08090a] flex items-center justify-center overflow-hidden prism-touch-stage ${
           isFullscreen
             ? "flex-1 min-h-0"
             : fillMobileViewport
-              ? "flex-1 min-h-0 lg:flex-none lg:h-[clamp(420px,calc(100vh-270px),680px)]"
-              : "h-[clamp(420px,calc(100vh-270px),680px)]"
+              ? "flex-1 min-h-0 lg:min-h-[340px]"
+              : "h-[clamp(380px,calc(100dvh-260px),640px)]"
         }`}
       >
         <canvas
@@ -3162,10 +3634,17 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
             if (activePointersRef.current.size === 0) {
               interactionRef.current = { kind: "none" };
             }
+            draftPointsPxRef.current = [];
             setDraftPointsPx([]);
+            renderFrameRef.current(timeRef.current);
           }}
-          onPointerLeave={() => {
-            if (interactionRef.current.kind !== "none" && interactionRef.current.kind !== "draw" && interactionRef.current.kind !== "pinch") {
+          onPointerLeave={(e) => {
+            if (
+              !e.currentTarget.hasPointerCapture?.(e.pointerId) &&
+              interactionRef.current.kind !== "none" &&
+              interactionRef.current.kind !== "draw" &&
+              interactionRef.current.kind !== "pinch"
+            ) {
               interactionRef.current = { kind: "none" };
             }
           }}
@@ -3183,43 +3662,107 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
           data-zoom={camera.zoom.toFixed(2)}
         />
 
-        {bgLoading && (
+        {bgLoading && !cleanFeed && (
           <div className="pointer-events-none absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-md border border-white/10 bg-[#101214]/90 px-2.5 py-1 text-[11px] font-medium text-prism-soft backdrop-blur-md shadow">
             <span className="inline-block w-2 h-2 rounded-full bg-prism" />
             Loading map layer...
           </div>
         )}
 
-        {/* Non-blocking portrait rotation hint inside Fullscreen (iOS Safari fallback — clear of killfeed & rail) */}
-        {isFullscreen && !rotateHintDismissed && (
-          <div className="sm:hidden absolute bottom-[106px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-prism/40 bg-[#101214]/92 px-3 py-1 text-[10px] font-mono text-bone backdrop-blur-md shadow-xl whitespace-nowrap">
-            <Smartphone className="w-3 h-3 text-prism rotate-90 shrink-0" />
+        {/* Inline non-destructive error banners for Map Align & PNG Snapshot */}
+        {(alignError || snapshotError) && !cleanFeed && (
+          <div
+            role="alert"
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-[66] max-w-[min(460px,calc(100%-24px))] flex items-center gap-2 rounded-lg border border-rose-500/45 bg-[#1b0e12]/95 px-3 py-2 text-xs text-rose-100 shadow-2xl backdrop-blur-md"
+          >
+            <span className="min-w-0 flex-1">{alignError ?? snapshotError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setAlignError(null);
+                setSnapshotError(null);
+              }}
+              aria-label="Dismiss error banner"
+              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded hover:bg-white/10 text-rose-200 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Minimal OBS Clean Feed Scorebug + Exit pill */}
+        {cleanFeed && (
+          <>
+            <div
+              data-testid="clean-feed-scorebug"
+              className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 rounded-lg border border-white/15 bg-[#08090a]/92 px-4 py-1.5 backdrop-blur-md shadow-2xl"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {usLogoUrl && (
+                  <img src={usLogoUrl} alt="" className="w-5 h-5 rounded object-cover shrink-0" />
+                )}
+                <span className="text-xs font-semibold text-bone truncate max-w-[120px]">{usTeamName}</span>
+                <span className="text-base font-bold font-mono tabular-nums text-prism">
+                  {effectiveUsTeam === 1 ? liveHud.score1 : liveHud.score0}
+                </span>
+              </div>
+              <div className="text-center leading-tight border-x border-white/10 px-3">
+                <div className="text-[11px] font-semibold text-slate-100">{liveHud.phaseLabel}</div>
+                <div className="text-[10px] font-mono text-slate-300 tabular-nums">{liveHud.subLabel}</div>
+              </div>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-base font-bold font-mono tabular-nums text-rose-400">
+                  {effectiveUsTeam === 1 ? liveHud.score0 : liveHud.score1}
+                </span>
+                <span className="text-xs font-semibold text-bone truncate max-w-[120px]">{oppTeamName}</span>
+                {oppLogoUrl && (
+                  <img src={oppLogoUrl} alt="" className="w-5 h-5 rounded object-cover shrink-0" />
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCleanFeed(false)}
+              data-testid="exit-clean-feed-btn"
+              className="absolute bottom-3 right-3 z-40 min-h-[36px] px-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#0c0e11]/75 hover:bg-[#0c0e11]/95 text-[11px] font-mono text-slate-200 opacity-60 hover:opacity-100 transition-opacity backdrop-blur-md"
+            >
+              <Eye className="w-3.5 h-3.5 text-prism" />
+              Exit Clean Feed
+            </button>
+          </>
+        )}
+
+        {/* Non-blocking portrait rotation hint inside Fullscreen */}
+        {isFullscreen && !cleanFeed && !rotateHintDismissed && (
+          <div className="sm:hidden absolute bottom-[106px] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-prism/40 bg-[#101214]/92 pl-3 pr-1 py-0.5 text-[11px] font-mono text-bone backdrop-blur-md shadow-xl whitespace-nowrap">
+            <Smartphone className="w-3.5 h-3.5 text-prism rotate-90 shrink-0" />
             <span>Rotate sideways for Spectator HUD</span>
             <button
               type="button"
               onClick={() => setRotateHintDismissed(true)}
               aria-label="Dismiss rotate hint"
-              className="text-ink-3 hover:text-bone pl-1"
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full text-ink-2 hover:text-bone"
             >
-              ×
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
 
-        {/* Top-Center Live Score + Hill Rotation Countdown / Control Lives Pill (hidden when BroadcastTopBar owns header or Fullscreen) */}
-        {!hideInternalScoreboard && !isFullscreen && (
+        {/* Top-Center Live Score + Hill Rotation Countdown / Control Lives Pill */}
+        {!hideInternalScoreboard && !isFullscreen && !cleanFeed && (
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border border-white/10 bg-[#101214]/90 px-3.5 py-1.5 backdrop-blur-md shadow-lg">
-            <span className="text-sm font-semibold font-mono tabular-nums text-prism">
+            <span className="inline-flex items-center gap-1 text-sm font-semibold font-mono tabular-nums text-prism">
               {effectiveUsTeam === 1 ? liveHud.score1 : liveHud.score0}
               {(effectiveUsTeam === 1 ? liveHud.lives1 : liveHud.lives0) !== undefined && (
-                <span className="ml-1.5 text-[10px] text-prism-soft/80">
-                  ({effectiveUsTeam === 1 ? liveHud.lives1 : liveHud.lives0}♥)
+                <span className="inline-flex items-center gap-0.5 ml-1 text-[10px] text-prism-soft/90">
+                  ({effectiveUsTeam === 1 ? liveHud.lives1 : liveHud.lives0}
+                  <Heart className="w-2.5 h-2.5 fill-current" aria-hidden="true" />)
                 </span>
               )}
             </span>
             <div className="text-center leading-tight">
               <div className="text-[11px] font-semibold text-slate-100">{liveHud.phaseLabel}</div>
-              <div className="text-[10px] font-mono text-slate-400 tabular-nums">
+              <div className="text-[10px] font-mono text-slate-300 tabular-nums">
                 {liveHud.subLabel}
                 {liveHud.lives0 !== undefined && (
                   <span className="ml-1.5 text-amber-300">
@@ -3228,10 +3771,11 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
                 )}
               </div>
             </div>
-            <span className="text-sm font-semibold font-mono tabular-nums text-rose-400">
+            <span className="inline-flex items-center gap-1 text-sm font-semibold font-mono tabular-nums text-rose-400">
               {(effectiveUsTeam === 1 ? liveHud.lives0 : liveHud.lives1) !== undefined && (
-                <span className="mr-1.5 text-[10px] text-rose-300/80">
-                  ({effectiveUsTeam === 1 ? liveHud.lives0 : liveHud.lives1}♥)
+                <span className="inline-flex items-center gap-0.5 mr-1 text-[10px] text-rose-300/90">
+                  ({effectiveUsTeam === 1 ? liveHud.lives0 : liveHud.lives1}
+                  <Heart className="w-2.5 h-2.5 fill-current" aria-hidden="true" />)
                 </span>
               )}
               {effectiveUsTeam === 1 ? liveHud.score0 : liveHud.score1}
@@ -3239,8 +3783,8 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
           </div>
         )}
 
-        {/* Live Kill Feed Strip (Top-Left quiet) */}
-        {recentFeedKills.length > 0 && !showDrawMenu && (
+        {/* Live Kill Feed Strip (Top-Left quiet — hidden during Draw, Align & Clean Feed) */}
+        {recentFeedKills.length > 0 && !showDrawMenu && !alignOpen && !cleanFeed && (
           <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 items-start max-w-[235px]">
             {recentFeedKills.map((ev, idx) => {
               const killer = ev.actorId ? playerMap.get(ev.actorId) : undefined;
@@ -3249,15 +3793,15 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
               return (
                 <div
                   key={`${ev.tMs}-${idx}`}
-                  className="flex items-center gap-1.5 rounded border border-white/10 bg-[#101214]/85 px-2 py-0.5 text-[10px] backdrop-blur-sm max-w-full truncate"
+                  className="flex items-center gap-1.5 rounded border border-white/10 bg-[#101214]/88 px-2 py-0.5 text-[10.5px] backdrop-blur-sm max-w-full truncate"
                 >
                   <span className={killer?.team === effectiveUsTeam ? "text-prism font-medium truncate max-w-[75px]" : "text-rose-400 font-medium truncate max-w-[75px]"}>
-                    {killer?.ign ?? ev.actorId ?? "?"}
+                    {killer?.ign ?? "Player"}
                   </span>
                   <Crosshair className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                  <span className="text-slate-400 font-mono truncate max-w-[75px]">{weapon ?? "Elim"}</span>
+                  <span className="text-slate-300 font-mono truncate max-w-[75px]">{weapon ?? "Elim"}</span>
                   <span className={victim?.team === effectiveUsTeam ? "text-prism font-medium truncate max-w-[75px]" : "text-rose-400 font-medium truncate max-w-[75px]"}>
-                    {victim?.ign ?? ev.targetId ?? "?"}
+                    {victim?.ign ?? "Player"}
                   </span>
                 </div>
               );
@@ -3265,28 +3809,46 @@ export const ReplayCanvas: React.FC<ReplayCanvasProps> = ({
           </div>
         )}
 
-        {/* Top-Right Vertical Rail (hidden in Immersive fullscreen; flips horizontal on short landscape phones) */}
-        <div
-          className={`absolute top-2.5 lg:top-3 right-2.5 lg:right-3 gap-1.5 text-xs ${
-            isFullscreen && immersiveHud ? "hidden" : "flex flex-col items-end"
-          } ${showLayersMenu || showMapMenu ? "z-[65]" : "z-20"}`}
-        >
-          <div className="flex flex-col items-stretch w-[92px] gap-1 replay-landscape-rail">
+        {/* Top-Right Rail: collapsed behind a single >=44px Tools toggle on <lg so P2 stays unobstructed; expanded vertical rail on lg+ */}
+        {!cleanFeed && !(isFullscreen && immersiveHud) && (
+          <div
+            className={`absolute top-2.5 lg:top-3 right-2.5 lg:right-3 flex flex-col items-end gap-1.5 text-xs ${
+              activePopover !== "none" ? "z-[65]" : "z-20"
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileToolsOpen((o) => !o)}
+              aria-expanded={mobileToolsOpen}
+              aria-label="Replay tools menu"
+              data-testid="mobile-replay-tools-btn"
+              className={`lg:hidden min-w-[44px] min-h-[44px] px-3 inline-flex items-center justify-center gap-1.5 rounded-lg border backdrop-blur-md text-xs font-medium shadow-lg ${
+                mobileToolsOpen || activePopover !== "none"
+                  ? "border-prism/60 bg-prism/15 text-prism-soft"
+                  : "border-white/15 bg-[#101214]/92 text-slate-100"
+              }`}
+            >
+              {mobileToolsOpen ? <X className="w-4 h-4" /> : <SlidersHorizontal className="w-4 h-4" />}
+              <span>Tools</span>
+            </button>
+
+            <div
+              className={`${
+                mobileToolsOpen ? "flex" : "hidden lg:flex"
+              } flex-col items-stretch w-[104px] lg:w-[96px] gap-1`}
+            >
             <div className="relative">
               <button
                 type="button"
-                onClick={() => {
-                  setShowLayersMenu((v) => !v);
-                  setShowMapMenu(false);
-                  setShowLegend(false);
-                }}
-                className={`w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
+                aria-expanded={showLayersMenu}
+                onClick={() => setShowLayersMenu((v) => !v)}
+                className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
                   showLayersMenu
                     ? "border-prism/60 bg-prism/15 text-prism-soft"
-                    : "border-white/10 bg-[#101214]/90 text-slate-200 hover:border-white/25"
+                    : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
                 }`}
               >
-                <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <Layers className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                 Layers
               </button>
               {showLayersMenu && (

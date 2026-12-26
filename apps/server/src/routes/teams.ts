@@ -2,9 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { recordTeamAuditLog } from "../services/audit-log.js";
-import {
-  decodeAndValidateTeamLogo,
-} from "../services/team-logo.js";
+import { decodeAndValidateTeamLogo } from "../services/team-logo.js";
 import {
   getAdminSupabaseClient,
   isCloudSupabaseEnabled,
@@ -12,6 +10,8 @@ import {
 } from "../services/supabase.js";
 
 const TEAM_LOGOS_BUCKET = "team-logos";
+const PAGE_SIZE = 1000;
+const EMAIL_REDACTION_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 
 const createTeamSchema = z.object({
   name: z.string().trim().min(2).max(100),
@@ -34,9 +34,130 @@ const updateSettingsSchema = z.object({
   retainRawBinArchive: z.boolean(),
 });
 
+const uploadTeamLogoSchema = z.object({
+  mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
+  dataBase64: z.string().min(1).max(3_000_000),
+});
+
 function generateInviteCode(prefix: string): string {
-  const token = crypto.randomBytes(4).toString("hex").toUpperCase();
-  return `${prefix}-${token.slice(0, 4)}-${token.slice(4, 8)}`;
+  const token = crypto.randomBytes(8).toString("hex").toUpperCase();
+  return `${prefix}-${token.slice(0, 4)}-${token.slice(4, 8)}-${token.slice(8, 12)}-${token.slice(12, 16)}`;
+}
+
+function maskInviteCode(code: string): string {
+  const parts = code.split("-");
+  if (parts.length >= 2) {
+    return `${parts[0]}-****-${parts[parts.length - 1]}`;
+  }
+  return `****-${code.slice(-4)}`;
+}
+
+function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function sanitizeAuditSummary(summary: string, isPlatformAdmin: boolean): string {
+  if (isPlatformAdmin) return summary;
+  return summary
+    .replace(EMAIL_REDACTION_RE, "[redacted]")
+    .replace(/\b([A-Z0-9]{2,12})-([A-F0-9]{4}(?:-[A-F0-9]{4}){1,3})\b/g, (_m, prefix: string, body: string) => {
+      const segs = body.split("-");
+      return `${prefix}-****-${segs[segs.length - 1]}`;
+    });
+}
+
+function sanitizeAuditMetadata(
+  meta: Record<string, unknown> | null | undefined,
+  isPlatformAdmin: boolean,
+): Record<string, unknown> {
+  if (!meta || typeof meta !== "object") return {};
+  if (isPlatformAdmin) return meta;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta)) {
+    const lower = k.toLowerCase();
+    if (lower.includes("email")) continue;
+    if (lower === "code" && typeof v === "string") {
+      out.codeHint = maskInviteCode(v);
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+async function fetchAllRows<T>(
+  queryPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error } = await queryPage(offset, offset + PAGE_SIZE - 1);
+    if (error) throw new Error(error.message);
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+async function listAllBucketPaths(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  bucket: string,
+  prefix: string,
+): Promise<string[]> {
+  const paths: string[] = [];
+  const pageSize = 100;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await admin.storage.from(bucket).list(prefix, { limit: pageSize, offset });
+    if (error || !data || data.length === 0) break;
+    for (const obj of data) {
+      if (obj.name) paths.push(`${prefix}/${obj.name}`);
+    }
+    if (data.length < pageSize) break;
+  }
+  return paths;
+}
+
+function isUniqueConflict(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return err.code === "23505" || /duplicate key|unique constraint/i.test(err.message ?? "");
+}
+
+async function insertInviteWithRetry(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  prefix: string,
+  payload: {
+    team_id: string;
+    role: "captain" | "coach" | "player";
+    max_uses: number | null;
+    expires_at?: string | null;
+    created_by: string;
+  },
+) {
+  let lastError: { message: string; code?: string } | null = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateInviteCode(prefix);
+    const { data, error } = await admin
+      .from("team_invites")
+      .insert({ ...payload, code })
+      .select("id, team_id, code, role, max_uses, uses_count, expires_at, revoked, created_at")
+      .single();
+    if (!error && data) return { invite: data, error: null };
+    lastError = error;
+    if (!isUniqueConflict(error)) break;
+  }
+  return { invite: null, error: lastError };
+}
+
+async function countTeamCaptains(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  teamId: string,
+): Promise<{ count: number; error: { message: string } | null }> {
+  const { count, error } = await admin
+    .from("team_members")
+    .select("user_id", { count: "exact", head: true })
+    .eq("team_id", teamId)
+    .eq("role", "captain");
+  return { count: count ?? 0, error };
 }
 
 export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
@@ -59,6 +180,10 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         .select("role, team_id, teams!inner(id, slug, name, clan_tag, logo_url, default_roster_id)")
         .eq("user_id", user.userId),
     ]);
+
+    if (profileRes.error || membershipsRes.error) {
+      return reply.code(500).send({ error: "Failed to load account profile" });
+    }
 
     return {
       profile: profileRes.data,
@@ -90,7 +215,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .eq("id", user.userId)
       .select("id, email, display_name, avatar_url, codm_player_uid, is_platform_admin, default_team_id")
       .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update profile" });
     return { profile: data };
   });
 
@@ -101,37 +226,49 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
     if (!user.isPlatformAdmin) return reply.code(403).send({ error: "Platform Admin required" });
 
     const admin = getAdminSupabaseClient();
-    const [teamsRes, membersRes, matchesRes, invitesRes] = await Promise.all([
-      admin.from("teams").select("id, slug, name, clan_tag, logo_url, created_at").order("created_at", { ascending: true }),
-      admin.from("team_members").select("team_id"),
-      admin.from("matches").select("team_id"),
-      admin.from("team_invites").select("team_id, revoked, max_uses, uses_count, expires_at"),
-    ]);
-    if (teamsRes.error) return reply.code(500).send({ error: teamsRes.error.message });
-    const nowMs = Date.now();
-    const memberCounts = new Map<string, number>();
-    for (const r of membersRes.data ?? []) {
-      memberCounts.set(r.team_id, (memberCounts.get(r.team_id) ?? 0) + 1);
-    }
-    const matchCounts = new Map<string, number>();
-    for (const r of matchesRes.data ?? []) {
-      matchCounts.set(r.team_id, (matchCounts.get(r.team_id) ?? 0) + 1);
-    }
-    const activeInviteCounts = new Map<string, number>();
-    for (const inv of invitesRes.data ?? []) {
-      const expired = inv.expires_at ? Date.parse(inv.expires_at) < nowMs : false;
-      const exhausted = inv.max_uses !== null && inv.uses_count >= inv.max_uses;
-      if (!inv.revoked && !expired && !exhausted) {
-        activeInviteCounts.set(inv.team_id, (activeInviteCounts.get(inv.team_id) ?? 0) + 1);
+    try {
+      const [teamsData, membersData, matchesData, invitesData] = await Promise.all([
+        fetchAllRows<{ id: string; slug: string; name: string; clan_tag: string | null; logo_url: string | null; created_at: string }>((from, to) =>
+          admin.from("teams").select("id, slug, name, clan_tag, logo_url, created_at").order("created_at", { ascending: true }).range(from, to),
+        ),
+        fetchAllRows<{ team_id: string }>((from, to) =>
+          admin.from("team_members").select("team_id").range(from, to),
+        ),
+        fetchAllRows<{ team_id: string }>((from, to) =>
+          admin.from("matches").select("team_id").range(from, to),
+        ),
+        fetchAllRows<{ team_id: string; revoked: boolean; max_uses: number | null; uses_count: number; expires_at: string | null }>((from, to) =>
+          admin.from("team_invites").select("team_id, revoked, max_uses, uses_count, expires_at").range(from, to),
+        ),
+      ]);
+
+      const nowMs = Date.now();
+      const memberCounts = new Map<string, number>();
+      for (const r of membersData) {
+        memberCounts.set(r.team_id, (memberCounts.get(r.team_id) ?? 0) + 1);
       }
+      const matchCounts = new Map<string, number>();
+      for (const r of matchesData) {
+        matchCounts.set(r.team_id, (matchCounts.get(r.team_id) ?? 0) + 1);
+      }
+      const activeInviteCounts = new Map<string, number>();
+      for (const inv of invitesData) {
+        const expired = inv.expires_at ? Date.parse(inv.expires_at) < nowMs : false;
+        const exhausted = inv.max_uses !== null && inv.uses_count >= inv.max_uses;
+        if (!inv.revoked && !expired && !exhausted) {
+          activeInviteCounts.set(inv.team_id, (activeInviteCounts.get(inv.team_id) ?? 0) + 1);
+        }
+      }
+      const teams = teamsData.map((t) => ({
+        ...t,
+        member_count: memberCounts.get(t.id) ?? 0,
+        match_count: matchCounts.get(t.id) ?? 0,
+        active_invite_count: activeInviteCounts.get(t.id) ?? 0,
+      }));
+      return { teams };
+    } catch {
+      return reply.code(500).send({ error: "Failed to load teams" });
     }
-    const teams = (teamsRes.data ?? []).map((t) => ({
-      ...t,
-      member_count: memberCounts.get(t.id) ?? 0,
-      match_count: matchCounts.get(t.id) ?? 0,
-      active_invite_count: activeInviteCounts.get(t.id) ?? 0,
-    }));
-    return { teams };
   });
 
   fastify.post("/api/admin/teams", async (request, reply) => {
@@ -154,23 +291,30 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .select("id, slug, name, clan_tag, logo_url, created_at")
       .single();
 
-    if (tErr || !team) return reply.code(400).send({ error: tErr?.message ?? "Failed to create team" });
+    if (tErr || !team) {
+      return reply.code(isUniqueConflict(tErr) ? 409 : 400).send({
+        error: isUniqueConflict(tErr) ? "A team with that slug already exists" : "Failed to create team",
+      });
+    }
 
     const prefix = (body.clanTag || "PRISM").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "PRISM";
-    const captainCode = generateInviteCode(prefix);
 
-    await Promise.all([
+    const [memberRes, inviteRes] = await Promise.all([
       admin.from("team_members").upsert({ team_id: team.id, user_id: user.userId, role: "captain" }),
-      admin.from("team_invites").insert({
+      insertInviteWithRetry(admin, prefix, {
         team_id: team.id,
-        code: captainCode,
         role: "captain",
         max_uses: 1,
         created_by: user.userId,
       }),
     ]);
 
-    return reply.code(201).send({ team, initialCaptainInviteCode: captainCode });
+    if (memberRes.error || inviteRes.error || !inviteRes.invite) {
+      await admin.from("teams").delete().eq("id", team.id);
+      return reply.code(500).send({ error: "Failed to initialize team ownership and captain invite" });
+    }
+
+    return reply.code(201).send({ team, initialCaptainInviteCode: inviteRes.invite.code });
   });
 
   fastify.get("/api/admin/platform-settings", async (request, reply) => {
@@ -204,7 +348,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       key: "retain_raw_bin_archive",
       value_json: body.retainRawBinArchive,
     });
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update platform settings" });
     return { retainRawBinArchive: body.retainRawBinArchive };
   });
 
@@ -231,7 +375,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .select("id, team_id, code, role, max_uses, uses_count, expires_at, revoked, created_at")
       .eq("team_id", teamId)
       .order("created_at", { ascending: false });
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to load invite codes" });
     return { invites: data ?? [] };
   });
 
@@ -262,25 +406,21 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       body.codePrefix ||
       (team?.clan_tag ? String(team.clan_tag).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) : "") ||
       "PRISM";
-    const code = generateInviteCode(prefix);
     const expiresAt = body.expiresInDays
       ? new Date(Date.now() + body.expiresInDays * 86_400_000).toISOString()
       : null;
 
-    const { data: invite, error } = await admin
-      .from("team_invites")
-      .insert({
-        team_id: teamId,
-        code,
-        role: body.role,
-        max_uses: body.maxUses ?? null,
-        expires_at: expiresAt,
-        created_by: user.userId,
-      })
-      .select("id, team_id, code, role, max_uses, uses_count, expires_at, revoked, created_at")
-      .single();
+    const { invite, error } = await insertInviteWithRetry(admin, prefix, {
+      team_id: teamId,
+      role: body.role,
+      max_uses: body.maxUses ?? null,
+      expires_at: expiresAt,
+      created_by: user.userId,
+    });
 
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error || !invite) return reply.code(500).send({ error: "Failed to create invite code" });
+
+    const codeHint = maskInviteCode(invite.code);
     await recordTeamAuditLog(admin, {
       teamId,
       user,
@@ -288,8 +428,8 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       action: "invite.create",
       entityType: "invite",
       entityId: invite.id,
-      summary: `Created ${body.role} invite code ${invite.code}`,
-      metadata: { code: invite.code, role: body.role, maxUses: body.maxUses ?? null, expiresAt },
+      summary: `Created ${body.role} invite code ${codeHint}`,
+      metadata: { codeHint, role: body.role, maxUses: body.maxUses ?? null, expiresAt },
     });
     return reply.code(201).send({ invite });
   });
@@ -317,13 +457,19 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
 
       const { data: invRow } = await admin
         .from("team_invites")
-        .select("code, role")
+        .select("code, role, revoked")
         .eq("id", inviteId)
         .eq("team_id", teamId)
         .maybeSingle();
 
-      if (!user.isPlatformAdmin && membership?.role === "coach" && invRow?.role === "captain") {
+      if (!invRow) {
+        return reply.code(404).send({ error: "Invite code not found" });
+      }
+      if (!user.isPlatformAdmin && membership?.role === "coach" && invRow.role === "captain") {
         return reply.code(403).send({ error: "Only Captains or Platform Admins can revoke Captain invite codes" });
+      }
+      if (invRow.revoked) {
+        return { ok: true, alreadyRevoked: true };
       }
 
       const { error } = await admin
@@ -331,7 +477,9 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         .update({ revoked: true })
         .eq("id", inviteId)
         .eq("team_id", teamId);
-      if (error) return reply.code(500).send({ error: error.message });
+      if (error) return reply.code(500).send({ error: "Failed to revoke invite code" });
+
+      const codeHint = maskInviteCode(String(invRow.code));
       await recordTeamAuditLog(admin, {
         teamId,
         user,
@@ -339,8 +487,8 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         action: "invite.revoke",
         entityType: "invite",
         entityId: inviteId,
-        summary: `Revoked invite code ${invRow?.code ?? inviteId}`,
-        metadata: { code: invRow?.code ?? null },
+        summary: `Revoked invite code ${codeHint}`,
+        metadata: { codeHint },
       });
       return { ok: true };
     },
@@ -376,20 +524,29 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
 
     let query = admin
       .from("team_audit_logs")
-      .select("id, team_id, actor_user_id, actor_name, actor_email, actor_role, action, entity_type, entity_id, summary, metadata_json, created_at", { count: "exact" })
+      .select(
+        "id, team_id, actor_user_id, actor_name, actor_email, actor_role, action, entity_type, entity_id, summary, metadata_json, created_at",
+        { count: "exact" },
+      )
       .eq("team_id", teamId)
       .order("created_at", { ascending: false })
       .range(q.offset, q.offset + q.limit - 1);
 
-    if (q.actionPrefix) query = query.like("action", `${q.actionPrefix}%`);
+    if (q.actionPrefix) {
+      query = query.like("action", `${escapeLikePattern(q.actionPrefix)}%`);
+    }
     if (q.entityType) query = query.eq("entity_type", q.entityType);
     if (q.search) {
-      const safe = q.search.replace(/[,()%]/g, " ").trim();
-      if (safe) query = query.or(`summary.ilike.%${safe}%,actor_name.ilike.%${safe}%,actor_email.ilike.%${safe}%`);
+      const safe = escapeLikePattern(q.search.replace(/[,()%*]/g, " ").trim());
+      if (safe) {
+        query = user.isPlatformAdmin
+          ? query.or(`summary.ilike.%${safe}%,actor_name.ilike.%${safe}%,actor_email.ilike.%${safe}%`)
+          : query.or(`summary.ilike.%${safe}%,actor_name.ilike.%${safe}%`);
+      }
     }
 
     const { data, error, count } = await query;
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to load audit logs" });
     return {
       logs: (data ?? []).map((r) => ({
         id: r.id,
@@ -401,8 +558,8 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         action: r.action,
         entityType: r.entity_type,
         entityId: r.entity_id,
-        summary: r.summary,
-        metadata: r.metadata_json ?? {},
+        summary: sanitizeAuditSummary(String(r.summary ?? ""), user.isPlatformAdmin),
+        metadata: sanitizeAuditMetadata(r.metadata_json as Record<string, unknown> | null, user.isPlatformAdmin),
         createdAt: r.created_at,
       })),
       total: count ?? 0,
@@ -430,19 +587,31 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       const { data: prev } = await admin
         .from("team_members")
-        .select("role, profiles(display_name, email)")
+        .select("role, profiles(display_name)")
         .eq("team_id", teamId)
         .eq("user_id", targetUserId)
         .maybeSingle();
       if (!prev) return reply.code(404).send({ error: "Member not found" });
+
+      if (prev.role === "captain" && body.role !== "captain") {
+        const { count: captainCount, error: countErr } = await countTeamCaptains(admin, teamId);
+        if (countErr) return reply.code(500).send({ error: "Failed to verify team captain count" });
+        if (captainCount <= 1) {
+          return reply.code(400).send({
+            error: "Cannot demote the last remaining captain. Promote another member to captain first.",
+          });
+        }
+      }
+
       const { error } = await admin
         .from("team_members")
         .update({ role: body.role })
         .eq("team_id", teamId)
         .eq("user_id", targetUserId);
-      if (error) return reply.code(500).send({ error: error.message });
+      if (error) return reply.code(500).send({ error: "Failed to update member role" });
+
       const prof = Array.isArray(prev.profiles) ? prev.profiles[0] : prev.profiles;
-      const targetLabel = prof?.display_name || prof?.email || targetUserId;
+      const targetLabel = prof?.display_name || "Member";
       await recordTeamAuditLog(admin, {
         teamId,
         user,
@@ -477,14 +646,31 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       const { data: prev } = await admin
         .from("team_members")
-        .select("role, profiles(display_name, email)")
+        .select("role, profiles(display_name)")
         .eq("team_id", teamId)
         .eq("user_id", targetUserId)
         .maybeSingle();
       if (!prev) return reply.code(404).send({ error: "Member not found" });
-      await admin.from("team_members").delete().eq("team_id", teamId).eq("user_id", targetUserId);
+
+      if (prev.role === "captain") {
+        const { count: captainCount, error: countErr } = await countTeamCaptains(admin, teamId);
+        if (countErr) return reply.code(500).send({ error: "Failed to verify team captain count" });
+        if (captainCount <= 1) {
+          return reply.code(400).send({
+            error: "Cannot remove the last remaining captain. Promote another member to captain first.",
+          });
+        }
+      }
+
+      const { error: deleteErr } = await admin
+        .from("team_members")
+        .delete()
+        .eq("team_id", teamId)
+        .eq("user_id", targetUserId);
+      if (deleteErr) return reply.code(500).send({ error: "Failed to remove team member" });
+
       const prof = Array.isArray(prev.profiles) ? prev.profiles[0] : prev.profiles;
-      const targetLabel = prof?.display_name || prof?.email || targetUserId;
+      const targetLabel = prof?.display_name || "Member";
       await recordTeamAuditLog(admin, {
         teamId,
         user,
@@ -532,7 +718,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .eq("id", teamId)
       .select("id, slug, name, clan_tag, logo_url")
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update team details" });
     if (!data) return reply.code(404).send({ error: "Team not found" });
     await recordTeamAuditLog(admin, {
       teamId,
@@ -553,11 +739,6 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         logoUrl: data.logo_url ?? null,
       },
     };
-  });
-
-  const uploadTeamLogoSchema = z.object({
-    mimeType: z.enum(["image/png", "image/jpeg", "image/webp"]),
-    dataBase64: z.string().min(1),
   });
 
   fastify.post<{ Params: { teamId: string } }>("/api/teams/:teamId/logo", async (request, reply) => {
@@ -594,11 +775,9 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .maybeSingle();
     if (!existingTeam) return reply.code(404).send({ error: "Team not found" });
 
-    const { data: priorObjects } = await admin.storage
-      .from(TEAM_LOGOS_BUCKET)
-      .list(teamId, { limit: 100 });
+    const priorPaths = await listAllBucketPaths(admin, TEAM_LOGOS_BUCKET, teamId);
 
-    const storagePath = `${teamId}/logo-${Date.now()}.${decoded.ext}`;
+    const storagePath = `${teamId}/logo-${crypto.randomUUID()}.${decoded.ext}`;
     const { error: uploadErr } = await admin.storage
       .from(TEAM_LOGOS_BUCKET)
       .upload(storagePath, decoded.buffer, {
@@ -606,7 +785,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         cacheControl: "31536000",
         upsert: false,
       });
-    if (uploadErr) return reply.code(500).send({ error: uploadErr.message });
+    if (uploadErr) return reply.code(500).send({ error: "Failed to upload team logo" });
 
     const { data: publicUrlData } = admin.storage.from(TEAM_LOGOS_BUCKET).getPublicUrl(storagePath);
     const logoUrl = publicUrlData.publicUrl;
@@ -617,14 +796,12 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .eq("id", teamId);
     if (updateErr) {
       await admin.storage.from(TEAM_LOGOS_BUCKET).remove([storagePath]).catch(() => {});
-      return reply.code(500).send({ error: updateErr.message });
+      return reply.code(500).send({ error: "Failed to save team logo reference" });
     }
 
-    const stalePaths = (priorObjects ?? [])
-      .map((obj) => `${teamId}/${obj.name}`)
-      .filter((p) => p !== storagePath);
-    if (stalePaths.length > 0) {
-      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(stalePaths).catch(() => {});
+    const stalePaths = priorPaths.filter((p) => p !== storagePath);
+    for (let i = 0; i < stalePaths.length; i += 100) {
+      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(stalePaths.slice(i, i + 100)).catch(() => {});
     }
 
     await recordTeamAuditLog(admin, {
@@ -667,19 +844,17 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .maybeSingle();
     if (!existingTeam) return reply.code(404).send({ error: "Team not found" });
 
-    const { data: objects } = await admin.storage
-      .from(TEAM_LOGOS_BUCKET)
-      .list(teamId, { limit: 100 });
-    const objectPaths = (objects ?? []).map((obj) => `${teamId}/${obj.name}`);
-    if (objectPaths.length > 0) {
-      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(objectPaths).catch(() => {});
-    }
-
+    // Clear DB reference first so a DB failure never leaves a broken dangling logo_url.
     const { error: updateErr } = await admin
       .from("teams")
       .update({ logo_url: null })
       .eq("id", teamId);
-    if (updateErr) return reply.code(500).send({ error: updateErr.message });
+    if (updateErr) return reply.code(500).send({ error: "Failed to clear team logo" });
+
+    const objectPaths = await listAllBucketPaths(admin, TEAM_LOGOS_BUCKET, teamId);
+    for (let i = 0; i < objectPaths.length; i += 100) {
+      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(objectPaths.slice(i, i + 100)).catch(() => {});
+    }
 
     await recordTeamAuditLog(admin, {
       teamId,
@@ -710,21 +885,28 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .maybeSingle();
     if (!existing) return reply.code(404).send({ error: "Team not found" });
 
-    const [matchesRes, povsRes, logosRes] = await Promise.all([
-      admin.from("matches").select("crep_storage_path").eq("team_id", teamId),
-      admin.from("match_povs").select("raw_storage_path").eq("team_id", teamId),
-      admin.storage.from(TEAM_LOGOS_BUCKET).list(teamId, { limit: 100 }),
-    ]);
-    const crepPaths = (matchesRes.data ?? [])
-      .map((m) => m.crep_storage_path)
-      .filter((p): p is string => Boolean(p));
-    const rawPaths = (povsRes.data ?? [])
-      .map((p) => p.raw_storage_path)
-      .filter((p): p is string => Boolean(p));
-    const logoPaths = (logosRes.data ?? []).map((obj) => `${teamId}/${obj.name}`);
+    let crepPaths: string[] = [];
+    let rawPaths: string[] = [];
+    let logoPaths: string[] = [];
+    try {
+      const [matchesData, povsData, logos] = await Promise.all([
+        fetchAllRows<{ crep_storage_path: string | null }>((from, to) =>
+          admin.from("matches").select("crep_storage_path").eq("team_id", teamId).range(from, to),
+        ),
+        fetchAllRows<{ raw_storage_path: string | null }>((from, to) =>
+          admin.from("match_povs").select("raw_storage_path").eq("team_id", teamId).range(from, to),
+        ),
+        listAllBucketPaths(admin, TEAM_LOGOS_BUCKET, teamId),
+      ]);
+      crepPaths = matchesData.map((m) => m.crep_storage_path).filter((p): p is string => Boolean(p));
+      rawPaths = povsData.map((p) => p.raw_storage_path).filter((p): p is string => Boolean(p));
+      logoPaths = logos;
+    } catch {
+      return reply.code(500).send({ error: "Failed to gather team storage objects before deletion" });
+    }
 
     const { error } = await admin.from("teams").delete().eq("id", teamId);
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to delete team" });
 
     for (let i = 0; i < crepPaths.length; i += 100) {
       await admin.storage.from("replays-crep").remove(crepPaths.slice(i, i + 100)).catch(() => {});
@@ -732,8 +914,8 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
     for (let i = 0; i < rawPaths.length; i += 100) {
       await admin.storage.from("replays-raw").remove(rawPaths.slice(i, i + 100)).catch(() => {});
     }
-    if (logoPaths.length > 0) {
-      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(logoPaths).catch(() => {});
+    for (let i = 0; i < logoPaths.length; i += 100) {
+      await admin.storage.from(TEAM_LOGOS_BUCKET).remove(logoPaths.slice(i, i + 100)).catch(() => {});
     }
 
     return { ok: true, deletedTeamId: teamId, deletedName: existing.name };

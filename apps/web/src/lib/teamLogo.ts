@@ -1,15 +1,45 @@
 export type TeamLogoMimeType = "image/png" | "image/jpeg" | "image/webp";
 
 const ALLOWED_INPUT_TYPES = new Set<string>(["image/png", "image/jpeg", "image/webp"]);
+const EXT_TO_MIME: Record<string, TeamLogoMimeType> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
 const MAX_RAW_INPUT_BYTES = 10 * 1024 * 1024; // 10 MB before resize
 const MAX_ENCODED_BYTES = 2 * 1024 * 1024; // 2 MB after resize
+const MAX_SOURCE_DIMENSION = 8192;
+const MAX_SOURCE_PIXELS = 32_000_000;
 const TARGET_SIZE = 512;
+
+export interface TeamLogoCropOptions {
+  /** Normalized pan offset in [-1, 1] along the cropped overflow axis. */
+  offsetX?: number;
+  offsetY?: number;
+  /** Zoom multiplier >= 1. */
+  zoom?: number;
+}
 
 export interface PreparedTeamLogoPayload {
   mimeType: TeamLogoMimeType;
   dataBase64: string;
   previewDataUrl: string;
   sizeBytes: number;
+  wasCropped?: boolean;
+  sourceWidth?: number;
+  sourceHeight?: number;
+}
+
+function inferImageMime(file: File): TeamLogoMimeType | null {
+  if (file.type && ALLOWED_INPUT_TYPES.has(file.type.toLowerCase())) {
+    return file.type.toLowerCase() as TeamLogoMimeType;
+  }
+  const lower = file.name.toLowerCase();
+  for (const [ext, mime] of Object.entries(EXT_TO_MIME)) {
+    if (lower.endsWith(ext)) return mime;
+  }
+  return null;
 }
 
 function loadHtmlImage(file: File): Promise<HTMLImageElement> {
@@ -39,12 +69,20 @@ function dataUrlToBase64(dataUrl: string): { mimeType: TeamLogoMimeType; base64:
   };
 }
 
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
 /**
- * Validates a PNG/JPEG/WebP file, center-crops it to a 1:1 square,
- * resizes to 512x512, and encodes as WebP (falling back to PNG if unsupported).
+ * Validates a PNG/JPEG/WebP file (with extension fallback for mobile pickers that omit MIME),
+ * guards against decompression-bomb dimensions, crops to a 1:1 square, resizes to 512x512,
+ * and encodes as WebP (falling back to PNG if unsupported).
  */
-export async function prepareTeamLogoPayload(file: File): Promise<PreparedTeamLogoPayload> {
-  if (!ALLOWED_INPUT_TYPES.has(file.type)) {
+export async function prepareTeamLogoPayload(
+  file: File,
+  crop?: TeamLogoCropOptions,
+): Promise<PreparedTeamLogoPayload> {
+  if (!inferImageMime(file)) {
     throw new Error("Please select a PNG, JPEG, or WebP image.");
   }
   if (file.size === 0) {
@@ -76,9 +114,22 @@ export async function prepareTeamLogoPayload(file: File): Promise<PreparedTeamLo
     if (!width || !height) {
       throw new Error("Could not read image dimensions.");
     }
-    const side = Math.min(width, height);
-    const sx = Math.floor((width - side) / 2);
-    const sy = Math.floor((height - side) / 2);
+    if (width > MAX_SOURCE_DIMENSION || height > MAX_SOURCE_DIMENSION || width * height > MAX_SOURCE_PIXELS) {
+      throw new Error("Image dimensions are too large. Resize below 8192×8192 px first.");
+    }
+
+    const zoom = clamp(crop?.zoom ?? 1, 1, 3);
+    const baseSide = Math.min(width, height);
+    const side = baseSide / zoom;
+    const maxOffsetX = Math.max(0, width - side);
+    const maxOffsetY = Math.max(0, height - side);
+    const normX = (clamp(crop?.offsetX ?? 0, -1, 1) + 1) / 2;
+    const normY = (clamp(crop?.offsetY ?? 0, -1, 1) + 1) / 2;
+    const sx = Math.floor(maxOffsetX * normX);
+    const sy = Math.floor(maxOffsetY * normY);
+
+    const aspectDiff = Math.abs(width - height) / Math.max(width, height);
+    const wasCropped = aspectDiff > 0.08;
 
     const canvas = document.createElement("canvas");
     canvas.width = TARGET_SIZE;
@@ -107,6 +158,9 @@ export async function prepareTeamLogoPayload(file: File): Promise<PreparedTeamLo
       dataBase64: base64,
       previewDataUrl: dataUrl,
       sizeBytes,
+      wasCropped,
+      sourceWidth: width,
+      sourceHeight: height,
     };
   } finally {
     cleanup?.();

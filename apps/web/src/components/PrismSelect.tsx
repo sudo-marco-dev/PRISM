@@ -4,6 +4,7 @@ import React, {
   isValidElement,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -12,7 +13,12 @@ import React, {
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
-import { TACTICAL_EASE } from "./MotionPrimitives";
+import {
+  TACTICAL_EASE,
+  useBodyScrollLock,
+  useEscapeTopmost,
+  useFocusTrap,
+} from "./MotionPrimitives";
 
 export interface PrismSelectOption {
   value: string;
@@ -100,6 +106,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
   defaultValue,
   onChange,
   disabled = false,
+  required = false,
   title,
   placeholder,
   sheetTitle,
@@ -136,14 +143,13 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
   }>({ top: 0, left: 0, minWidth: 160, maxWidth: 320, maxHeight: 280 });
   const [dragOffsetY, setDragOffsetY] = useState(0);
 
+  const reactId = useId();
+  const listboxId = `prism-listbox-${reactId}`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const optionRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const dragStartRef = useRef<{ y: number; t: number } | null>(null);
-  const listboxId = useMemo(
-    () => `prism-listbox-${id ?? Math.random().toString(36).slice(2, 9)}`,
-    [id],
-  );
 
   const selectedOption = useMemo(
     () => parsedOptions.find((o) => o.value === currentValue),
@@ -182,7 +188,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
     const rect = trigger.getBoundingClientRect();
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const mobile = vw < 768;
+    const mobile = vw < 768 || vh < 520;
     setIsMobile(mobile);
     if (mobile) return;
 
@@ -238,6 +244,16 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
     updatePosition();
   }, [open, updatePosition]);
 
+  useEscapeTopmost(open, () => closeMenu(true));
+  useBodyScrollLock(open && isMobile);
+  useFocusTrap(open && isMobile, panelRef, { skipInitialFocus: showSearch });
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) return;
+    const node = optionRefs.current.get(activeIndex);
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex]);
+
   useEffect(() => {
     if (!open) return;
     const onResize = () => updatePosition();
@@ -254,14 +270,19 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
         closeMenu(false);
       }
     };
+    const findFirstEnabled = () => filteredOptions.findIndex((o) => !o.disabled);
+    const findLastEnabled = () => {
+      for (let i = filteredOptions.length - 1; i >= 0; i -= 1) {
+        if (!filteredOptions[i]?.disabled) return i;
+      }
+      return -1;
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeMenu(true);
-      } else if (e.key === "ArrowDown") {
+      const target = e.target as HTMLElement | null;
+      if (e.key === "ArrowDown") {
         e.preventDefault();
         setActiveIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
           for (let step = 1; step <= filteredOptions.length; step += 1) {
             const next = (prev + step + filteredOptions.length) % filteredOptions.length;
             if (!filteredOptions[next]?.disabled) return next;
@@ -271,13 +292,26 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         setActiveIndex((prev) => {
+          if (filteredOptions.length === 0) return -1;
           for (let step = 1; step <= filteredOptions.length; step += 1) {
             const next = (prev - step + filteredOptions.length) % filteredOptions.length;
             if (!filteredOptions[next]?.disabled) return next;
           }
           return prev;
         });
+      } else if (e.key === "Home" && target !== searchInputRef.current) {
+        e.preventDefault();
+        setActiveIndex(findFirstEnabled());
+      } else if (e.key === "End" && target !== searchInputRef.current) {
+        e.preventDefault();
+        setActiveIndex(findLastEnabled());
+      } else if (e.key === "Tab" && !isMobile) {
+        closeMenu(false);
       } else if (e.key === "Enter" && activeIndex >= 0) {
+        // Only intercept Enter on the trigger or search input; buttons handle their own activation
+        const isTriggerOrSearch =
+          target === triggerRef.current || target === searchInputRef.current;
+        if (!isTriggerOrSearch) return;
         const opt = filteredOptions[activeIndex];
         if (opt && !opt.disabled) {
           e.preventDefault();
@@ -289,7 +323,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
     document.addEventListener("pointerdown", onOutside, true);
-    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey);
     if (showSearch && !isMobile) {
       window.setTimeout(() => searchInputRef.current?.focus(), 10);
     }
@@ -297,7 +331,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("pointerdown", onOutside, true);
-      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", onKey);
     };
   }, [open, isMobile, showSearch, filteredOptions, activeIndex, updatePosition, closeMenu, selectValue]);
 
@@ -329,6 +363,10 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
 
   const headerLabel = sheetTitle ?? ariaLabel ?? title ?? "Select option";
   const displayLabel = selectedOption?.label ?? placeholder ?? parsedOptions[0]?.label ?? "";
+  const activeOptionId =
+    open && activeIndex >= 0 && filteredOptions[activeIndex]
+      ? `${listboxId}-opt-${activeIndex}`
+      : undefined;
 
   const menuContent = (
     <div className="flex flex-col min-h-0 flex-1">
@@ -344,9 +382,11 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                 setSearch(e.target.value);
                 setActiveIndex(0);
               }}
-              placeholder="Filter options..."
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
+              placeholder="Filter options"
               aria-label="Filter options"
-              className="w-full h-9 md:h-8 rounded-md border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-base md:text-xs text-bone placeholder:text-ink-3 focus:outline-none focus:border-prism/60"
+              className="w-full h-10 md:h-8 rounded-md border border-white/10 bg-canvas pl-8 pr-2.5 text-base md:text-xs text-bone placeholder:text-ink-3 focus:outline-none focus:border-prism/60"
             />
           </div>
         </div>
@@ -373,11 +413,17 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                 return (
                   <button
                     key={`${opt.value}-${idx}`}
+                    id={`${listboxId}-opt-${idx}`}
+                    ref={(el) => {
+                      if (el) optionRefs.current.set(idx, el);
+                      else optionRefs.current.delete(idx);
+                    }}
                     type="button"
                     role="option"
                     aria-selected={selected}
                     disabled={opt.disabled}
                     onMouseEnter={() => setActiveIndex(idx)}
+                    onFocus={() => setActiveIndex(idx)}
                     onClick={() => selectValue(opt.value)}
                     className={`w-full flex items-center justify-between gap-3 rounded-[8px] md:rounded-[6px] px-3 min-h-[48px] md:min-h-[34px] py-2 md:py-1.5 text-left text-sm md:text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                       selected
@@ -422,6 +468,8 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={activeOptionId}
+        aria-required={required || undefined}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
         data-testid={dataTestId}
@@ -449,6 +497,9 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
               (isMobile ? (
                 <motion.div
                   key="prism-select-sheet-backdrop"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={headerLabel}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -458,6 +509,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                 >
                   <motion.div
                     ref={panelRef}
+                    tabIndex={-1}
                     key="prism-select-sheet"
                     initial={{ y: "100%" }}
                     animate={{ y: dragOffsetY }}
@@ -468,7 +520,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                         : { duration: 0.22, ease: TACTICAL_EASE }
                     }
                     onClick={(e) => e.stopPropagation()}
-                    className="w-full max-h-[75dvh] flex flex-col rounded-t-[14px] border-t border-x border-white/15 bg-[#101214] shadow-2xl overflow-hidden prism-safe-bottom"
+                    className="w-full max-h-[82dvh] flex flex-col rounded-t-[14px] border-t border-x border-white/15 bg-surface shadow-2xl overflow-hidden prism-safe-bottom focus:outline-none"
                   >
                     <div
                       className="shrink-0 touch-none cursor-grab active:cursor-grabbing"
@@ -486,7 +538,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                           type="button"
                           onClick={() => closeMenu(true)}
                           aria-label={`Close ${headerLabel}`}
-                          className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-[6px] border border-white/[0.08] bg-[#171a1f] text-ink-2"
+                          className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[6px] border border-white/[0.08] bg-raised text-ink-2 hover:text-bone"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -512,7 +564,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
                     maxWidth: popoverPos.maxWidth,
                     maxHeight: popoverPos.maxHeight,
                   }}
-                  className="no-print z-[90] flex flex-col rounded-[8px] border border-white/15 bg-[#101214]/98 backdrop-blur-md shadow-2xl overflow-hidden"
+                  className="no-print z-[90] flex flex-col rounded-[8px] border border-white/15 bg-surface/98 backdrop-blur-md shadow-2xl overflow-hidden"
                 >
                   {menuContent}
                 </motion.div>

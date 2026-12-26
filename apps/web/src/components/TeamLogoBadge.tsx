@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 export type TeamLogoSize = "xs" | "sm" | "md" | "lg";
 
 const SIZE_CLASSES: Record<TeamLogoSize, { box: string; text: string }> = {
-  xs: { box: "w-5 h-5 rounded-[4px]", text: "text-[9px]" },
+  xs: { box: "w-6 h-6 rounded-[5px]", text: "text-[10px]" },
   sm: { box: "w-7 h-7 rounded-[6px]", text: "text-[10px]" },
   md: { box: "w-10 h-10 rounded-[8px]", text: "text-xs" },
   lg: { box: "w-14 h-14 rounded-[10px]", text: "text-sm" },
@@ -61,7 +61,7 @@ export const TeamLogoBadge: React.FC<TeamLogoBadgeProps> = ({
           className="w-full h-full object-cover"
         />
       ) : (
-        <span className={`font-mono font-semibold tracking-tight text-prism select-none ${dims.text}`}>
+        <span className={`font-mono font-semibold leading-none tracking-tight text-prism select-none ${dims.text}`}>
           {computeInitials(name, clanTag)}
         </span>
       )}

@@ -364,7 +364,7 @@ export function analyzeHardpoint(
           const pz = playerZoneTotals.get(p.id);
           if (objective) {
             const bDist = distanceToObjectiveBoundaryM(ent.x, ent.y, ent.z, objective, centroid, radiusM);
-            const zone: HillZone = bDist <= 0.1 ? "on_hill" : bDist <= DEFAULT_EDGE_RADIUS_M ? "edge" : "outside";
+            const zone: HillZone = bDist <= 0.1 ? "on_hill" : bDist <= edgeRadiusM ? "edge" : "outside";
             if (zone === "on_hill") { zonePresenceMs.onHill[p.team] += dt; if (pz) pz.onHillMs += dt; }
             else if (zone === "edge") { zonePresenceMs.edge[p.team] += dt; if (pz) pz.edgeMs += dt; }
             else { zonePresenceMs.outside[p.team] += dt; if (pz) pz.outsideMs += dt; }
@@ -443,7 +443,7 @@ export function analyzeHardpoint(
           if (!playerById.has(ent.playerId)) continue;
           if (
             distanceToObjectiveBoundaryM(ent.x, ent.y, ent.z, objective, centroid, radiusM) <=
-            DEFAULT_EDGE_RADIUS_M
+            edgeRadiusM
           ) {
             arrivalTimeByPlayer.set(ent.playerId, t.tMs);
           }

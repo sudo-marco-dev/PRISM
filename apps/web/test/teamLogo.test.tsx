@@ -133,4 +133,43 @@ describe("TeamLogoManager", () => {
     });
     expect(onChanged).toHaveBeenCalledWith(null);
   });
+
+  it("opens crop preview modal for non-square logos before uploading", async () => {
+    const { prepareTeamLogoPayload } = await import("../src/lib/teamLogo");
+    vi.mocked(prepareTeamLogoPayload).mockResolvedValueOnce({
+      mimeType: "image/webp",
+      dataBase64: "UklGRg==",
+      previewDataUrl: "data:image/webp;base64,UklGRg==",
+      sizeBytes: 4,
+      wasCropped: true,
+      sourceWidth: 1600,
+      sourceHeight: 800,
+    });
+
+    const onChanged = vi.fn();
+    render(
+      <PrismDialogProvider>
+        <TeamLogoManager
+          teamId="team-1"
+          teamName="RV LUMIELLE"
+          clanTag="LUMI"
+          logoUrl={null}
+          onChanged={onChanged}
+        />
+      </PrismDialogProvider>,
+    );
+
+    const fileInput = screen.getByLabelText("Upload logo for RV LUMIELLE");
+    const file = new File([new Uint8Array([1, 2, 3])], "wordmark.png", { type: "image/png" });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    expect(await screen.findByRole("dialog")).toHaveTextContent(/1600×800 px/i);
+    expect(uploadTeamLogo).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Use & Upload Logo/i }));
+    await waitFor(() => {
+      expect(uploadTeamLogo).toHaveBeenCalledTimes(1);
+    });
+    expect(onChanged).toHaveBeenCalled();
+  });
 });

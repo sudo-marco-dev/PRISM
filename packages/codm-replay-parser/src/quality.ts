@@ -56,16 +56,20 @@ export function isReplayEffectivelyFlagged(
 }
 
 function isMatchUnfinished(input: ReplayQualityInput): boolean {
-  const s0 = Number(input.finalScore?.[0] ?? 0);
-  const s1 = Number(input.finalScore?.[1] ?? 0);
+  const toFiniteNonNeg = (raw: unknown): number => {
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+  const s0 = toFiniteNonNeg(input.finalScore?.[0]);
+  const s1 = toFiniteNonNeg(input.finalScore?.[1]);
   const maxScore = Math.max(s0, s1);
   // Avoid double-flagging pure 0-0 draws as unfinished; zero_zero_draw already describes them clearly.
   if (s0 === 0 && s1 === 0) return false;
 
-  const scoreLimit = Number(input.scoreLimit ?? 0);
-  const timeLimitSec = Number(input.timeLimitSec ?? 0);
-  const durationMs = Math.max(0, Number(input.durationMs ?? 0));
-  const liveStartMs = Math.max(0, Number(input.liveStartMs ?? 0));
+  const scoreLimit = toFiniteNonNeg(input.scoreLimit);
+  const timeLimitSec = toFiniteNonNeg(input.timeLimitSec);
+  const durationMs = toFiniteNonNeg(input.durationMs);
+  const liveStartMs = toFiniteNonNeg(input.liveStartMs);
   const liveDurationMs = Math.max(0, durationMs - liveStartMs);
 
   if (input.mode === "hardpoint") {
@@ -106,7 +110,8 @@ export function classifyReplayQuality(input: ReplayQualityInput): ReplayQualityR
     rejectReasons.push("non_custom_room");
   }
 
-  const durationMs = Math.max(0, Number(input.durationMs ?? 0));
+  const rawDuration = Number(input.durationMs);
+  const durationMs = Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : 0;
   if (durationMs < MIN_REPLAY_DURATION_MS) {
     rejectReasons.push("too_short");
   }

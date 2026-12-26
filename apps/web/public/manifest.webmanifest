@@ -1,7 +1,10 @@
 {
-  "name": "PRISM · CODM Replay Intel",
+  "id": "/",
+  "lang": "en",
+  "dir": "ltr",
+  "name": "PRISM · Packet Replay Intel & Scrim Metrics",
   "short_name": "PRISM",
-  "description": "Packet Replay Intel & Scrim Metrics for CODM Esports.",
+  "description": "Turn raw Garena and Global CODM .bin replays into frame-accurate 2D reviews, multi-POV timelines, and team scrim metrics.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

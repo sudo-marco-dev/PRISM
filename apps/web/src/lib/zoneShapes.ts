@@ -15,6 +15,7 @@ export interface ZoneShapeSpec {
   depthM?: number;
   shape?: "circle" | "rect" | "polygon";
   polygon?: ZonePoint2D[];
+  rotationDeg?: number;
 }
 
 export function canonicalHillZoneId(hill: { index: number; label: string }): string {
@@ -51,13 +52,15 @@ export function pointInPolygon(x: number, z: number, polygon: readonly ZonePoint
     const zi = polygon[i].z;
     const xj = polygon[j].x;
     const zj = polygon[j].z;
-    const intersects = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    const dz = zj - zi;
+    if (Math.abs(dz) < 1e-12) continue;
+    const intersects = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / dz + xi;
     if (intersects) inside = !inside;
   }
   return inside;
 }
 
-/** Accurate containment check supporting circle, room polygon, and rect shapes. */
+/** Accurate containment check supporting circle, room polygon, and rotated/axis-aligned rect shapes. */
 export function pointInZoneShape(x: number, z: number, zone: ZoneShapeSpec): boolean {
   if (zone.shape === "circle") {
     const r = zone.radiusM ?? Math.max(zone.widthM ?? 11, zone.depthM ?? 11) / 2;
@@ -67,10 +70,18 @@ export function pointInZoneShape(x: number, z: number, zone: ZoneShapeSpec): boo
     return pointInPolygon(x, z, zone.polygon);
   }
   if (zone.widthM && zone.depthM && zone.shape === "rect") {
-    return (
-      Math.abs(x - zone.x) <= zone.widthM / 2 &&
-      Math.abs(z - zone.z) <= zone.depthM / 2
-    );
+    let dx = x - zone.x;
+    let dz = z - zone.z;
+    if (zone.rotationDeg) {
+      const rad = (-zone.rotationDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rx = dx * cos - dz * sin;
+      const rz = dx * sin + dz * cos;
+      dx = rx;
+      dz = rz;
+    }
+    return Math.abs(dx) <= zone.widthM / 2 && Math.abs(dz) <= zone.depthM / 2;
   }
   const r = zone.radiusM ?? 5.5;
   return Math.hypot(x - zone.x, z - zone.z) <= r;

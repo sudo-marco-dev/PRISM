@@ -21,8 +21,22 @@ import { closeCloudConnections, isCloudSupabaseEnabled } from "./services/supaba
 import type { ServerOptions } from "./types.js";
 
 const MAX_BODY_BYTES = 50 * 1024 * 1024; // 50 MiB per file / single upload
-const MAX_BULK_BODY_BYTES = 512 * 1024 * 1024; // 512 MiB for bulk multipart batches
+const MAX_BULK_BODY_BYTES = 128 * 1024 * 1024; // 128 MiB for local bulk multipart batches
 const MAX_BULK_FILES = 200;
+
+const LOCAL_LOOPBACK_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[\:\:1\])(:\d{1,5})?$/i;
+
+function resolveLocalAllowedOrigin(rawOrigin: unknown): string | null {
+  if (typeof rawOrigin !== "string" || !rawOrigin.trim()) return null;
+  const origin = rawOrigin.trim().replace(/\/+$/, "");
+  if (LOCAL_LOOPBACK_ORIGIN_RE.test(origin)) return origin;
+  const extra = (process.env.ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  if (extra.includes(origin)) return origin;
+  return null;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,13 +77,27 @@ export async function buildServer(opts: ServerOptions = {}): Promise<ServerInsta
     },
   );
 
-  // Local dev CORS headers for frontend integration
+  // Strict loopback-only CORS & cross-origin mutation guard for local server
   app.addHook("onRequest", async (request, reply) => {
-    reply.header("Access-Control-Allow-Origin", "*");
+    const rawOrigin = request.headers.origin;
+    const allowedOrigin = resolveLocalAllowedOrigin(rawOrigin);
+    if (allowedOrigin) {
+      reply.header("Access-Control-Allow-Origin", allowedOrigin);
+      reply.header("Vary", "Origin");
+    }
     reply.header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
     reply.header("Access-Control-Allow-Headers", "Content-Type,X-Filename,Authorization,X-Team-Id");
+    reply.header("X-Content-Type-Options", "nosniff");
     if (request.method === "OPTIONS") {
-      return reply.code(204).send();
+      return reply.code(rawOrigin && !allowedOrigin ? 403 : 204).send();
+    }
+    if (
+      rawOrigin &&
+      !allowedOrigin &&
+      request.method !== "GET" &&
+      request.method !== "HEAD"
+    ) {
+      return reply.code(403).send({ error: "Cross-origin requests are blocked on local PRISM server" });
     }
   });
 
@@ -94,6 +122,10 @@ export async function buildServer(opts: ServerOptions = {}): Promise<ServerInsta
             ? (err as { statusCode: number }).statusCode
             : 500)
         : 500;
+    if (statusCode >= 500) {
+      console.error("[local-server] unhandled error:", err);
+      return reply.code(statusCode).send({ error: "Internal server error" });
+    }
     return reply.code(statusCode).send({
       error: err instanceof Error ? err.message : String(err),
     });
@@ -109,7 +141,6 @@ export async function buildServer(opts: ServerOptions = {}): Promise<ServerInsta
     brand: "PRISM",
     runtime: process.env.VERCEL ? "cloud" : "local",
     cloudEnabled: isCloudSupabaseEnabled(),
-    nodeVersion: process.version,
     dbReady: db.isReady(),
   }));
 

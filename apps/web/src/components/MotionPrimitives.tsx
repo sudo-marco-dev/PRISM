@@ -1,4 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { AnimatePresence, motion, useScroll, useSpring } from "motion/react";
 import { X } from "lucide-react";
 
@@ -10,6 +17,134 @@ export const SNAP_TRANSITION = {
   base: { duration: 0.22, ease: TACTICAL_EASE },
   slow: { duration: 0.28, ease: TACTICAL_EASE },
 };
+
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled]):not([type='hidden'])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+// Shared LIFO stack so Escape closes only the top-most open overlay
+const escapeStack: Array<{ id: symbol; onEscape: () => void }> = [];
+let escapeListenerAttached = false;
+
+function handleGlobalEscape(e: KeyboardEvent) {
+  if (e.key !== "Escape") return;
+  const top = escapeStack[escapeStack.length - 1];
+  if (!top) return;
+  e.preventDefault();
+  e.stopPropagation();
+  top.onEscape();
+}
+
+export function useEscapeTopmost(active: boolean, onEscape?: () => void): void {
+  const cbRef = useRef(onEscape);
+  cbRef.current = onEscape;
+
+  useEffect(() => {
+    if (!active || !cbRef.current || typeof window === "undefined") return;
+    const id = Symbol("prism-overlay");
+    escapeStack.push({ id, onEscape: () => cbRef.current?.() });
+    if (!escapeListenerAttached) {
+      window.addEventListener("keydown", handleGlobalEscape, true);
+      escapeListenerAttached = true;
+    }
+    return () => {
+      const idx = escapeStack.findIndex((entry) => entry.id === id);
+      if (idx >= 0) escapeStack.splice(idx, 1);
+      if (escapeStack.length === 0 && escapeListenerAttached) {
+        window.removeEventListener("keydown", handleGlobalEscape, true);
+        escapeListenerAttached = false;
+      }
+    };
+  }, [active]);
+}
+
+let scrollLockCount = 0;
+let previousBodyOverflow = "";
+
+export function useBodyScrollLock(active: boolean): void {
+  useEffect(() => {
+    if (!active || typeof document === "undefined") return;
+    if (scrollLockCount === 0) {
+      previousBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
+    scrollLockCount += 1;
+    return () => {
+      scrollLockCount = Math.max(0, scrollLockCount - 1);
+      if (scrollLockCount === 0) {
+        document.body.style.overflow = previousBodyOverflow;
+      }
+    };
+  }, [active]);
+}
+
+export function useFocusTrap(
+  active: boolean,
+  containerRef: React.RefObject<HTMLElement | null>,
+  opts?: { initialFocusRef?: React.RefObject<HTMLElement | null>; skipInitialFocus?: boolean },
+): void {
+  const initialFocusRef = opts?.initialFocusRef;
+  const skipInitialFocus = opts?.skipInitialFocus ?? false;
+
+  useEffect(() => {
+    if (!active || typeof document === "undefined") return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const container = containerRef.current;
+
+    const focusTimer = window.setTimeout(() => {
+      if (skipInitialFocus) return;
+      const root = containerRef.current;
+      if (!root) return;
+      if (initialFocusRef?.current && root.contains(initialFocusRef.current)) {
+        initialFocusRef.current.focus();
+        return;
+      }
+      if (root.contains(document.activeElement)) return;
+      const first = root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      if (first) first.focus();
+      else root.focus({ preventScroll: true });
+    }, 0);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const root = containerRef.current;
+      if (!root) return;
+      const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const current = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!current || !root.contains(current) || current === first) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (!current || !root.contains(current) || current === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("keydown", onKeyDown, true);
+      if (prevFocused && prevFocused.isConnected && (!container || !container.contains(prevFocused))) {
+        prevFocused.focus({ preventScroll: true });
+      }
+    };
+  }, [active, containerRef, initialFocusRef, skipInitialFocus]);
+}
 
 /** 2px fixed top acid-lime scroll-progress hairline driven by real scroll position */
 export const PrismScrollRail: React.FC = () => {
@@ -45,27 +180,28 @@ export const PageTransition: React.FC<{
   </motion.div>
 );
 
-/** Scroll-triggered detent reveal (once-only, GPU-composited transform/opacity) */
+/** Scroll-triggered detent reveal (never hides below-fold copy at opacity: 0) */
 export const RevealBlock: React.FC<{
   children: React.ReactNode;
   delay?: number;
   className?: string;
 }> = ({ children, delay = 0, className }) => (
   <motion.div
-    initial={{ opacity: 0, y: 10 }}
+    initial={{ opacity: 0.94, y: 8 }}
     whileInView={{ opacity: 1, y: 0 }}
     viewport={{ once: true, amount: "some" }}
-    transition={{ duration: 0.26, delay, ease: TACTICAL_EASE }}
+    transition={{ duration: 0.24, delay, ease: TACTICAL_EASE }}
     className={className}
   >
     {children}
   </motion.div>
 );
 
-/** Animated modal backdrop + Obsidian detent panel (bottom-anchored & scrollable on mobile) */
+/** Animated modal backdrop + Obsidian detent panel with focus trap, Escape close & scroll lock */
 export const ModalDetent: React.FC<{
   open: boolean;
   onBackdropClick?: () => void;
+  onClose?: () => void;
   ariaLabelledBy?: string;
   children: React.ReactNode;
   maxWidthClass?: string;
@@ -73,46 +209,57 @@ export const ModalDetent: React.FC<{
 }> = ({
   open,
   onBackdropClick,
+  onClose,
   ariaLabelledBy,
   children,
   maxWidthClass = "max-w-sm",
   paddingClass = "p-5 md:p-6",
-}) => (
-  <AnimatePresence>
-    {open && (
-      <motion.div
-        key="prism-modal-backdrop"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={ariaLabelledBy}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={SNAP_TRANSITION.fast}
-        className="no-print fixed inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
-        onClick={(e) => {
-          if (e.target === e.currentTarget && onBackdropClick) onBackdropClick();
-        }}
-      >
-        <motion.div
-          key="prism-modal-card"
-          initial={{ opacity: 0, y: 18, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 12, scale: 0.98 }}
-          transition={SNAP_TRANSITION.base}
-          className={`prism-ticks w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-[10px] border-t border-x md:border border-white/15 bg-surface ${paddingClass} pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-6 shadow-2xl`}
-        >
-          <div className="md:hidden pb-3 -mt-2 flex justify-center" aria-hidden="true">
-            <div className="w-9 h-1 rounded-full bg-white/20" />
-          </div>
-          {children}
-        </motion.div>
-      </motion.div>
-    )}
-  </AnimatePresence>
-);
+}) => {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dismiss = onClose ?? onBackdropClick;
+  useEscapeTopmost(open && Boolean(dismiss), dismiss);
+  useBodyScrollLock(open);
+  useFocusTrap(open, panelRef);
 
-/** Slide-up Obsidian Zero mobile bottom sheet with swipe-down dismiss, scroll containment & Esc dismiss */
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="prism-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={ariaLabelledBy}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={SNAP_TRANSITION.fast}
+          className="no-print fixed inset-0 z-50 bg-black/72 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && dismiss) dismiss();
+          }}
+        >
+          <motion.div
+            ref={panelRef}
+            tabIndex={-1}
+            key="prism-modal-card"
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={SNAP_TRANSITION.base}
+            className={`prism-ticks w-full ${maxWidthClass} max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-[10px] border-t border-x md:border border-white/15 bg-surface ${paddingClass} pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-6 shadow-2xl focus:outline-none`}
+          >
+            <div className="md:hidden pb-3 -mt-2 flex justify-center" aria-hidden="true">
+              <div className="w-9 h-1 rounded-full bg-white/20" />
+            </div>
+            {children}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
+/** Slide-up Obsidian Zero mobile bottom sheet with swipe-down dismiss, focus trap & Escape stack */
 export const MobileSheet: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -135,20 +282,19 @@ export const MobileSheet: React.FC<{
   hideAbove = "lg",
 }) => {
   const [dragOffsetY, setDragOffsetY] = useState(0);
-  const dragStartRef = React.useRef<{ y: number; t: number } | null>(null);
+  const dragStartRef = useRef<{ y: number; t: number } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) {
       setDragOffsetY(0);
       dragStartRef.current = null;
-      return;
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open]);
+
+  useEscapeTopmost(open, onClose);
+  useBodyScrollLock(open);
+  useFocusTrap(open, panelRef);
 
   const hideClass =
     hideAbove === "never" ? "" : hideAbove === "md" ? "md:hidden" : "lg:hidden";
@@ -203,6 +349,8 @@ export const MobileSheet: React.FC<{
           } justify-center ${hideClass}`}
         >
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             key="prism-sheet-panel"
             initial={{ y: "100%" }}
             animate={{ y: dragOffsetY }}
@@ -215,7 +363,7 @@ export const MobileSheet: React.FC<{
             onClick={(e) => e.stopPropagation()}
             className={`w-full ${
               hideAbove === "never" ? "md:max-w-md md:rounded-[12px] md:border" : ""
-            } ${maxHeightClass} flex flex-col rounded-t-[14px] border-t border-x border-white/15 bg-surface shadow-2xl overflow-hidden prism-safe-bottom`}
+            } ${maxHeightClass} flex flex-col rounded-t-[14px] border-t border-x border-white/15 bg-surface shadow-2xl overflow-hidden prism-safe-bottom focus:outline-none`}
           >
             <div
               className="shrink-0 touch-none cursor-grab active:cursor-grabbing"
@@ -245,7 +393,7 @@ export const MobileSheet: React.FC<{
                     type="button"
                     onClick={onClose}
                     aria-label={`Close ${title}`}
-                    className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[6px] border border-white/[0.08] bg-raised text-ink-2 hover:text-bone"
+                    className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[6px] border border-white/[0.08] bg-raised text-ink-2 hover:text-bone"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -313,15 +461,37 @@ const ToastContext = createContext<ToastContextValue>({ pushToast: () => {} });
 
 export const PrismToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const timersRef = useRef<Map<number, number>>(new Map());
+
+  const dismissToast = useCallback((id: number) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const pushToast = useCallback(
     (message: string, opts?: { action?: ToastAction; sticky?: boolean }) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
       setToasts((prev) => [...prev.slice(-2), { id, message, action: opts?.action, sticky: opts?.sticky }]);
       if (!opts?.sticky) {
-        window.setTimeout(() => {
+        const timer = window.setTimeout(() => {
+          timersRef.current.delete(id);
           setToasts((prev) => prev.filter((t) => t.id !== id));
-        }, 2600);
+        }, 3200);
+        timersRef.current.set(id, timer);
       }
     },
     [],
@@ -332,34 +502,46 @@ export const PrismToastProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       {children}
       <div
         aria-live="polite"
-        className="no-print fixed z-[85] bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 inset-x-3 md:inset-x-auto md:right-5 flex flex-col gap-2 pointer-events-none"
+        className="no-print fixed z-[85] bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 inset-x-3 md:inset-x-auto md:right-5 flex flex-col gap-2 pointer-events-none max-w-full md:max-w-sm"
       >
         <AnimatePresence>
           {toasts.map((t) => (
             <motion.div
               key={t.id}
+              role="status"
+              aria-atomic="true"
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
               transition={SNAP_TRANSITION.base}
-              className="pointer-events-auto flex items-center justify-between gap-3 px-3.5 py-2.5 min-w-[230px] rounded-[6px] border border-white/15 border-l-2 border-l-prism bg-raised text-xs text-bone shadow-2xl"
+              className="pointer-events-auto flex items-center justify-between gap-2.5 px-3.5 py-2.5 min-w-[230px] rounded-[6px] border border-white/15 border-l-2 border-l-prism bg-raised text-xs text-bone shadow-2xl"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-prism shrink-0" />
-                <span className="truncate">{t.message}</span>
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-prism shrink-0 mt-1.5" />
+                <span className="break-words leading-snug">{t.message}</span>
               </div>
-              {t.action && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {t.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      t.action?.onClick();
+                      dismissToast(t.id);
+                    }}
+                    className="shrink-0 min-h-[36px] px-2.5 rounded-[5px] bg-prism text-canvas font-semibold text-xs"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    t.action?.onClick();
-                    setToasts((prev) => prev.filter((x) => x.id !== t.id));
-                  }}
-                  className="shrink-0 h-8 px-2.5 rounded-[5px] bg-prism text-canvas font-semibold text-xs"
+                  onClick={() => dismissToast(t.id)}
+                  aria-label="Dismiss notification"
+                  className="shrink-0 min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-[5px] text-ink-3 hover:text-bone hover:bg-white/[0.06]"
                 >
-                  {t.action.label}
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              )}
+              </div>
             </motion.div>
           ))}
         </AnimatePresence>

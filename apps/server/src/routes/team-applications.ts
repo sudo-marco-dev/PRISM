@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { recordTeamAuditLog, resolveProfileNameMap } from "../services/audit-log.js";
+import { recordTeamAuditLog } from "../services/audit-log.js";
 import {
   getAdminSupabaseClient,
   isCloudSupabaseEnabled,
@@ -8,7 +9,12 @@ import {
 } from "../services/supabase.js";
 
 const submitApplicationSchema = z.object({
-  ign: z.string().trim().min(1, "Enter your IGN").max(64),
+  ign: z
+    .string()
+    .trim()
+    .min(1, "Enter your IGN")
+    .max(64)
+    .regex(/^[^\x00-\x1f\x7f]+$/, "IGN contains invalid characters"),
   requestedRole: z.enum(["player", "coach"]).default("player"),
   note: z
     .string()
@@ -29,8 +35,117 @@ const reviewApplicationSchema = z.object({
     .optional(),
 });
 
+const directoryQuerySchema = z.object({
+  q: z.string().optional(),
+  offset: z.coerce.number().int().min(0).max(5_000).default(0),
+});
+
+const teamApplicationsQuerySchema = z.object({
+  status: z.enum(["pending", "all"]).default("pending"),
+});
+
+type TeamRole = "player" | "coach" | "captain";
+
+const ROLE_RANK: Record<TeamRole, number> = {
+  player: 1,
+  coach: 2,
+  captain: 3,
+};
+
+const SUBMIT_WINDOW_MS = 60 * 60_000;
+const SUBMIT_MAX_PER_WINDOW = 5;
+const RESUBMIT_COOLDOWN_MS = 2 * 60_000;
+const MAX_RATE_ENTRIES = 5_000;
+
+const userSubmitTimestamps = new Map<string, number[]>();
+const teamCancelOrSubmitAt = new Map<string, number>();
+
+export function __resetApplicationRateLimitsForTests(): void {
+  userSubmitTimestamps.clear();
+  teamCancelOrSubmitAt.clear();
+}
+
+function pruneRateMaps(now: number): void {
+  if (userSubmitTimestamps.size > MAX_RATE_ENTRIES) {
+    for (const [k, list] of userSubmitTimestamps) {
+      const fresh = list.filter((ts) => now - ts < SUBMIT_WINDOW_MS);
+      if (fresh.length === 0) userSubmitTimestamps.delete(k);
+      else userSubmitTimestamps.set(k, fresh);
+    }
+  }
+  if (teamCancelOrSubmitAt.size > MAX_RATE_ENTRIES) {
+    for (const [k, ts] of teamCancelOrSubmitAt) {
+      if (now - ts >= RESUBMIT_COOLDOWN_MS) teamCancelOrSubmitAt.delete(k);
+    }
+  }
+}
+
+function checkApplicationRateLimit(userId: string, teamId: string): string | null {
+  const now = Date.now();
+  pruneRateMaps(now);
+
+  const pairKey = `${userId}:${teamId}`;
+  const lastTeamAction = teamCancelOrSubmitAt.get(pairKey);
+  if (lastTeamAction && now - lastTeamAction < RESUBMIT_COOLDOWN_MS) {
+    return "Please wait a couple of minutes before re-applying to this team.";
+  }
+
+  const recent = (userSubmitTimestamps.get(userId) ?? []).filter((ts) => now - ts < SUBMIT_WINDOW_MS);
+  if (recent.length >= SUBMIT_MAX_PER_WINDOW) {
+    return "Too many applications submitted this hour. Please try again later.";
+  }
+  return null;
+}
+
+function recordApplicationSubmitTimestamp(userId: string, teamId: string): void {
+  const now = Date.now();
+  const recent = (userSubmitTimestamps.get(userId) ?? []).filter((ts) => now - ts < SUBMIT_WINDOW_MS);
+  recent.push(now);
+  userSubmitTimestamps.set(userId, recent);
+  teamCancelOrSubmitAt.set(`${userId}:${teamId}`, now);
+}
+
 function sanitizeIlike(raw: string): string {
-  return raw.replace(/[,()*%\\]/g, " ").trim().slice(0, 64);
+  return raw.replace(/[,()*%\\_]/g, " ").trim().slice(0, 64);
+}
+
+function sanitizeLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512 || !trimmed.startsWith("https://")) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves profile IDs strictly to explicit display_name values —
+ * NEVER falls back to email local-parts so captain/applicant email prefixes are never leaked.
+ */
+async function resolveDisplayNamesOnly(
+  admin: SupabaseClient,
+  userIds: Array<string | null | undefined>,
+): Promise<Map<string, string>> {
+  const unique = Array.from(new Set(userIds.filter((id): id is string => Boolean(id && id.trim()))));
+  const map = new Map<string, string>();
+  if (unique.length === 0) return map;
+
+  const { data } = await admin
+    .from("profiles")
+    .select("id, display_name")
+    .in("id", unique);
+
+  for (const row of data ?? []) {
+    const id = String(row.id ?? "");
+    const display = row.display_name ? String(row.display_name).trim() : "";
+    if (id && display) {
+      map.set(id, display);
+    }
+  }
+  return map;
 }
 
 interface ApplicationDbRow {
@@ -41,7 +156,7 @@ interface ApplicationDbRow {
   requested_role: "player" | "coach";
   note: string | null;
   status: "pending" | "approved" | "rejected" | "cancelled";
-  granted_role: "player" | "coach" | "captain" | null;
+  granted_role: TeamRole | null;
   decision_note: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
@@ -49,39 +164,63 @@ interface ApplicationDbRow {
   updated_at: string;
 }
 
+const DIRECTORY_PAGE_SIZE = 50;
+const MINE_PAGE_LIMIT = 50;
+const ADMIN_LIST_LIMIT = 100;
+
 export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
-  // Searchable authenticated team directory (returns captain display names, never emails/UIDs)
-  fastify.get<{ Querystring: { q?: string } }>("/api/teams/directory", async (request, reply) => {
+  // Searchable authenticated team directory (returns captain display names only, never emails/UIDs)
+  fastify.get<{ Querystring: { q?: string; offset?: string } }>("/api/teams/directory", async (request, reply) => {
     if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
     const user = await verifySupabaseRequestUser(request.headers.authorization);
     if (!user) return reply.code(401).send({ error: "Authentication required" });
 
+    const parsedQuery = directoryQuerySchema.safeParse(request.query);
+    if (!parsedQuery.success) {
+      return reply.code(400).send({ error: "Invalid directory query parameters" });
+    }
+    const { q, offset } = parsedQuery.data;
+    const rawQ = String(q ?? "").trim();
+    const safeQ = sanitizeIlike(rawQ);
+    if (rawQ.length > 0 && safeQ.length === 0) {
+      return { teams: [], truncated: false, hasMore: false };
+    }
+
     const admin = getAdminSupabaseClient();
-    const safeQ = sanitizeIlike(String(request.query.q ?? ""));
 
     let teamsQuery = admin
       .from("teams")
       .select("id, name, slug, clan_tag, logo_url")
-      .order("name", { ascending: true })
-      .limit(50);
+      .order("name", { ascending: true });
+
+    if (offset > 0 && typeof (teamsQuery as { range?: unknown }).range === "function") {
+      teamsQuery = teamsQuery.range(offset, offset + DIRECTORY_PAGE_SIZE);
+    } else {
+      teamsQuery = teamsQuery.limit(DIRECTORY_PAGE_SIZE + 1);
+    }
 
     if (safeQ) {
       teamsQuery = teamsQuery.or(`name.ilike.%${safeQ}%,slug.ilike.%${safeQ}%,clan_tag.ilike.%${safeQ}%`);
     }
 
     const { data: teams, error: teamsErr } = await teamsQuery;
-    if (teamsErr) return reply.code(500).send({ error: teamsErr.message });
+    if (teamsErr) {
+      request.log.error({ err: teamsErr }, "teams directory query failed");
+      return reply.code(500).send({ error: "Unable to load teams directory" });
+    }
 
-    const teamRows = (teams ?? []) as Array<{
+    const rawTeamRows = (teams ?? []) as Array<{
       id: string;
       name: string;
       slug: string;
       clan_tag: string | null;
       logo_url: string | null;
     }>;
+    const truncated = rawTeamRows.length > DIRECTORY_PAGE_SIZE;
+    const teamRows = truncated ? rawTeamRows.slice(0, DIRECTORY_PAGE_SIZE) : rawTeamRows;
 
     if (teamRows.length === 0) {
-      return { teams: [] };
+      return { teams: [], truncated: false, hasMore: false };
     }
 
     const teamIds = teamRows.map((t) => t.id);
@@ -101,24 +240,30 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         .order("created_at", { ascending: false }),
     ]);
 
-    if (membersRes.error) return reply.code(500).send({ error: membersRes.error.message });
-    if (myAppsRes.error) return reply.code(500).send({ error: myAppsRes.error.message });
+    if (membersRes.error) {
+      request.log.error({ err: membersRes.error }, "team_members lookup failed in directory");
+      return reply.code(500).send({ error: "Unable to load team details" });
+    }
+    if (myAppsRes.error) {
+      request.log.error({ err: myAppsRes.error }, "team_applications lookup failed in directory");
+      return reply.code(500).send({ error: "Unable to load application status" });
+    }
 
     const memberRows = (membersRes.data ?? []) as Array<{
       team_id: string;
       user_id: string;
-      role: "captain" | "coach" | "player";
+      role: TeamRole;
     }>;
 
     const captainUserIds = memberRows
       .filter((m) => m.role === "captain")
       .map((m) => m.user_id);
 
-    const nameMap = await resolveProfileNameMap(admin, captainUserIds);
+    const nameMap = await resolveDisplayNamesOnly(admin, captainUserIds);
 
     const memberCountByTeam = new Map<string, number>();
     const captainsByTeam = new Map<string, string[]>();
-    const myRoleByTeam = new Map<string, "captain" | "coach" | "player">();
+    const myRoleByTeam = new Map<string, TeamRole>();
 
     for (const m of memberRows) {
       memberCountByTeam.set(m.team_id, (memberCountByTeam.get(m.team_id) ?? 0) + 1);
@@ -135,8 +280,9 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const latestAppByTeam = new Map<string, ApplicationDbRow>();
     for (const app of (myAppsRes.data ?? []) as ApplicationDbRow[]) {
+      // Skip cancelled rows so a prior rejection or pending note remains visible
+      if (app.status === "cancelled") continue;
       const existing = latestAppByTeam.get(app.team_id);
-      // Prefer a pending row if present, otherwise keep newest non-cancelled row
       if (!existing) {
         latestAppByTeam.set(app.team_id, app);
       } else if (existing.status !== "pending" && app.status === "pending") {
@@ -145,6 +291,8 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     return {
+      truncated,
+      hasMore: truncated,
       teams: teamRows.map((t) => {
         const app = latestAppByTeam.get(t.id) ?? null;
         return {
@@ -152,7 +300,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           name: t.name,
           slug: t.slug,
           clanTag: t.clan_tag,
-          logoUrl: t.logo_url ?? null,
+          logoUrl: sanitizeLogoUrl(t.logo_url),
           memberCount: memberCountByTeam.get(t.id) ?? 0,
           captainNames: captainsByTeam.get(t.id) ?? [],
           myRole: myRoleByTeam.get(t.id) ?? null,
@@ -188,25 +336,31 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       )
       .eq("user_id", user.userId)
       .order("created_at", { ascending: false })
-      .limit(50);
+      .limit(MINE_PAGE_LIMIT + 1);
 
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) {
+      request.log.error({ err: error }, "fetch my applications failed");
+      return reply.code(500).send({ error: "Unable to load your applications" });
+    }
 
-    const apps = (data ?? []) as ApplicationDbRow[];
+    const rawApps = (data ?? []) as ApplicationDbRow[];
+    const truncated = rawApps.length > MINE_PAGE_LIMIT;
+    const apps = truncated ? rawApps.slice(0, MINE_PAGE_LIMIT) : rawApps;
     const teamIds = Array.from(new Set(apps.map((a) => a.team_id)));
-    const teamMap = new Map<string, { name: string; slug: string; clan_tag: string | null }>();
+    const teamMap = new Map<string, { name: string; slug: string; clan_tag: string | null; logo_url: string | null }>();
 
     if (teamIds.length > 0) {
       const { data: teams } = await admin
         .from("teams")
-        .select("id, name, slug, clan_tag")
+        .select("id, name, slug, clan_tag, logo_url")
         .in("id", teamIds);
-      for (const t of (teams ?? []) as Array<{ id: string; name: string; slug: string; clan_tag: string | null }>) {
-        teamMap.set(t.id, { name: t.name, slug: t.slug, clan_tag: t.clan_tag });
+      for (const t of (teams ?? []) as Array<{ id: string; name: string; slug: string; clan_tag: string | null; logo_url?: string | null }>) {
+        teamMap.set(t.id, { name: t.name, slug: t.slug, clan_tag: t.clan_tag, logo_url: t.logo_url ?? null });
       }
     }
 
     return {
+      truncated,
       applications: apps.map((a) => {
         const team = teamMap.get(a.team_id);
         return {
@@ -215,6 +369,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           teamName: team?.name ?? "Team",
           teamSlug: team?.slug ?? "",
           teamClanTag: team?.clan_tag ?? null,
+          teamLogoUrl: sanitizeLogoUrl(team?.logo_url ?? null),
           ign: a.ign,
           requestedRole: a.requested_role,
           note: a.note,
@@ -266,6 +421,11 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(409).send({ error: "You already have a pending application for this team." });
     }
 
+    const rateLimitError = checkApplicationRateLimit(user.userId, teamId);
+    if (rateLimitError) {
+      return reply.code(429).send({ error: rateLimitError });
+    }
+
     const noteClean = body.note && body.note.length > 0 ? body.note : null;
 
     const { data: inserted, error: insertErr } = await admin
@@ -287,14 +447,18 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       if (insertErr.code === "23505") {
         return reply.code(409).send({ error: "You already have a pending application for this team." });
       }
-      return reply.code(500).send({ error: insertErr.message });
+      request.log.error({ err: insertErr }, "insert team_application failed");
+      return reply.code(500).send({ error: "Unable to submit application" });
     }
 
+    recordApplicationSubmitTimestamp(user.userId, teamId);
     const row = inserted as ApplicationDbRow;
+    // Omit `user` and force actorEmail: null so applicant raw email never enters team_audit_logs
     await recordTeamAuditLog(admin, {
       teamId,
-      user,
+      actorUserId: user.userId,
       actorName: body.ign,
+      actorEmail: null,
       actorRole: "applicant",
       action: "application.submit",
       entityType: "application",
@@ -360,13 +524,20 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         .select("id, status")
         .maybeSingle();
 
-      if (error) return reply.code(500).send({ error: error.message });
+      if (error) {
+        request.log.error({ err: error }, "cancel team_application failed");
+        return reply.code(500).send({ error: "Unable to cancel application" });
+      }
       if (!updated) return reply.code(409).send({ error: "Application is no longer pending" });
 
+      teamCancelOrSubmitAt.set(`${user.userId}:${existing.team_id}`, Date.now());
+
+      // Omit `user` and force actorEmail: null so applicant raw email never enters team_audit_logs
       await recordTeamAuditLog(admin, {
         teamId: existing.team_id,
-        user,
+        actorUserId: user.userId,
         actorName: existing.ign,
+        actorEmail: null,
         actorRole: "applicant",
         action: "application.cancel",
         entityType: "application",
@@ -388,7 +559,11 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       if (!user) return reply.code(401).send({ error: "Authentication required" });
 
       const teamId = z.string().uuid().parse(request.params.teamId);
-      const statusFilter = request.query.status === "all" ? "all" : "pending";
+      const parsedQuery = teamApplicationsQuerySchema.safeParse(request.query);
+      if (!parsedQuery.success) {
+        return reply.code(400).send({ error: "Invalid status filter. Use 'pending' or 'all'." });
+      }
+      const { status: statusFilter } = parsedQuery.data;
       const admin = getAdminSupabaseClient();
 
       const { data: membership } = await admin
@@ -411,7 +586,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
             )
             .eq("team_id", teamId)
             .order("created_at", { ascending: false })
-            .limit(100);
+            .limit(ADMIN_LIST_LIMIT + 1);
           if (statusFilter === "pending") {
             q = q.eq("status", "pending");
           }
@@ -424,10 +599,18 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           .eq("status", "pending"),
       ]);
 
-      if (listRes.error) return reply.code(500).send({ error: listRes.error.message });
-      if (pendingCountRes.error) return reply.code(500).send({ error: pendingCountRes.error.message });
+      if (listRes.error) {
+        request.log.error({ err: listRes.error }, "list team_applications failed");
+        return reply.code(500).send({ error: "Unable to load applications" });
+      }
+      if (pendingCountRes.error) {
+        request.log.error({ err: pendingCountRes.error }, "count pending team_applications failed");
+        return reply.code(500).send({ error: "Unable to count pending applications" });
+      }
 
-      const rows = (listRes.data ?? []) as ApplicationDbRow[];
+      const rawRows = (listRes.data ?? []) as ApplicationDbRow[];
+      const truncated = rawRows.length > ADMIN_LIST_LIMIT;
+      const rows = truncated ? rawRows.slice(0, ADMIN_LIST_LIMIT) : rawRows;
       const userIds = Array.from(
         new Set(
           rows
@@ -436,9 +619,9 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         ),
       );
 
-      const profileNameMap = await resolveProfileNameMap(admin, userIds);
+      const profileNameMap = await resolveDisplayNamesOnly(admin, userIds);
       const emailMap = new Map<string, string | null>();
-      if (user.isPlatformAdmin && userIds.length > 0) {
+      if (user.isPlatformAdmin && rows.length > 0) {
         const applicantIds = Array.from(new Set(rows.map((r) => r.user_id)));
         const { data: profs } = await admin
           .from("profiles")
@@ -451,6 +634,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
 
       return {
         pendingCount: pendingCountRes.count ?? 0,
+        truncated,
         applications: rows.map((r) => ({
           id: r.id,
           teamId: r.team_id,
@@ -510,13 +694,31 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const isCaptainOrAdmin = user.isPlatformAdmin || membership?.role === "captain";
-      const grantedRole =
+      const requestedGrantRole: TeamRole | null =
         body.decision === "approve"
           ? (body.grantedRole ?? existing.requested_role)
           : null;
 
-      if (grantedRole === "captain" && !isCaptainOrAdmin) {
+      if (requestedGrantRole === "captain" && !isCaptainOrAdmin) {
         return reply.code(403).send({ error: "Only Captains or Platform Admins can grant the Captain role" });
+      }
+
+      // Resolve any pre-existing membership role before transition so granted_role matches reality
+      let existingApplicantRole: TeamRole | null = null;
+      let effectiveGrantedRole: TeamRole | null = requestedGrantRole;
+      if (body.decision === "approve" && requestedGrantRole) {
+        const { data: existingApplicantMember } = await admin
+          .from("team_members")
+          .select("role")
+          .eq("team_id", teamId)
+          .eq("user_id", existing.user_id)
+          .maybeSingle();
+        if (existingApplicantMember?.role && existingApplicantMember.role in ROLE_RANK) {
+          existingApplicantRole = existingApplicantMember.role as TeamRole;
+          if (ROLE_RANK[existingApplicantRole] >= ROLE_RANK[requestedGrantRole]) {
+            effectiveGrantedRole = existingApplicantRole;
+          }
+        }
       }
 
       const decisionNoteClean =
@@ -529,7 +731,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         .from("team_applications")
         .update({
           status: nextStatus,
-          granted_role: grantedRole,
+          granted_role: effectiveGrantedRole,
           decision_note: decisionNoteClean,
           reviewed_by: user.userId,
           reviewed_at: nowIso,
@@ -542,26 +744,49 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         )
         .maybeSingle();
 
-      if (updateErr) return reply.code(500).send({ error: updateErr.message });
+      if (updateErr) {
+        request.log.error({ err: updateErr }, "update team_application failed during review");
+        return reply.code(500).send({ error: "Unable to review application" });
+      }
       if (!updated) {
         return reply.code(409).send({ error: "Application was already reviewed by someone else." });
       }
 
       const actorRole = user.isPlatformAdmin ? "admin" : (membership?.role ?? "captain");
+      const reviewerNames = await resolveDisplayNamesOnly(admin, [user.userId, existing.user_id]);
 
-      if (body.decision === "approve" && grantedRole) {
-        const { error: memberErr } = await admin
-          .from("team_members")
-          .upsert(
-            {
-              team_id: teamId,
-              user_id: existing.user_id,
-              role: grantedRole,
-            },
-            { onConflict: "team_id,user_id", ignoreDuplicates: true },
-          );
-        if (memberErr) {
-          return reply.code(500).send({ error: memberErr.message });
+      if (body.decision === "approve" && effectiveGrantedRole) {
+        // Only write team_members when inserting a new member or promoting an existing lower role
+        if (!existingApplicantRole || ROLE_RANK[effectiveGrantedRole] > ROLE_RANK[existingApplicantRole]) {
+          const { error: memberErr } = await admin
+            .from("team_members")
+            .upsert(
+              {
+                team_id: teamId,
+                user_id: existing.user_id,
+                role: effectiveGrantedRole,
+              },
+              { onConflict: "team_id,user_id", ignoreDuplicates: false },
+            );
+          if (memberErr) {
+            // Compensating rollback so application is never stuck 'approved' without membership
+            const { error: rollbackErr } = await admin
+              .from("team_applications")
+              .update({
+                status: "pending",
+                granted_role: null,
+                decision_note: null,
+                reviewed_by: null,
+                reviewed_at: null,
+              })
+              .eq("id", applicationId)
+              .eq("team_id", teamId);
+            if (rollbackErr) {
+              request.log.error({ err: rollbackErr, applicationId }, "rollback of approved application failed");
+            }
+            request.log.error({ err: memberErr, applicationId }, "team_members upsert failed during approval");
+            return reply.code(500).send({ error: "Unable to add member to team. Application remains pending." });
+          }
         }
 
         const { data: prof } = await admin
@@ -570,32 +795,39 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           .eq("id", existing.user_id)
           .maybeSingle();
         if (prof && !prof.default_team_id) {
-          await admin
+          const { error: defErr } = await admin
             .from("profiles")
             .update({ default_team_id: teamId })
             .eq("id", existing.user_id);
+          if (defErr) {
+            request.log.warn({ err: defErr, userId: existing.user_id }, "failed setting default_team_id");
+          }
         }
 
         await recordTeamAuditLog(admin, {
           teamId,
-          user,
+          actorUserId: user.userId,
+          actorName: reviewerNames.get(user.userId) ?? "Staff",
+          actorEmail: null,
           actorRole,
           action: "application.approve",
           entityType: "application",
           entityId: applicationId,
-          summary: `Approved ${existing.ign} as ${grantedRole}`,
+          summary: `Approved ${existing.ign} as ${effectiveGrantedRole}`,
           metadata: {
             applicantUserId: existing.user_id,
             ign: existing.ign,
             requestedRole: existing.requested_role,
-            grantedRole,
+            grantedRole: effectiveGrantedRole,
             decisionNote: decisionNoteClean,
           },
         });
       } else {
         await recordTeamAuditLog(admin, {
           teamId,
-          user,
+          actorUserId: user.userId,
+          actorName: reviewerNames.get(user.userId) ?? "Staff",
+          actorEmail: null,
           actorRole,
           action: "application.reject",
           entityType: "application",
@@ -609,8 +841,16 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           },
         });
       }
+      let adminApplicantEmail: string | null = null;
+      if (user.isPlatformAdmin) {
+        const { data: appProf } = await admin
+          .from("profiles")
+          .select("email")
+          .eq("id", existing.user_id)
+          .maybeSingle();
+        adminApplicantEmail = appProf?.email ?? null;
+      }
 
-      const reviewerNames = await resolveProfileNameMap(admin, [user.userId, existing.user_id]);
       const row = updated as ApplicationDbRow;
       return {
         application: {
@@ -618,7 +858,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           teamId: row.team_id,
           userId: row.user_id,
           applicantName: reviewerNames.get(row.user_id) ?? row.ign,
-          applicantEmail: null,
+          applicantEmail: user.isPlatformAdmin ? adminApplicantEmail : null,
           ign: row.ign,
           requestedRole: row.requested_role,
           note: row.note,

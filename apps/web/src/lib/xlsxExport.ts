@@ -7,8 +7,17 @@ export interface WorksheetSpec {
   rows: CellValue[][];
 }
 
+const ILLEGAL_XML_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+function sanitizeCellString(raw: string): string {
+  const clean = raw.replace(ILLEGAL_XML_CHARS, "");
+  return FORMULA_PREFIX.test(clean) ? `'${clean}` : clean;
+}
+
 function escapeXml(raw: string): string {
   return raw
+    .replace(ILLEGAL_XML_CHARS, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -28,6 +37,8 @@ function colLetter(idx: number): string {
 }
 
 function encodeWorksheetXml(rows: CellValue[][]): string {
+  const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const colWidths = new Array<number>(maxCols).fill(10);
   const rowXml: string[] = [];
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r];
@@ -35,22 +46,31 @@ function encodeWorksheetXml(rows: CellValue[][]): string {
     for (let c = 0; c < row.length; c++) {
       const val = row[c];
       if (val === null || val === undefined) continue;
+      if (typeof val === "number" && !Number.isFinite(val)) continue;
       const ref = `${colLetter(c)}${r + 1}`;
-      if (typeof val === "number" && Number.isFinite(val)) {
+      if (typeof val === "number") {
+        colWidths[c] = Math.min(48, Math.max(colWidths[c], String(val).length + 2));
         cells.push(`<c r="${ref}"><v>${val}</v></c>`);
       } else if (typeof val === "boolean") {
         cells.push(`<c r="${ref}" t="b"><v>${val ? 1 : 0}</v></c>`);
       } else {
+        const safe = sanitizeCellString(String(val));
+        colWidths[c] = Math.min(48, Math.max(colWidths[c], Math.min(44, safe.length + 2)));
         cells.push(
-          `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(String(val))}</t></is></c>`,
+          `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(safe)}</t></is></c>`,
         );
       }
     }
     rowXml.push(`<row r="${r + 1}">${cells.join("")}</row>`);
   }
+  const colsXml =
+    maxCols > 0
+      ? `<cols>${colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>`
+      : "";
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    colsXml +
     `<sheetData>${rowXml.join("")}</sheetData>` +
     `</worksheet>`
   );
@@ -81,10 +101,18 @@ interface ZipEntryInput {
   data: Uint8Array;
 }
 
+function dosDateTime(now = new Date()): { time: number; date: number } {
+  const yr = Math.max(1980, now.getFullYear());
+  const time = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+  const date = (((yr - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+  return { time, date };
+}
+
 function buildStoreZip(entries: ZipEntryInput[]): Uint8Array {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
+  const { time: modTime, date: modDate } = dosDateTime();
   let offset = 0;
 
   for (const entry of entries) {
@@ -96,10 +124,10 @@ function buildStoreZip(entries: ZipEntryInput[]): Uint8Array {
     const lv = new DataView(localHeader.buffer);
     lv.setUint32(0, 0x04034b50, true); // Local file header signature
     lv.setUint16(4, 20, true); // Version needed
-    lv.setUint16(6, 0, true); // Flags
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
     lv.setUint16(8, 0, true); // Compression 0 = Store
-    lv.setUint16(10, 0, true); // Mod time
-    lv.setUint16(12, 0x5421, true); // Mod date
+    lv.setUint16(10, modTime, true);
+    lv.setUint16(12, modDate, true);
     lv.setUint32(14, crc, true);
     lv.setUint32(18, data.length, true);
     lv.setUint32(22, data.length, true);
@@ -112,10 +140,10 @@ function buildStoreZip(entries: ZipEntryInput[]): Uint8Array {
     cv.setUint32(0, 0x02014b50, true); // Central directory signature
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0, true);
+    cv.setUint16(8, 0x0800, true); // UTF-8 filename flag
     cv.setUint16(10, 0, true);
-    cv.setUint16(12, 0, true);
-    cv.setUint16(14, 0x5421, true);
+    cv.setUint16(12, modTime, true);
+    cv.setUint16(14, modDate, true);
     cv.setUint32(16, crc, true);
     cv.setUint32(20, data.length, true);
     cv.setUint32(24, data.length, true);
@@ -160,9 +188,26 @@ function buildStoreZip(entries: ZipEntryInput[]): Uint8Array {
   return out;
 }
 
+function deduplicateSheetName(raw: string, usedLower: Set<string>, idx: number): string {
+  const cleaned = (raw || `Sheet${idx + 1}`)
+    .replace(ILLEGAL_XML_CHARS, "")
+    .replace(/[\[\]:*?/\\]/g, "_")
+    .trim()
+    .slice(0, 31) || `Sheet${idx + 1}`;
+  let candidate = cleaned;
+  let suffix = 2;
+  while (usedLower.has(candidate.toLowerCase())) {
+    const tag = `_${suffix++}`;
+    candidate = `${cleaned.slice(0, Math.max(1, 31 - tag.length))}${tag}`;
+  }
+  usedLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
 export function buildXlsxBytes(sheets: WorksheetSpec[]): Uint8Array {
+  const usedNames = new Set<string>();
   const safeSheets = sheets.map((s, idx) => ({
-    name: (s.name || `Sheet${idx + 1}`).replace(/[\[\]:*?/\\]/g, "_").slice(0, 31),
+    name: deduplicateSheetName(s.name, usedNames, idx),
     rows: s.rows,
   }));
 
@@ -230,6 +275,16 @@ export function buildXlsxBytes(sheets: WorksheetSpec[]): Uint8Array {
   }
 
   return buildStoreZip(entries);
+}
+
+function inferMatchOutcome(m: { won: boolean; scoreLabel?: string; outcome?: string }): "W" | "L" | "D" {
+  if (m.outcome === "W" || m.outcome === "L" || m.outcome === "D") return m.outcome;
+  if (m.won) return "W";
+  if (m.scoreLabel) {
+    const match = m.scoreLabel.trim().match(/^(\d+)\s*[-–:]\s*(\d+)$/);
+    if (match && Number(match[1]) === Number(match[2])) return "D";
+  }
+  return "L";
 }
 
 export function buildPlayerStatsXlsxBytes(profile: PlayerProfileAnalysis): Uint8Array {
@@ -309,14 +364,14 @@ export function buildPlayerStatsXlsxBytes(profile: PlayerProfileAnalysis): Uint8
   ];
 
   const matchLogRows: CellValue[][] = [
-    ["Date", "Map", "Mode", "Opponent", "Score", "Won", "Kills", "Deaths", "K/D", "Rating", "Trades", "Hill Sec"],
+    ["Date", "Map", "Mode", "Opponent", "Score", "Result", "Kills", "Deaths", "K/D", "Rating", "Trades", "Hill Sec"],
     ...profile.mapSeries.map((m) => [
       m.dateLabel,
       m.mapName,
       m.mode,
       m.opponent ?? "",
       m.scoreLabel,
-      m.won ? "W" : "L",
+      inferMatchOutcome(m),
       m.kills,
       m.deaths,
       m.kd,

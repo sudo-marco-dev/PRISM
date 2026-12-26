@@ -50,25 +50,31 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
   const oppLabel = focusSide === "us" ? opponentTeamLabel : focusTeamLabel;
 
   return (
-    <div className="flex flex-wrap items-center gap-1 rounded-md border border-white/[0.08] bg-[#08090a] p-1 text-[11px] max-w-full no-print">
+    <div
+      role="group"
+      aria-label="Team perspective"
+      className="flex flex-wrap items-center gap-1 rounded-md border border-white/[0.08] bg-[#08090a] p-1 text-xs max-w-full no-print"
+    >
       <button
         type="button"
+        aria-pressed={focusSide === "us"}
         onClick={() => onChangeSide("us")}
-        className={`px-2.5 py-1 rounded transition-colors ${
+        className={`min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded transition-colors ${
           focusSide === "us"
             ? "bg-prism/20 border border-prism/50 text-prism-hi font-semibold"
-            : "text-slate-400 hover:text-slate-200"
+            : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
         Our Team ({usLabel})
       </button>
       <button
         type="button"
+        aria-pressed={focusSide === "opponent"}
         onClick={() => onChangeSide("opponent")}
-        className={`px-2.5 py-1 rounded transition-colors ${
+        className={`min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded transition-colors ${
           focusSide === "opponent"
             ? "bg-rose-500/20 border border-rose-500/50 text-rose-200 font-semibold"
-            : "text-slate-400 hover:text-slate-200"
+            : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
         Opponent ({oppLabel})
@@ -76,11 +82,12 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
       <button
         type="button"
         onClick={() => onChangeSide(focusSide === "us" ? "opponent" : "us")}
-        className="inline-flex items-center gap-1 px-2 py-1 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05]"
+        className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition-colors"
         title="Flip active team perspective"
+        aria-label="Flip active team perspective"
       >
-        <ArrowLeftRight className="w-3 h-3" />
-        Flip
+        <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">Flip</span>
       </button>
     </div>
   );
@@ -108,25 +115,25 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
       {/* 4 Comparison Pillars: Gunfights/Spacing · Rotations · Utility · Map/Objectives */}
       <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
         <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
-            <span className="flex items-center gap-1.5 text-slate-200">
-              <Target className="w-3.5 h-3.5 text-prism" />
-              Teamfight &amp; Spacing
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+            <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+              <Target className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+              Teamfight &amp; spacing
             </span>
-            <span className="text-prism-soft font-semibold">{teamBrief.teamKd.toFixed(2)} K/D</span>
+            <span className="text-prism-soft font-semibold shrink-0">{teamBrief.teamKd.toFixed(2)} K/D</span>
           </div>
-          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-0.5">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Opp K/D · Avg DMG</span>
-              <span>{teamBrief.oppKd.toFixed(2)} · {Math.round(teamBrief.teamAdr)}</span>
+          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Opp K/D · Avg Dmg/map</span>
+              <span className="shrink-0">{teamBrief.oppKd.toFixed(2)} · {Math.round(teamBrief.teamAdr)}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Trades (Traded%)</span>
-              <span className="text-emerald-300">{teamBrief.teamTrades} ({teamBrief.deathsTradedPct}%)</span>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Trades (traded%)</span>
+              <span className="text-emerald-300 shrink-0">{teamBrief.teamTrades} ({teamBrief.deathsTradedPct}%)</span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-2">
               <span className="text-slate-400">Isolated · Sprint</span>
-              <span className={teamBrief.untradedIsolatedPct >= 45 ? "text-rose-300" : "text-slate-200"}>
+              <span className={`shrink-0 ${teamBrief.untradedIsolatedPct >= 45 ? "text-rose-300" : "text-slate-200"}`}>
                 {teamBrief.untradedIsolatedPct}% · {teamBrief.caughtSprintingPct}%
               </span>
             </div>
@@ -134,13 +141,13 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
         </div>
 
         <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
-            <span className="flex items-center gap-1.5 text-slate-200">
-              <Compass className="w-3.5 h-3.5 text-amber-400" />
-              Rotations vs Opp
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+            <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+              <Compass className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+              Rotations vs opp
             </span>
             <span
-              className={`font-semibold ${
+              className={`font-semibold shrink-0 ${
                 (teamBrief.rotFasterPct ?? 50) >= 55
                   ? "text-prism-soft"
                   : (teamBrief.rotLatePct ?? 0) >= 30
@@ -154,22 +161,22 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
             </span>
           </div>
           {teamBrief.hasHardpoint && teamBrief.rotTotal > 0 ? (
-            <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-0.5">
-              <div className="flex justify-between">
-                <span className="text-slate-400">1st Arrival (Us/Opp)</span>
-                <span>
+            <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-1">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">1st arrival (Us / Opp)</span>
+                <span className="shrink-0">
                   {formatOffsetSec(teamBrief.teamAvg1stArrivalSec)} / {formatOffsetSec(teamBrief.oppAvg1stArrivalSec)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">3rd Arrival (Us/Opp)</span>
-                <span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">3rd arrival (Us / Opp)</span>
+                <span className="shrink-0">
                   {formatOffsetSec(teamBrief.teamAvg3rdArrivalSec)} / {formatOffsetSec(teamBrief.oppAvg3rdArrivalSec)}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Late · Died Transit</span>
-                <span className={(teamBrief.rotLatePct ?? 0) >= 30 ? "text-amber-300" : "text-slate-200"}>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Late · Died transit</span>
+                <span className={`shrink-0 ${(teamBrief.rotLatePct ?? 0) >= 30 ? "text-amber-300" : "text-slate-200"}`}>
                   {teamBrief.rotLatePct ?? 0}% · {teamBrief.rotDiedPct ?? 0}%
                 </span>
               </div>
@@ -180,16 +187,16 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
         </div>
 
         <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
-            <span className="flex items-center gap-1.5 text-slate-200">
-              <Flame className="w-3.5 h-3.5 text-orange-400" />
-              Utility Discipline
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+            <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+              <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" aria-hidden="true" />
+              Utility discipline
             </span>
             <span
-              className={`font-semibold ${
+              className={`font-semibold shrink-0 ${
                 teamBrief.utilityPressurePct >= 52
                   ? "text-prism-soft"
-                  : teamBrief.utilityVoidPct >= 42
+                  : teamBrief.utilityVoidPct >= 45
                     ? "text-rose-300"
                     : "text-amber-300"
               }`}
@@ -197,63 +204,63 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
               {teamBrief.utilityPressurePct}% eff
             </span>
           </div>
-          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-0.5">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Throws / Map (Opp)</span>
-              <span>{teamBrief.utilityThrowsPerMap} ({teamBrief.oppUtilityThrowsPerMap})</span>
+          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-1">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Throws / map (Opp)</span>
+              <span className="shrink-0">{teamBrief.utilityThrowsPerMap} ({teamBrief.oppUtilityThrowsPerMap})</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Void % (Opp Void)</span>
-              <span className={teamBrief.utilityVoidPct >= 42 ? "text-rose-300" : "text-slate-200"}>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Void % (Opp)</span>
+              <span className={`shrink-0 ${teamBrief.utilityVoidPct >= 45 ? "text-rose-300" : "text-slate-200"}`}>
                 {teamBrief.utilityVoidPct}% ({teamBrief.oppUtilityVoidPct}%)
               </span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Trophies · Op Kills</span>
-              <span>
-                {teamBrief.trophyIntercepts} stops · {teamBrief.operatorKills} OP ({teamBrief.operatorWasted} wst)
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400 shrink-0">Trophies · Op</span>
+              <span className="text-right whitespace-nowrap">
+                {teamBrief.trophyIntercepts} stops · {teamBrief.operatorKills}K/{teamBrief.operatorWasted}w
               </span>
             </div>
           </div>
         </div>
 
         <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase text-slate-400">
-            <span className="flex items-center gap-1.5 text-slate-200">
-              <Shield className="w-3.5 h-3.5 text-sky-400" />
-              Map &amp; Mode Control
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+            <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+              <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
+              Map &amp; mode control
             </span>
-            <span className="text-sky-300 font-semibold">
+            <span className="text-sky-300 font-semibold shrink-0">
               {teamBrief.mapControlPct !== null ? `${teamBrief.mapControlPct}% ctrl` : "—"}
             </span>
           </div>
-          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-0.5">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Footprint (Us vs Opp)</span>
-              <span>
+          <div className="text-[11px] font-mono text-slate-300 tabular-nums space-y-1">
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-400 shrink-0">Footprint</span>
+              <span className="text-right whitespace-nowrap">
                 {teamBrief.mapControlPct ?? "—"}% vs {teamBrief.oppMapControlPct ?? "—"}%
               </span>
             </div>
             {teamBrief.spawnFavorPct !== null && (
-              <div className="flex justify-between">
-                <span className="text-slate-400">HP Spawn Favor</span>
-                <span className={teamBrief.spawnFavorPct >= 50 ? "text-prism-soft" : "text-amber-300"}>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">HP spawn favor</span>
+                <span className={`shrink-0 ${teamBrief.spawnFavorPct >= 50 ? "text-prism-soft" : "text-amber-300"}`}>
                   {teamBrief.spawnFavorPct}%
                 </span>
               </div>
             )}
             {(teamBrief.firstBloodsFor > 0 || teamBrief.firstBloodsAgainst > 0) && (
-              <div className="flex justify-between">
-                <span className="text-slate-400">S&amp;D First Bloods</span>
-                <span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">S&amp;D first bloods</span>
+                <span className="shrink-0">
                   {teamBrief.firstBloodsFor}-{teamBrief.firstBloodsAgainst} ({teamBrief.firstBloodSharePct ?? 0}%)
                 </span>
               </div>
             )}
             {teamBrief.livesUsedFor !== null && (
-              <div className="flex justify-between">
-                <span className="text-slate-400">Control Lives (Us/Opp)</span>
-                <span>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Control lives</span>
+                <span className="shrink-0">
                   {teamBrief.livesUsedFor} / {teamBrief.livesUsedAgainst ?? "—"}
                 </span>
               </div>
@@ -395,10 +402,11 @@ const FeedbackRow: React.FC<{
             <button
               type="button"
               onClick={() => onWatchClip(item.clip!.replayId, item.clip!.tMs)}
-              className="no-print inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-prism/20 border border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-[10px]"
+              className="no-print inline-flex items-center gap-1 min-h-[44px] sm:min-h-[28px] px-2 py-1 rounded bg-prism/20 border border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-[11px] transition-colors"
               title={`Jump to ${item.clip.mapName} ${item.clip.timeLabel}`}
+              aria-label={`Jump to ${item.clip.mapName} at ${item.clip.timeLabel}`}
             >
-              <Play className="w-2.5 h-2.5 fill-current" />
+              <Play className="w-3 h-3 fill-current" aria-hidden="true" />
               {item.clip.timeLabel}
             </button>
           )}
@@ -407,6 +415,21 @@ const FeedbackRow: React.FC<{
     </div>
   );
 };
+
+function mergeConsAndFocusNext(
+  cons: DebriefFeedbackItem[],
+  focusNext: DebriefFeedbackItem[],
+): DebriefFeedbackItem[] {
+  const seen = new Set<string>();
+  const out: DebriefFeedbackItem[] = [];
+  for (const item of [...cons, ...focusNext]) {
+    const key = `${item.title.trim().toLowerCase()}|${item.metric ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
 
 export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
   cards,
@@ -422,8 +445,8 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
     <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 print-section">
       <div className="flex flex-wrap items-center justify-between gap-2 [break-after:avoid]">
         <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
-          <Users className="w-4 h-4 text-prism" />
-          Full Roster Individual Debriefs — Pros, Cons, What Worked &amp; Focus Next
+          <Users className="w-4 h-4 text-prism" aria-hidden="true" />
+          Full roster individual debriefs — pros, cons, what worked &amp; focus next
           {teamLabel ? ` (${teamLabel} · ${cards.length})` : ` (${cards.length})`}
         </h2>
         <span className="text-[11px] text-slate-400">
@@ -435,6 +458,7 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
         {cards.map((pc) => {
           const isExpanded = Boolean(expandedIds[pc.playerId]);
           const isHighlighted = focusedPlayerId === pc.playerId;
+          const allConsAndDrills = mergeConsAndFocusNext(pc.cons, pc.focusNext);
 
           return (
             <div
@@ -451,20 +475,20 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
             >
               {/* Card Header */}
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-semibold text-slate-100">{pc.ign}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-mono text-slate-300">
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-slate-300">
                       {pc.roleTag}
                     </span>
                     {pc.isStandout && (
-                      <span className="px-1.5 py-0.5 rounded bg-prism/20 border border-prism/40 text-[10px] font-mono font-semibold text-prism-hi">
-                        STANDOUT
+                      <span className="px-1.5 py-0.5 rounded bg-prism/20 border border-prism/40 text-[11px] font-mono font-medium text-prism-hi">
+                        Standout
                       </span>
                     )}
                     {pc.needsFocus && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[10px] font-mono font-semibold text-amber-200">
-                        FOCUS TARGET
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[11px] font-mono font-medium text-amber-200">
+                        Focus target
                       </span>
                     )}
                   </div>
@@ -486,7 +510,7 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
                           : "text-slate-100"
                     }`}
                   >
-                    {pc.rating.toFixed(2)} <span className="text-[10px] font-normal text-slate-400">MR</span>
+                    {pc.rating.toFixed(2)} <span className="text-[11px] font-normal text-slate-400">MR</span>
                   </div>
                   <div className="text-[11px] text-slate-300">
                     {pc.kills}/{pc.deaths}/{pc.assists}{" "}
@@ -498,37 +522,37 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
               </div>
 
               {/* Telemetry Strip */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 print:grid-cols-3 gap-1.5 text-[10px] font-mono tabular-nums">
+              <div className="grid grid-cols-3 sm:grid-cols-6 print:grid-cols-3 gap-1.5 text-[11px] font-mono tabular-nums">
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">DMG/MAP</div>
-                  <div className="text-slate-200 font-semibold">{pc.dmgPerMap}</div>
+                  <div className="text-slate-500 font-sans">Dmg/map</div>
+                  <div className="text-slate-200 font-semibold">{Math.round(pc.dmgPerMap)}</div>
                 </div>
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">TRADES</div>
+                  <div className="text-slate-500 font-sans">Trades</div>
                   <div className="text-emerald-300 font-semibold">
                     {pc.trades} ({pc.deathsTradedPct ?? 0}%)
                   </div>
                 </div>
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">ISOLATED</div>
+                  <div className="text-slate-500 font-sans">Isolated</div>
                   <div className={pc.untradedIsolatedPct >= 45 ? "text-rose-300 font-semibold" : "text-slate-200 font-semibold"}>
                     {pc.untradedIsolatedPct}%
                   </div>
                 </div>
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">UTIL EFF</div>
+                  <div className="text-slate-500 font-sans">Util eff</div>
                   <div className="text-slate-200 font-semibold">
                     {pc.utilityPressurePct !== null ? `${pc.utilityPressurePct}%` : "—"} ({pc.utilityThrows})
                   </div>
                 </div>
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">{pc.rotTotal > 0 ? "ROT LATE" : "FB / FD"}</div>
+                  <div className="text-slate-500 font-sans">{pc.rotTotal > 0 ? "Rot late" : "FB / FD"}</div>
                   <div className="text-slate-200 font-semibold">
                     {pc.rotTotal > 0 ? `${pc.rotLatePct ?? 0}%` : `${pc.firstBloods} / ${pc.firstDeaths}`}
                   </div>
                 </div>
                 <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500">SPRINT / NG</div>
+                  <div className="text-slate-500 font-sans">Sprint / NG</div>
                   <div className="text-slate-200 font-semibold">
                     {pc.caughtSprintingPct}% / {pc.noGunDeaths}
                   </div>
@@ -536,7 +560,7 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
               </div>
 
               {/* Distance Duels + Movement */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
                 <div className="flex flex-wrap items-center gap-2">
                   <span>
                     &lt;10m:{" "}
@@ -565,8 +589,8 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
               {/* Pros & What Worked vs Cons & Focus Next */}
               <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-1 gap-2.5">
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase text-prism font-semibold">
-                    Pros &amp; What Worked
+                  <div className="text-[11px] font-medium text-prism">
+                    Pros &amp; what worked
                   </div>
                   {(isExpanded ? pc.pros : pc.pros.slice(0, 2)).map((item, idx) => (
                     <FeedbackRow key={idx} item={item} tone="pro" onWatchClip={onWatchClip} />
@@ -574,32 +598,33 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
                 </div>
 
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-mono uppercase text-amber-400 font-semibold">
-                    Cons &amp; Focus Next
+                  <div className="text-[11px] font-medium text-amber-400">
+                    Cons &amp; focus next
                   </div>
-                  {(isExpanded ? pc.focusNext : pc.cons.slice(0, 2)).map((item, idx) => (
+                  {(isExpanded ? allConsAndDrills : allConsAndDrills.slice(0, 2)).map((item, idx) => (
                     <FeedbackRow key={idx} item={item} tone="con" onWatchClip={onWatchClip} />
                   ))}
                 </div>
               </div>
 
-              {(pc.pros.length > 2 || pc.cons.length > 2 || pc.focusNext.length > 2) && (
+              {(pc.pros.length > 2 || allConsAndDrills.length > 2) && (
                 <button
                   type="button"
+                  aria-expanded={isExpanded}
                   onClick={() =>
                     setExpandedIds((prev) => ({ ...prev, [pc.playerId]: !prev[pc.playerId] }))
                   }
-                  className="no-print inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-prism-soft"
+                  className="no-print inline-flex items-center gap-1 min-h-[44px] sm:min-h-[30px] px-2 -ml-2 rounded text-xs text-slate-400 hover:text-prism-soft transition-colors"
                 >
                   {isExpanded ? (
                     <>
-                      <ChevronUp className="w-3.5 h-3.5" />
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                       Show concise summary
                     </>
                   ) : (
                     <>
-                      <ChevronDown className="w-3.5 h-3.5" />
-                      Show all Pros, Cons &amp; Focus Next drills ({pc.pros.length}P / {pc.cons.length}C / {pc.focusNext.length}F)
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      Show all pros, cons &amp; drills ({pc.pros.length} pros · {allConsAndDrills.length} cons/drills)
                     </>
                   )}
                 </button>

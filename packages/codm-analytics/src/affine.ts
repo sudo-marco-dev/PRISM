@@ -171,7 +171,7 @@ function solveLinearSystem(mat: number[][], rhs: number[]): number[] | null {
 }
 
 function pickBestReflectZ(
-  pts: LandmarkCorrespondence[],
+  _pts: LandmarkCorrespondence[],
   fallbackMatrix?: AffineMatrix,
 ): boolean {
   if (fallbackMatrix) {
@@ -180,7 +180,7 @@ function pickBestReflectZ(
       return det < 0;
     }
   }
-  return pts.length >= 0 ? true : true;
+  return true;
 }
 
 /**
@@ -195,8 +195,9 @@ export function computeSmoothWarpAnchors(
 ): SmoothWarpAnchor[] {
   const n = correspondences.length;
   if (n < 2) return [];
+  const safeSigma = Number.isFinite(sigmaM) && sigmaM > 0 ? sigmaM : 28;
 
-  const inv2Sig2 = 1 / (2 * sigmaM * sigmaM);
+  const inv2Sig2 = 1 / (2 * safeSigma * safeSigma);
   const resX: number[] = [];
   const resY: number[] = [];
   const phi: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { evaluateMetricForPlayerOrTeam, type CachedReplayAnalysis } from "@codm/analytics";
 import type { AppDatabase } from "../db.js";
 import { queryCachedSnapshots, ServerResponseCache } from "../services/analytics-cache.js";
-import type { CachedReplayAnalyticsV1, ObjectiveRecord, ReplaySummary } from "../types.js";
+import type { ObjectiveRecord } from "../types.js";
 
 export interface DevelopmentRouteDeps {
   db: AppDatabase;
@@ -12,6 +12,11 @@ export interface DevelopmentRouteDeps {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function toLocalDateKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 const ALL_OBJECTIVE_METRICS = [
@@ -32,26 +37,47 @@ const ALL_OBJECTIVE_METRICS = [
   "skill_wasted",
 ] as const;
 
-function evaluateObjectiveHistoryFromSnapshots(
-  obj: ObjectiveRecord,
-  db: AppDatabase,
-) {
-  const persp = db.getActivePerspective();
-  const focusPlayerId = persp.playerId ?? undefined;
+type ReplayHistoryBundle = {
+  snapById: Map<string, ReturnType<typeof queryCachedSnapshots>[number]>;
+  fullItems: ReturnType<AppDatabase["queryReplaysFull"]>;
+};
 
+function loadBundleForScope(
+  db: AppDatabase,
+  scopeMode: ObjectiveRecord["scopeMode"],
+  focusPlayerId: string | undefined,
+  cache: Map<string, ReplayHistoryBundle>,
+): ReplayHistoryBundle {
+  const existing = cache.get(scopeMode);
+  if (existing) return existing;
+  const mode = scopeMode !== "all" ? scopeMode : undefined;
   const snapItems = queryCachedSnapshots(db, {
     includeTraining: false,
     focusPlayerId,
-    mode: obj.scopeMode !== "all" ? obj.scopeMode : undefined,
+    mode,
     limit: 5,
   });
   const snapById = new Map(snapItems.map((i) => [i.id, i]));
   const fullItems = db.queryReplaysFull({
     includeTraining: false,
     focusPlayerId,
-    mode: obj.scopeMode !== "all" ? obj.scopeMode : undefined,
+    mode,
     limit: 5,
   });
+  const bundle = { snapById, fullItems };
+  cache.set(scopeMode, bundle);
+  return bundle;
+}
+
+function evaluateObjectiveHistoryFromSnapshots(
+  obj: ObjectiveRecord,
+  db: AppDatabase,
+  bundleCache?: Map<string, ReplayHistoryBundle>,
+) {
+  const persp = db.getActivePerspective();
+  const focusPlayerId = persp.playerId ?? undefined;
+  const cache = bundleCache ?? new Map<string, ReplayHistoryBundle>();
+  const { snapById, fullItems } = loadBundleForScope(db, obj.scopeMode, focusPlayerId, cache);
 
   const points: Array<{
     replayId: string;
@@ -81,7 +107,7 @@ function evaluateObjectiveHistoryFromSnapshots(
       { playerId: focusPlayerId, focusTeam: item.summary.focusTeam },
       precomputed,
     );
-    if (val === null) continue;
+    if (val === null || !Number.isFinite(val)) continue;
     const met = obj.comparator === "lte" ? val <= obj.targetValue : val >= obj.targetValue;
     points.push({
       replayId: item.summary.id,
@@ -138,8 +164,10 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
     const cacheKey = `${db.getMutationVersion()}|objectives`;
     return responseCache.getOrCompute(cacheKey, () => {
       const objs = db.listObjectives();
+      // Cache loaded replay bundles per scopeMode to eliminate N+1 DB queries
+      const bundleCache = new Map<string, ReplayHistoryBundle>();
       return {
-        objectives: objs.map((obj) => evaluateObjectiveHistoryFromSnapshots(obj, db)),
+        objectives: objs.map((obj) => evaluateObjectiveHistoryFromSnapshots(obj, db, bundleCache)),
       };
     });
   });
@@ -149,7 +177,7 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
       .object({
         title: z.string().trim().min(1).max(160),
         metricKey: z.enum(ALL_OBJECTIVE_METRICS),
-        targetValue: z.number(),
+        targetValue: z.number().finite(),
         comparator: z.enum(["lte", "gte"]),
         scopeMode: z.enum(["all", "hardpoint", "snd", "control"]).optional().default("all"),
         notes: z.string().max(500).nullable().optional(),
@@ -177,7 +205,7 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
     const body = z
       .object({
         active: z.boolean().optional(),
-        targetValue: z.number().optional(),
+        targetValue: z.number().finite().optional(),
         title: z.string().trim().min(1).max(160).optional(),
         notes: z.string().max(500).nullable().optional(),
       })
@@ -213,8 +241,8 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
         mode: z.enum(["hardpoint", "snd", "control", "general"]).optional().default("hardpoint"),
         title: z.string().trim().min(1).max(160),
         side: z.string().trim().max(40).nullable().optional(),
-        tags: z.array(z.string().trim().min(1).max(40)).optional().default([]),
-        strokes: z.array(z.unknown()).optional().default([]),
+        tags: z.array(z.string().trim().min(1).max(40)).max(32).optional().default([]),
+        strokes: z.array(z.unknown()).max(500).optional().default([]),
         notes: z.string().max(2000).nullable().optional(),
       })
       .parse(request.body);
@@ -231,6 +259,36 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
       updatedAt: Date.now(),
     });
     return reply.code(body.id ? 200 : 201).send({ strat: saved });
+  });
+
+  fastify.patch<{ Params: { id: string } }>("/api/strats/:id", async (request, reply) => {
+    const body = z
+      .object({
+        mapId: z.string().trim().min(1).optional(),
+        mode: z.enum(["hardpoint", "snd", "control", "general"]).optional(),
+        title: z.string().trim().min(1).max(160).optional(),
+        side: z.string().trim().max(40).nullable().optional(),
+        tags: z.array(z.string().trim().min(1).max(40)).max(32).optional(),
+        strokes: z.array(z.unknown()).max(500).optional(),
+        notes: z.string().max(2000).nullable().optional(),
+      })
+      .parse(request.body ?? {});
+
+    const existing = db.listStrats().find((s) => s.id === request.params.id);
+    if (!existing) return reply.code(404).send({ error: "Strat not found" });
+
+    const saved = db.upsertStrat({
+      id: existing.id,
+      mapId: body.mapId ?? existing.mapId,
+      mode: body.mode ?? existing.mode,
+      title: body.title ?? existing.title,
+      side: body.side !== undefined ? body.side : existing.side,
+      tags: body.tags ?? existing.tags,
+      strokes: body.strokes ?? existing.strokes,
+      notes: body.notes !== undefined ? body.notes : existing.notes,
+      updatedAt: Date.now(),
+    });
+    return { strat: saved };
   });
 
   fastify.delete<{ Params: { id: string } }>("/api/strats/:id", async (request, reply) => {
@@ -253,8 +311,8 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
       .object({
         mapId: z.string().trim().min(1),
         name: z.string().trim().min(1).max(60),
-        x: z.number(),
-        z: z.number(),
+        x: z.number().finite(),
+        z: z.number().finite(),
         color: z.string().trim().max(30).nullable().optional(),
       })
       .parse(request.body);
@@ -271,6 +329,33 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
     return reply.code(201).send({ callout: created });
   });
 
+  fastify.patch<{ Params: { id: string } }>("/api/callouts/:id", async (request, reply) => {
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(60).optional(),
+        x: z.number().finite().optional(),
+        z: z.number().finite().optional(),
+        color: z.string().trim().max(30).nullable().optional(),
+      })
+      .parse(request.body ?? {});
+
+    const existing = db.listCallouts().find((c) => c.id === request.params.id);
+    if (!existing) return reply.code(404).send({ error: "Callout not found" });
+
+    const next = {
+      id: existing.id,
+      mapId: existing.mapId,
+      name: body.name ?? existing.name,
+      x: body.x ?? existing.x,
+      z: body.z ?? existing.z,
+      color: body.color !== undefined ? (body.color ?? "#38bdf8") : existing.color,
+      createdAt: existing.createdAt,
+    };
+    db.deleteCallout(existing.id);
+    const updated = db.insertCallout(next);
+    return { callout: updated };
+  });
+
   fastify.delete<{ Params: { id: string } }>("/api/callouts/:id", async (request, reply) => {
     const deleted = db.deleteCallout(request.params.id);
     if (!deleted) return reply.code(404).send({ error: "Callout not found" });
@@ -283,7 +368,21 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
     const cacheKey = `${db.getMutationVersion()}|mental`;
     return responseCache.getOrCompute(cacheKey, () => {
       const logs = db.listMentalLogs();
-      const last7 = logs.slice(0, 7);
+      // Compute rolling 7-calendar-day window anchored on the latest logged day
+      let last7 = logs.slice(0, 7);
+      if (logs.length > 0) {
+        const anchorMs = Date.parse(`${logs[0].loggedDate}T00:00:00Z`);
+        if (Number.isFinite(anchorMs)) {
+          const seenDates = new Set<string>();
+          last7 = logs.filter((l) => {
+            const ms = Date.parse(`${l.loggedDate}T00:00:00Z`);
+            if (!Number.isFinite(ms) || anchorMs - ms > 6 * 86_400_000 || ms > anchorMs) return false;
+            if (seenDates.has(l.loggedDate)) return false;
+            seenDates.add(l.loggedDate);
+            return true;
+          });
+        }
+      }
 
       const rolling7d =
         last7.length > 0
@@ -302,13 +401,11 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
             }
           : null;
 
-      // Pair daily Match Ratings with check-in logs using precomputed snapshots
+      // Pair daily Match Ratings with check-in logs using local calendar date (matching DevelopmentPage)
       const ratingByDate = new Map<string, number[]>();
       const perspPlayerId = db.getActivePerspective().playerId;
       for (const item of queryCachedSnapshots(db, { includeTraining: false, focusPlayerId: perspPlayerId ?? undefined })) {
-        const dateStr = new Date(item.summary.recordedAt || item.summary.createdAt)
-          .toISOString()
-          .slice(0, 10);
+        const dateStr = toLocalDateKey(item.summary.recordedAt || item.summary.createdAt);
         const target =
           (perspPlayerId
             ? item.snapshot.rating.players.find((p) => p.playerId === perspPlayerId)
@@ -323,39 +420,43 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
               ? round2(teamPlayers.reduce((s, p) => s + p.rating, 0) / teamPlayers.length)
               : null;
           })();
-        if (val !== null) {
+        if (val !== null && Number.isFinite(val)) {
           const arr = ratingByDate.get(dateStr) ?? [];
           arr.push(val);
           ratingByDate.set(dateStr, arr);
         }
       }
 
-    const correlationSeries = [...logs]
-      .reverse()
-      .map((l) => {
-        const ratings = ratingByDate.get(l.loggedDate) ?? [];
-        const avgMatchRating =
-          ratings.length > 0
-            ? round2(ratings.reduce((s, v) => s + v, 0) / ratings.length)
-            : null;
-        const readiness = round2((l.energy + l.sleep + l.mood + (11 - l.stress)) / 4);
-        return {
-          loggedDate: l.loggedDate,
-          readiness,
-          energy: l.energy,
-          sleep: l.sleep,
-          stress: l.stress,
-          mood: l.mood,
-          matchCount: ratings.length,
-          avgMatchRating,
-        };
-      });
+      const correlationSeries = [...logs]
+        .reverse()
+        .map((l) => {
+          const ratings = ratingByDate.get(l.loggedDate) ?? [];
+          const avgMatchRating =
+            ratings.length > 0
+              ? round2(ratings.reduce((s, v) => s + v, 0) / ratings.length)
+              : null;
+          const readiness = round2((l.energy + l.sleep + l.mood + (11 - l.stress)) / 4);
+          return {
+            loggedDate: l.loggedDate,
+            readiness,
+            energy: l.energy,
+            sleep: l.sleep,
+            stress: l.stress,
+            mood: l.mood,
+            matchCount: ratings.length,
+            avgMatchRating,
+          };
+        });
 
-    const paired = correlationSeries.filter((p) => p.avgMatchRating !== null);
-    const correlationR = pearsonCorrelation(
-      paired.map((p) => p.readiness),
-      paired.map((p) => p.avgMatchRating!),
-    );
+      const paired = correlationSeries.filter((p) => p.avgMatchRating !== null);
+      // Require at least 5 matched days so tiny n=2 samples never emit misleading r = ±1.00
+      const correlationR =
+        paired.length >= 5
+          ? pearsonCorrelation(
+              paired.map((p) => p.readiness),
+              paired.map((p) => p.avgMatchRating!),
+            )
+          : null;
 
       return {
         logs,
@@ -381,7 +482,7 @@ export const developmentRoutes: FastifyPluginAsync<DevelopmentRouteDeps> = async
       })
       .parse(request.body);
 
-    const loggedDate = body.loggedDate ?? new Date().toISOString().slice(0, 10);
+    const loggedDate = body.loggedDate ?? toLocalDateKey(Date.now());
     const saved = db.upsertMentalLog({
       id: randomUUID(),
       loggedDate,

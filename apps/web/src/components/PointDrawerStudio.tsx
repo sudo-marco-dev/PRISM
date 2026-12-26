@@ -46,7 +46,7 @@ import {
 } from "lucide-react";
 import {
   buildPointStudioSvg,
-  encodeImageToDataUrl,
+  encodeImageToDataUrlAsync,
   renderPointStudioPngBlob,
 } from "../lib/studioExport";
 import {
@@ -72,6 +72,7 @@ import {
   type PointPinRecord,
 } from "../lib/api";
 import { adjustAffineMatrix, screenDeltaToBaseOffset } from "../lib/telemetry";
+import { usePrismDialog } from "./PrismDialog";
 
 type DrawTool = "pin_align" | "polygon" | "circle" | "rect" | "edit" | "align_bin";
 
@@ -228,6 +229,7 @@ function scoreMatrixOnFloorMask(
 }
 
 export const PointDrawerStudio: React.FC = () => {
+  const { confirm } = usePrismDialog();
   const poolMaps = useMemo<TacticalMapMeta[]>(() => {
     const all = listTacticalMaps();
     const bySlug = new Map(all.map((m) => [m.slug, m]));
@@ -242,9 +244,15 @@ export const PointDrawerStudio: React.FC = () => {
     [poolMaps, selectedSlug],
   );
 
+  const [isCloudRuntime, setIsCloudRuntime] = useState<boolean>(false);
+  const [isDirty, setIsDirty] = useState<boolean>(false);
+
   const [allRecords, setAllRecords] = useState<Record<string, MapPointGeometryRecord>>({});
   const [pins, setPins] = useState<PointPinRecord[]>([]);
+  const pinsRef = useRef<PointPinRecord[]>(pins);
+  pinsRef.current = pins;
   const [pinUndoStack, setPinUndoStack] = useState<PointPinRecord[][]>([]);
+  const [pinRedoStack, setPinRedoStack] = useState<PointPinRecord[][]>([]);
   const [shapes, setShapes] = useState<PointGeometryShape[]>([]);
   const shapesRef = useRef(shapes);
   shapesRef.current = shapes;
@@ -265,7 +273,10 @@ export const PointDrawerStudio: React.FC = () => {
   const [syncCatalog, setSyncCatalog] = useState<boolean>(false);
   const [rebuildingClouds, setRebuildingClouds] = useState<boolean>(false);
   const [useLocalWarp, setUseLocalWarp] = useState<boolean>(true);
-  const [pinToScreen, setPinToScreen] = useState<boolean>(true);
+  // Default unpinned on mobile/tablet (<1024px) so the canvas is never clipped off-screen
+  const [pinToScreen, setPinToScreen] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
   const [bgStyle, setBgStyle] = useState<"tactical" | "v1">("tactical");
 
   // Dual View / Map Canvas controls
@@ -308,7 +319,7 @@ export const PointDrawerStudio: React.FC = () => {
     | { kind: "pan"; startX: number; startY: number; basePanX: number; basePanY: number }
     | { kind: "bin_drag"; lastX: number; lastY: number }
     | { kind: "pin_drag"; label: string }
-    | { kind: "vertex"; shapeId: string; vertexIdx: number }
+    | { kind: "vertex"; shapeId: string; vertexIdx: number; snapshot: PointGeometryShape[] }
     | { kind: "circle" | "rect"; originPx: PixelPoint2D }
   >({ kind: "none" });
 
@@ -385,61 +396,70 @@ export const PointDrawerStudio: React.FC = () => {
 
       const refMat = baseFallback ?? savedMatrix ?? catalogTacticalMatrix;
 
-      if (pairs.length === 2) {
-        const simTrue = computeAffineFromTwoPoints(
-          pairs[0].world,
-          pairs[1].world,
-          pairs[0].pixel,
-          pairs[1].pixel,
-          { reflectZ: true },
-        );
-        const simFalse = computeAffineFromTwoPoints(
-          pairs[0].world,
-          pairs[1].world,
-          pairs[0].pixel,
-          pairs[1].pixel,
-          { reflectZ: false },
-        );
-        const pts = guideCloud?.pts ?? [];
-        const mask = floorMaskRef.current;
-        let chosen = simTrue;
-        if (mask && pts.length > 0) {
-          const sT = scoreMatrixOnFloorMask(simTrue, pts, mask);
-          const sF = scoreMatrixOnFloorMask(simFalse, pts, mask);
-          chosen = sF > sT + 0.04 ? simFalse : simTrue;
-        } else {
-          const refDet = refMat[0] * refMat[4] - refMat[1] * refMat[3];
-          chosen = refDet > 0 ? simFalse : simTrue;
+      try {
+        if (pairs.length === 2) {
+          const simTrue = computeAffineFromTwoPoints(
+            pairs[0].world,
+            pairs[1].world,
+            pairs[0].pixel,
+            pairs[1].pixel,
+            { reflectZ: true },
+          );
+          const simFalse = computeAffineFromTwoPoints(
+            pairs[0].world,
+            pairs[1].world,
+            pairs[0].pixel,
+            pairs[1].pixel,
+            { reflectZ: false },
+          );
+          const pts = guideCloud?.pts ?? [];
+          const mask = floorMaskRef.current;
+          let chosen = simTrue;
+          if (mask && pts.length > 0) {
+            const sT = scoreMatrixOnFloorMask(simTrue, pts, mask);
+            const sF = scoreMatrixOnFloorMask(simFalse, pts, mask);
+            chosen = sF > sT + 0.04 ? simFalse : simTrue;
+          } else {
+            const refDet = refMat[0] * refMat[4] - refMat[1] * refMat[3];
+            chosen = refDet > 0 ? simFalse : simTrue;
+          }
+          setBinMirrorX(false);
+          setBinMirrorY(false);
+          setPreviewMatrix(chosen);
+          setPreviewWarpAnchors([]);
+          setFitSummary("Live 2-Landmark Similarity (add 3rd landmark for 6-DOF affine + warp)");
+          return;
         }
+
+        const fit = fitAffineFromLandmarks(pairs, refMat);
         setBinMirrorX(false);
         setBinMirrorY(false);
-        setPreviewMatrix(chosen);
-        setPreviewWarpAnchors([]);
-        setFitSummary("Live 2-Landmark Similarity (add 3rd landmark for 6-DOF affine + warp)");
-        return;
+        setPreviewMatrix(fit.matrix);
+        setPreviewWarpAnchors(fit.warpAnchors);
+        const label =
+          fit.method === "least_squares_affine"
+            ? `Live ${pairs.length}-Landmark 6-DOF Affine (err ${fit.meanErrorPx}px${
+                useLocalWarp && fit.warpAnchors.length >= 2 ? " → ~0px w/ Warp" : ""
+              })`
+            : `Live 1-Landmark Anchor (${pairs[0].label} locked · add 2nd landmark to scale & rotate)`;
+        setFitSummary(label);
+      } catch {
+        setFitSummary("Place landmarks further apart to compute live fit");
       }
-
-      const fit = fitAffineFromLandmarks(pairs, refMat);
-      setBinMirrorX(false);
-      setBinMirrorY(false);
-      setPreviewMatrix(fit.matrix);
-      setPreviewWarpAnchors(fit.warpAnchors);
-      const label =
-        fit.method === "least_squares_affine"
-          ? `Live ${pairs.length}-Landmark 6-DOF Affine (err ${fit.meanErrorPx}px${
-              useLocalWarp && fit.warpAnchors.length >= 2 ? " → ~0px w/ Warp" : ""
-            })`
-          : `Live 1-Landmark Anchor (${pairs[0].label} locked · add 2nd landmark to scale & rotate)`;
-      setFitSummary(label);
     },
     [guideCloud, savedMatrix, catalogTacticalMatrix, useLocalWarp],
   );
 
   const applyDynamicPinFit = useCallback(
-    (nextPins: PointPinRecord[], baseFallback?: AffineMatrix) => {
+    (nextPins: PointPinRecord[], baseFallback?: AffineMatrix, priorityLabel?: string) => {
       const anchors = guideCloud?.anchors ?? [];
       if (!anchors.length) return;
-      const unified = collectUnifiedLandmarks(shapesRef.current, nextPins, anchors);
+      const priorityPinLabels = priorityLabel
+        ? new Set([priorityLabel.trim().toLowerCase()])
+        : new Set(nextPins.map((p) => p.label.trim().toLowerCase()));
+      const unified = collectUnifiedLandmarks(shapesRef.current, nextPins, anchors, {
+        priorityPinLabels,
+      });
       applyDynamicFitFromPairs(unified, baseFallback);
     },
     [guideCloud, applyDynamicFitFromPairs],
@@ -450,14 +470,20 @@ export const PointDrawerStudio: React.FC = () => {
     const next = updater(prev);
     setUndoStack((u) => [...u.slice(-39), prev]);
     setRedoStack([]);
+    shapesRef.current = next;
     setShapes(next);
+    setIsDirty(true);
   }, []);
 
   const handleUndo = useCallback(() => {
     if (tool === "pin_align" && pinUndoStack.length > 0) {
       const prevPins = pinUndoStack[pinUndoStack.length - 1];
+      const currPins = pinsRef.current;
       setPinUndoStack((u) => u.slice(0, -1));
+      setPinRedoStack((r) => [...r.slice(-39), currPins]);
+      pinsRef.current = prevPins;
       setPins(prevPins);
+      setIsDirty(true);
       applyDynamicPinFit(prevPins);
       const nextSlot = findNextUnpinnedSlot(prevPins);
       if (nextSlot) setActiveSlot(nextSlot);
@@ -468,22 +494,47 @@ export const PointDrawerStudio: React.FC = () => {
     const curr = shapesRef.current;
     setUndoStack((u) => u.slice(0, -1));
     setRedoStack((r) => [...r.slice(-39), curr]);
+    shapesRef.current = prev;
     setShapes(prev);
+    setIsDirty(true);
   }, [tool, pinUndoStack, undoStack, applyDynamicPinFit, findNextUnpinnedSlot]);
 
   const handleRedo = useCallback(() => {
+    if (tool === "pin_align" && pinRedoStack.length > 0) {
+      const nextPins = pinRedoStack[pinRedoStack.length - 1];
+      const currPins = pinsRef.current;
+      setPinRedoStack((r) => r.slice(0, -1));
+      setPinUndoStack((u) => [...u.slice(-39), currPins]);
+      pinsRef.current = nextPins;
+      setPins(nextPins);
+      setIsDirty(true);
+      applyDynamicPinFit(nextPins);
+      const nextSlot = findNextUnpinnedSlot(nextPins);
+      if (nextSlot) setActiveSlot(nextSlot);
+      return;
+    }
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     const curr = shapesRef.current;
     setRedoStack((r) => r.slice(0, -1));
     setUndoStack((u) => [...u.slice(-39), curr]);
+    shapesRef.current = next;
     setShapes(next);
-  }, [redoStack]);
+    setIsDirty(true);
+  }, [tool, pinRedoStack, redoStack, applyDynamicPinFit, findNextUnpinnedSlot]);
 
   useEffect(() => {
     const ac = new AbortController();
     fetchPointGeometries({ signal: ac.signal })
       .then((res) => setAllRecords(res.records))
+      .catch(() => {});
+    fetch("/api/health", { signal: ac.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((h: { runtime?: string } | null) => {
+        if (!ac.signal.aborted && h?.runtime === "cloud") {
+          setIsCloudRuntime(true);
+        }
+      })
       .catch(() => {});
     return () => ac.abort();
   }, []);
@@ -495,6 +546,7 @@ export const PointDrawerStudio: React.FC = () => {
     setUndoStack([]);
     setRedoStack([]);
     setPinUndoStack([]);
+    setPinRedoStack([]);
     setSelectedShapeId(null);
     setCamera({ zoom: 1, panX: 0, panY: 0 });
     setViewRotateSteps(0);
@@ -504,6 +556,10 @@ export const PointDrawerStudio: React.FC = () => {
     setBinMirrorY(false);
     setStatusBanner(null);
     setFitSummary(null);
+    setVodProof(null);
+    setVodProofImg(null);
+    setShowVodProof(false);
+    setIsDirty(false);
 
     const baseMat = activeMap.tacticalMapMatrix ?? catalogTacticalMatrix;
 
@@ -511,7 +567,9 @@ export const PointDrawerStudio: React.FC = () => {
       fetchMapPointGeometry(activeMap.slug, { signal: ac.signal }).catch(() => null),
       fetchMapDetail(activeMap.mapId, { signal: ac.signal }).catch(() => null),
       fetchMapGuideCloud(activeMap.slug, { signal: ac.signal }).catch(() => null),
-      fetchVodCalibrationProof(String(activeMap.mapId)).catch(() => null),
+      isCloudRuntime
+        ? Promise.resolve(null)
+        : fetchVodCalibrationProof(String(activeMap.mapId), { signal: ac.signal }).catch(() => null),
     ]).then(([ptRes, mapDet, cloud, proof]) => {
       if (ac.signal.aborted) return;
       setGuideCloud(cloud);
@@ -522,6 +580,9 @@ export const PointDrawerStudio: React.FC = () => {
         img.crossOrigin = "anonymous";
         img.onload = () => {
           if (!ac.signal.aborted) setVodProofImg(img);
+        };
+        img.onerror = () => {
+          if (!ac.signal.aborted) setVodProofImg(null);
         };
         img.src = proof.minimapPng;
       } else {
@@ -543,6 +604,7 @@ export const PointDrawerStudio: React.FC = () => {
       }
 
       const loadedPins = rec?.pins ?? [];
+      pinsRef.current = loadedPins;
       setPins(loadedPins);
 
       const matForDecode = initMat ?? baseMat;
@@ -560,7 +622,9 @@ export const PointDrawerStudio: React.FC = () => {
           pixelCenter: pixelCentroid(pxPoly),
         };
       });
+      shapesRef.current = normalizedShapes;
       setShapes(normalizedShapes);
+      setIsDirty(false);
 
       // Select first available anchor slot cleanly for this map (e.g. Site A for S&D, P1 for HP)
       const anchors = cloud?.anchors ?? [];
@@ -576,16 +640,18 @@ export const PointDrawerStudio: React.FC = () => {
     });
 
     return () => ac.abort();
-  }, [activeMap, catalogTacticalMatrix]);
+  }, [activeMap, catalogTacticalMatrix, isCloudRuntime]);
 
   useEffect(() => {
     if (!activeMap) return;
     let cancelled = false;
+    setBgImg(null);
+    floorMaskRef.current = null;
     const img = new Image();
     img.onload = () => {
       if (cancelled) return;
-      setBgImg(img);
       floorMaskRef.current = buildImageFloorMask(img, 250);
+      setBgImg(img);
     };
     const primaryUrl =
       bgStyle === "v1"
@@ -617,7 +683,7 @@ export const PointDrawerStudio: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return { scale: 1, offsetX: 0, offsetY: 0, cssW: 800, cssH: 800 };
     const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(200, rect.width);
+    const cssW = Math.max(320, rect.width);
     const cssH = Math.max(200, rect.height);
     const baseFit = Math.min(cssW / 2000, cssH / 2000);
     const scale = baseFit * camera.zoom;
@@ -675,6 +741,7 @@ export const PointDrawerStudio: React.FC = () => {
     (opts: { rotationDeg?: number; scaleMul?: number; offsetX?: number; offsetY?: number }) => {
       setPreviewWarpAnchors([]);
       setFitSummary(null);
+      setIsDirty(true);
       setPreviewMatrix((prev) =>
         adjustAffineMatrix(prev ?? savedMatrix ?? catalogTacticalMatrix, {
           ...opts,
@@ -756,6 +823,10 @@ export const PointDrawerStudio: React.FC = () => {
 
   const handleRebuildBinData = useCallback(async () => {
     if (!activeMap) return;
+    if (isCloudRuntime) {
+      setStatusBanner("Rebuild .bin Data is available only in local desktop server mode.");
+      return;
+    }
     setRebuildingClouds(true);
     setStatusBanner("Rebuilding .bin guide clouds & stepping verification samples from SQLite...");
     try {
@@ -776,7 +847,7 @@ export const PointDrawerStudio: React.FC = () => {
     } finally {
       setRebuildingClouds(false);
     }
-  }, [activeMap]);
+  }, [activeMap, isCloudRuntime]);
 
   const handleSnapBinToShapes = useCallback(() => {
     if (unifiedLandmarks.length === 0) {
@@ -785,34 +856,55 @@ export const PointDrawerStudio: React.FC = () => {
       );
       return;
     }
-    const fit = fitAffineFromLandmarks(unifiedLandmarks, effectiveBinMatrix);
-    setBinMirrorX(false);
-    setBinMirrorY(false);
-    setPreviewMatrix(fit.matrix);
-    setPreviewWarpAnchors(fit.warpAnchors);
-    const warpToApply = useLocalWarp ? fit.warpAnchors : [];
-    setShapes((prev) => prev.map((s) => syncShapeWorldFromPixels(s, fit.matrix, warpToApply)));
-    setStatusBanner(
-      `Snapped .bin trails, spawns, and hills onto your ${unifiedLandmarks.length} landmark(s) (${fit.meanErrorPx}px avg affine residual).`,
-    );
-  }, [unifiedLandmarks, effectiveBinMatrix, useLocalWarp]);
+    try {
+      const fit = fitAffineFromLandmarks(unifiedLandmarks, effectiveBinMatrix);
+      setBinMirrorX(false);
+      setBinMirrorY(false);
+      setPreviewMatrix(fit.matrix);
+      setPreviewWarpAnchors(fit.warpAnchors);
+      const warpToApply = useLocalWarp ? fit.warpAnchors : [];
+      commitShapes((prev) => prev.map((s) => syncShapeWorldFromPixels(s, fit.matrix, warpToApply)));
+      setStatusBanner(
+        `Snapped .bin trails, spawns, and hills onto your ${unifiedLandmarks.length} landmark(s) (${fit.meanErrorPx}px avg affine residual).`,
+      );
+    } catch (err) {
+      setStatusBanner(
+        err instanceof Error
+          ? `Could not refit: ${err.message}`
+          : "Place landmarks further apart to refit .bin overlay.",
+      );
+    }
+  }, [unifiedLandmarks, effectiveBinMatrix, useLocalWarp, commitShapes]);
 
-  const handleResetAlignment = useCallback(() => {
-    if (pins.length > 0) setPinUndoStack((u) => [...u.slice(-19), pins]);
+  const handleResetAlignment = useCallback(async () => {
+    const ok = await confirm({
+      title: "Clear pins & reset alignment?",
+      message: "Clear all alignment pins and revert the .bin overlay back to the saved matrix?",
+      confirmLabel: "Reset",
+      tone: "danger",
+    });
+    if (!ok) return;
+    if (pinsRef.current.length > 0) {
+      setPinUndoStack((u) => [...u.slice(-19), pinsRef.current]);
+      setPinRedoStack([]);
+    }
+    pinsRef.current = [];
     setPins([]);
     setPreviewMatrix(null);
     setBinMirrorX(false);
     setBinMirrorY(false);
     setPreviewWarpAnchors([]);
     setFitSummary(null);
-    setShapes((prev) => prev.map((s) => syncShapeWorldFromPixels(s, catalogTacticalMatrix, [])));
+    // Match effectiveBinMatrix fallback (line 333) so shape world coords never desync
+    const fallbackMatrix = savedMatrix ?? catalogTacticalMatrix;
+    commitShapes((prev) => prev.map((s) => syncShapeWorldFromPixels(s, fallbackMatrix, [])));
     const first = sortedAnchors[0];
     if (first) {
       const slot = SLOT_BY_LABEL.get(first.label.toLowerCase());
       if (slot) setActiveSlot(slot);
     }
-    setStatusBanner("Cleared pins & reset .bin overlay alignment back to default.");
-  }, [pins, catalogTacticalMatrix, sortedAnchors]);
+    setStatusBanner("Cleared pins & reset .bin overlay alignment back to saved/default matrix.");
+  }, [confirm, savedMatrix, catalogTacticalMatrix, sortedAnchors, commitShapes]);
 
   // Canvas render loop
   useEffect(() => {
@@ -1171,15 +1263,19 @@ export const PointDrawerStudio: React.FC = () => {
 
     // Right-click near a pin in Pin Align deletes that pin cleanly; otherwise pans
     if (e.button === 2 && tool === "pin_align") {
-      const hitPin = pins.find((pin) => {
+      const currentPins = pinsRef.current;
+      const hitPin = currentPins.find((pin) => {
         const sc = baseToScreen(pin.pixel.x, pin.pixel.y);
         const rect = e.currentTarget.getBoundingClientRect();
         return Math.hypot(e.clientX - rect.left - sc.sx, e.clientY - rect.top - sc.sy) <= 18;
       });
       if (hitPin) {
-        setPinUndoStack((u) => [...u.slice(-19), pins]);
-        const nextPins = pins.filter((p) => p.label !== hitPin.label);
+        setPinUndoStack((u) => [...u.slice(-19), currentPins]);
+        setPinRedoStack([]);
+        const nextPins = currentPins.filter((p) => p.label !== hitPin.label);
+        pinsRef.current = nextPins;
         setPins(nextPins);
+        setIsDirty(true);
         applyDynamicPinFit(nextPins);
         const removedSlot = SLOT_BY_LABEL.get(hitPin.label.toLowerCase());
         if (removedSlot) setActiveSlot(removedSlot);
@@ -1200,14 +1296,15 @@ export const PointDrawerStudio: React.FC = () => {
     }
 
     if (tool === "pin_align") {
-      // If clicking near an already-placed pin, grab & drag it live!
+      const currentPins = pinsRef.current;
       const rect = e.currentTarget.getBoundingClientRect();
-      const hitPin = pins.find((pin) => {
+      const hitPin = currentPins.find((pin) => {
         const sc = baseToScreen(pin.pixel.x, pin.pixel.y);
         return Math.hypot(e.clientX - rect.left - sc.sx, e.clientY - rect.top - sc.sy) <= 16;
       });
       if (hitPin) {
-        setPinUndoStack((u) => [...u.slice(-19), pins]);
+        setPinUndoStack((u) => [...u.slice(-19), currentPins]);
+        setPinRedoStack([]);
         const slot = SLOT_BY_LABEL.get(hitPin.label.toLowerCase());
         if (slot) setActiveSlot(slot);
         dragRef.current = { kind: "pin_drag", label: hitPin.label };
@@ -1216,13 +1313,16 @@ export const PointDrawerStudio: React.FC = () => {
       }
 
       // Place (or move) activeSlot's pin and immediately fit + auto-advance!
-      setPinUndoStack((u) => [...u.slice(-19), pins]);
+      setPinUndoStack((u) => [...u.slice(-19), currentPins]);
+      setPinRedoStack([]);
       const nextPins: PointPinRecord[] = [
-        ...pins.filter((p) => p.label !== activeSlot.label),
+        ...currentPins.filter((p) => p.label !== activeSlot.label),
         { label: activeSlot.label, kind: activeSlot.kind, pixel: pxPt },
       ];
+      pinsRef.current = nextPins;
       setPins(nextPins);
-      applyDynamicPinFit(nextPins);
+      setIsDirty(true);
+      applyDynamicPinFit(nextPins, undefined, activeSlot.label);
       dragRef.current = { kind: "pin_drag", label: activeSlot.label };
       e.currentTarget.setPointerCapture(e.pointerId);
       if (autoAdvancePins) {
@@ -1248,12 +1348,17 @@ export const PointDrawerStudio: React.FC = () => {
 
     if (tool === "edit") {
       const thresh = 24 / camera.zoom;
-      for (const s of shapes) {
+      for (const s of shapesRef.current) {
         const pxPoly = s.pixelPolygon ?? [];
         for (let i = 0; i < pxPoly.length; i++) {
           if (Math.hypot(pxPt.x - pxPoly[i].x, pxPt.y - pxPoly[i].y) <= thresh) {
             setSelectedShapeId(s.id);
-            dragRef.current = { kind: "vertex", shapeId: s.id, vertexIdx: i };
+            dragRef.current = {
+              kind: "vertex",
+              shapeId: s.id,
+              vertexIdx: i,
+              snapshot: shapesRef.current,
+            };
             e.currentTarget.setPointerCapture(e.pointerId);
             return;
           }
@@ -1287,9 +1392,12 @@ export const PointDrawerStudio: React.FC = () => {
 
     const d = dragRef.current;
     if (d.kind === "pin_drag" && pxPt) {
-      const nextPins = pins.map((p) => (p.label === d.label ? { ...p, pixel: pxPt } : p));
+      // Read pinsRef synchronously so newly placed pins or rapid drags never drop updates
+      const nextPins = pinsRef.current.map((p) => (p.label === d.label ? { ...p, pixel: pxPt } : p));
+      pinsRef.current = nextPins;
       setPins(nextPins);
-      applyDynamicPinFit(nextPins);
+      setIsDirty(true);
+      applyDynamicPinFit(nextPins, undefined, d.label);
       return;
     }
     if (d.kind === "pan") {
@@ -1320,17 +1428,18 @@ export const PointDrawerStudio: React.FC = () => {
       return;
     }
     if (d.kind === "vertex" && pxPt) {
-      setShapes((prev) =>
-        prev.map((s) => {
-          if (s.id !== d.shapeId || !s.pixelPolygon) return s;
-          const nextPx = s.pixelPolygon.map((pt, idx) => (idx === d.vertexIdx ? pxPt : pt));
-          return syncShapeWorldFromPixels(
-            { ...s, pixelPolygon: nextPx },
-            effectiveBinMatrix,
-            activeWarpAnchors,
-          );
-        }),
-      );
+      const nextShapes = shapesRef.current.map((s) => {
+        if (s.id !== d.shapeId || !s.pixelPolygon) return s;
+        const nextPx = s.pixelPolygon.map((pt, idx) => (idx === d.vertexIdx ? pxPt : pt));
+        return syncShapeWorldFromPixels(
+          { ...s, pixelPolygon: nextPx },
+          effectiveBinMatrix,
+          activeWarpAnchors,
+        );
+      });
+      shapesRef.current = nextShapes;
+      setShapes(nextShapes);
+      setIsDirty(true);
       return;
     }
     if (d.kind === "circle" && pxPt) {
@@ -1377,13 +1486,18 @@ export const PointDrawerStudio: React.FC = () => {
         const nextShapes = [...shapesRef.current.filter((s) => s.label !== activeSlot.label), nextShape];
         commitShapes(() => nextShapes);
         if (autoFitUnified && guideCloud?.anchors?.length) {
-          applyDynamicFitFromPairs(collectUnifiedLandmarks(nextShapes, pins, guideCloud.anchors));
+          applyDynamicFitFromPairs(collectUnifiedLandmarks(nextShapes, pinsRef.current, guideCloud.anchors));
         }
         setSelectedShapeId(id);
       }
       setDraftPixelPoly([]);
-    } else if (d.kind === "vertex" && autoFitUnified && guideCloud?.anchors?.length) {
-      applyDynamicFitFromPairs(collectUnifiedLandmarks(shapesRef.current, pins, guideCloud.anchors));
+    } else if (d.kind === "vertex") {
+      // Push pre-drag snapshot onto undoStack so vertex drags are undoable
+      setUndoStack((u) => [...u.slice(-39), d.snapshot]);
+      setRedoStack([]);
+      if (autoFitUnified && guideCloud?.anchors?.length) {
+        applyDynamicFitFromPairs(collectUnifiedLandmarks(shapesRef.current, pinsRef.current, guideCloud.anchors));
+      }
     }
     dragRef.current = { kind: "none" };
   };
@@ -1395,18 +1509,21 @@ export const PointDrawerStudio: React.FC = () => {
     try {
       const matToSave = effectiveBinMatrix;
       // If user placed pins and didn't draw manual shapes yet, auto-materialize snapped .bin hill/site polygons!
-      const rawShapes = shapes.length > 0 ? shapes : materializeSnappedBinPolygons();
-      const warpForSave = useLocalWarp ? activeWarpAnchors : [];
+      const rawShapes = shapesRef.current.length > 0 ? shapesRef.current : materializeSnappedBinPolygons();
+      // Preserve saved smoothWarpAnchors when temporarily previewing mirrored .bin overlay
+      const warpForSave = useLocalWarp
+        ? (binMirrorX || binMirrorY ? previewWarpAnchors : activeWarpAnchors)
+        : [];
       const syncedShapes = rawShapes.map((s) =>
         syncShapeWorldFromPixels(s, matToSave, warpForSave),
       );
       const res = await saveMapPointGeometry(activeMap.slug, syncedShapes, {
-        pins,
+        pins: pinsRef.current,
         fittedMatrix: matToSave,
         smoothWarpAnchors: warpForSave,
         useLocalWarp,
         applyToReplays: true,
-        syncCatalog,
+        syncCatalog: isCloudRuntime ? false : syncCatalog,
       });
       invalidateMapDetailCache(activeMap.mapId);
       for (const altId of activeMap.alternateMapIds ?? []) {
@@ -1416,12 +1533,21 @@ export const PointDrawerStudio: React.FC = () => {
       setBinMirrorY(false);
       setSavedMatrix(matToSave);
       setPreviewMatrix(matToSave);
+      shapesRef.current = syncedShapes;
       setShapes(syncedShapes);
+      setIsDirty(false);
       setAllRecords((prev) => ({ ...prev, [activeMap.slug]: res.record }));
+      const calCount = res.updatedCalibrations ?? 0;
       const cacheNote = res.clearedAnalyticsCache ? ` · cleared ${res.clearedAnalyticsCache} analytics cache row(s)` : "";
       const catalogNote = res.catalogSynced ? " · synced catalog.json" : "";
+      const calSummary =
+        calCount > 0
+          ? `updated ${calCount} replay calibration(s)`
+          : isCloudRuntime
+            ? "saved cloud point geometry (replay calibration sync pending backend support)"
+            : "0 replay calibrations updated";
       setStatusBanner(
-        `Saved ${pins.length} pin(s) & ${syncedShapes.length} polygon(s) · updated ${res.updatedCalibrations ?? 1} replay calibration(s)${cacheNote}${catalogNote} for ${activeMap.displayName}.`,
+        `Saved ${pinsRef.current.length} pin(s) & ${syncedShapes.length} polygon(s) · ${calSummary}${cacheNote}${catalogNote} for ${activeMap.displayName}.`,
       );
     } catch (err) {
       setStatusBanner(err instanceof Error ? err.message : "Failed to save point geometry");
@@ -1429,6 +1555,59 @@ export const PointDrawerStudio: React.FC = () => {
       setSaving(false);
     }
   };
+
+  // Editor keyboard shortcuts (Undo/Redo, Escape draft cancel, Delete selected shape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.key === "Escape") {
+        if (draftPixelPoly.length > 0) {
+          e.preventDefault();
+          setDraftPixelPoly([]);
+        } else if (selectedShapeId) {
+          e.preventDefault();
+          setSelectedShapeId(null);
+        }
+        return;
+      }
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedShapeId) {
+        e.preventDefault();
+        commitShapes((prev) => prev.filter((s) => s.id !== selectedShapeId));
+        setSelectedShapeId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo, draftPixelPoly.length, selectedShapeId, commitShapes]);
+
+  const handleSelectMap = useCallback(
+    async (nextSlug: string) => {
+      if (nextSlug === selectedSlug) return;
+      if (isDirty) {
+        const ok = await confirm({
+          title: "Discard unsaved edits?",
+          message: `You have unsaved pins, polygons, or alignment edits on ${activeMap?.displayName ?? selectedSlug}. Switch maps anyway?`,
+          confirmLabel: "Discard & switch",
+          tone: "danger",
+        });
+        if (!ok) return;
+      }
+      setSelectedSlug(nextSlug);
+    },
+    [selectedSlug, isDirty, confirm, activeMap],
+  );
 
   // Non-passive native wheel listener so zooming/scaling never scrolls the outer page
   useEffect(() => {
@@ -1448,11 +1627,12 @@ export const PointDrawerStudio: React.FC = () => {
     return () => canvas.removeEventListener("wheel", onWheelNative);
   }, [nudgeBinOverlay]);
 
-  // When Pinned to Screen, block stray wheel scrolling outside the scrollable map sidebar
+  // When Pinned to Screen on desktop, block stray wheel scrolling outside the scrollable map sidebar
   useEffect(() => {
     const studioEl = studioRef.current;
     if (!studioEl || !pinToScreen) return;
     const onStudioWheel = (e: WheelEvent) => {
+      if (typeof window !== "undefined" && window.innerWidth < 1024) return;
       const target = e.target as HTMLElement | null;
       if (target && target.closest("[data-studio-map-list='true']")) {
         return;
@@ -1498,6 +1678,14 @@ export const PointDrawerStudio: React.FC = () => {
       showBinGuide && guideCloud?.hasTelemetry
         ? guideCloud.pts.map(([wx, wz]) => projectWorldToBasePixel(wx, wz))
         : [];
+    const steppingDots =
+      showSteppingDots && proofReport.hills.length > 0
+        ? {
+            hits: proofReport.hills.flatMap((h) => h.hitPtsPx),
+            misses: proofReport.hills.flatMap((h) => h.missPtsPx),
+            outMisses: proofReport.hills.flatMap((h) => h.outMissPtsPx),
+          }
+        : undefined;
     const blob = await renderPointStudioPngBlob({
       slug: activeMap.slug,
       displayName: activeMap.displayName,
@@ -1516,6 +1704,7 @@ export const PointDrawerStudio: React.FC = () => {
       mapContrast,
       binPointsPx,
       binGuidePolygons: buildExportGuidePolygons(),
+      steppingDots,
     });
     if (!blob) {
       setStatusBanner("Could not render PNG export.");
@@ -1547,12 +1736,13 @@ export const PointDrawerStudio: React.FC = () => {
     triggerDownload,
   ]);
 
-  const handleExportSvg = useCallback(() => {
+  const handleExportSvg = useCallback(async () => {
     if (!activeMap) return;
     const activeShapes = shapes.length > 0 ? shapes : materializeSnappedBinPolygons();
     const syncedShapes = activeShapes.map((s) =>
       syncShapeWorldFromPixels(s, effectiveBinMatrix, activeWarpAnchors),
     );
+    const bgImageDataUrl = await encodeImageToDataUrlAsync(bgImg);
     const svgText = buildPointStudioSvg({
       slug: activeMap.slug,
       displayName: activeMap.displayName,
@@ -1567,7 +1757,7 @@ export const PointDrawerStudio: React.FC = () => {
       mapMirrorX,
       mapMirrorY,
       mapOpacity,
-      bgImageDataUrl: encodeImageToDataUrl(bgImg),
+      bgImageDataUrl,
       binGuidePolygons: buildExportGuidePolygons(),
     });
     const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
@@ -1628,14 +1818,19 @@ export const PointDrawerStudio: React.FC = () => {
       data-pinned={pinToScreen ? "true" : "false"}
       className={
         pinToScreen
-          ? "h-full flex flex-col gap-2.5 overflow-hidden overscroll-none"
-          : "h-full overflow-y-auto space-y-3 pr-1"
+          ? "lg:h-full flex flex-col gap-2.5 overflow-y-auto lg:overflow-hidden lg:overscroll-none pb-4 lg:pb-0"
+          : "h-full overflow-y-auto space-y-3 pr-1 pb-4"
       }
     >
-      <div className="shrink-0 sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#101214]/95 backdrop-blur-md px-4 py-2.5">
+      <div className="shrink-0 lg:sticky lg:top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#101214]/95 backdrop-blur-md px-3 sm:px-4 py-2.5">
         <div>
-          <h1 className="text-base font-semibold text-white">
-            Point &amp; Site Locator Studio (Dynamic Pin Align)
+          <h1 className="text-base font-semibold text-white flex flex-wrap items-center gap-2">
+            <span>Point &amp; Site Locator Studio (Dynamic Pin Align)</span>
+            {isDirty && (
+              <span className="px-1.5 py-0.5 rounded border border-amber-400/50 bg-amber-500/15 text-[10px] font-mono text-amber-200 uppercase">
+                Unsaved
+              </span>
+            )}
           </h1>
           <p className="text-xs text-slate-400">
             Click where P1, P2, P3... sit on Gamecoach — the .bin overlay &amp; hill polygons react live (slide, scale, rotate, flip &amp; warp).
@@ -1648,10 +1843,10 @@ export const PointDrawerStudio: React.FC = () => {
             data-testid="studio-pin-toggle"
             title={
               pinToScreen
-                ? "Map & toolbars are pinned to viewport so wheel zoom cannot scroll the page"
+                ? "Map & toolbars are pinned to viewport on desktop so wheel zoom cannot scroll the page"
                 : "Unlock studio to scroll like a sheet"
             }
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border text-xs font-medium ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[32px] rounded border text-xs font-medium ${
               pinToScreen
                 ? "border-sky-500/60 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
                 : "border-white/15 bg-[#08090a] text-slate-300 hover:text-white"
@@ -1662,42 +1857,46 @@ export const PointDrawerStudio: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleExportPng}
+            onClick={() => void handleExportPng()}
             data-testid="studio-export-png"
             title="Export 2000x2000 PNG with drawn polygons, spawn pins & labels"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/15 bg-[#08090a] hover:border-prism/50 text-xs font-medium text-slate-200"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[32px] rounded border border-white/15 bg-[#08090a] hover:border-prism/50 text-xs font-medium text-slate-200"
           >
             <ImageIcon className="w-3.5 h-3.5 text-prism-soft" />
             Export PNG
           </button>
           <button
             type="button"
-            onClick={handleExportSvg}
+            onClick={() => void handleExportSvg()}
             data-testid="studio-export-svg"
             title="Export 2000x2000 SVG with vector polygons, pins & JSON coordinate metadata"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/15 bg-[#08090a] hover:border-amber-400/60 text-xs font-medium text-slate-200"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[32px] rounded border border-white/15 bg-[#08090a] hover:border-amber-400/60 text-xs font-medium text-slate-200"
           >
             <FileCode className="w-3.5 h-3.5 text-amber-300" />
             Export SVG
           </button>
           <button
             type="button"
-            onClick={handleRebuildBinData}
-            disabled={rebuildingClouds}
+            onClick={() => void handleRebuildBinData()}
+            disabled={rebuildingClouds || isCloudRuntime}
             data-testid="studio-rebuild-clouds"
-            title="Re-extract fresh .bin guide clouds & stepping verification samples from SQLite"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/15 bg-[#08090a] hover:border-prism/50 disabled:opacity-50 text-xs font-medium text-slate-200"
+            title={
+              isCloudRuntime
+                ? "Local desktop server only — not available in cloud runtime"
+                : "Re-extract fresh .bin guide clouds & stepping verification samples from SQLite"
+            }
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[32px] rounded border border-white/15 bg-[#08090a] hover:border-prism/50 disabled:opacity-50 text-xs font-medium text-slate-200"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-prism-soft ${rebuildingClouds ? "animate-spin" : ""}`} />
-            {rebuildingClouds ? "Rebuilding..." : "Rebuild .bin Data"}
+            {rebuildingClouds ? "Rebuilding..." : isCloudRuntime ? "Rebuild (Local Only)" : "Rebuild .bin Data"}
           </button>
           {vodProof && (
-            <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded border border-cyan-500/40 bg-cyan-500/10 text-[11px] text-cyan-100">
+            <div className="inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded border border-cyan-500/40 bg-cyan-500/10 text-[11px] text-cyan-100">
               <button
                 type="button"
                 onClick={() => setShowVodProof((v) => !v)}
                 data-testid="studio-toggle-vod-proof"
-                className="font-semibold hover:text-white"
+                className="font-semibold hover:text-white min-h-[32px] lg:min-h-0"
                 title={`Toggle clean in-game minimap overlay (${vodProof.stats.median_m.toFixed(2)}m median error, ${vodProof.stats.inliers} inliers, rot ${vodProof.bestOrientation.rot_deg}°)`}
               >
                 {showVodProof ? "Hide VOD Minimap" : "VOD Proof"}
@@ -1708,6 +1907,7 @@ export const PointDrawerStudio: React.FC = () => {
               {showVodProof && (
                 <input
                   type="range"
+                  aria-label="VOD proof minimap opacity"
                   min={0.15}
                   max={0.9}
                   step={0.05}
@@ -1720,17 +1920,18 @@ export const PointDrawerStudio: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  // Only preview the matrix; savedMatrix updates exclusively after clicking Save
                   setPreviewMatrix(vodProof.worldToTactical);
-                  setSavedMatrix(vodProof.worldToTactical);
                   setBinMirrorX(false);
                   setBinMirrorY(false);
                   setUseLocalWarp(false);
                   setPreviewWarpAnchors([]);
+                  setIsDirty(true);
                   setStatusBanner(
-                    `Loaded VOD minimap transform (${vodProof.stats.median_m.toFixed(2)}m med, rot ${vodProof.bestOrientation.rot_deg}°). Click Save to persist.`,
+                    `Loaded VOD minimap transform into preview (${vodProof.stats.median_m.toFixed(2)}m med, rot ${vodProof.bestOrientation.rot_deg}°). Click Save to persist.`,
                   );
                 }}
-                className="px-1.5 py-0.5 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-100 font-medium"
+                className="px-2 py-0.5 min-h-[32px] lg:min-h-0 rounded bg-cyan-500/20 hover:bg-cyan-500/35 text-cyan-100 font-medium"
                 title="Load the solved VOD world-to-tactical matrix into preview"
               >
                 Apply
@@ -1742,7 +1943,7 @@ export const PointDrawerStudio: React.FC = () => {
             onClick={handleImportBinPolygons}
             disabled={binAnchorPolygons.length === 0}
             title="Convert snapped .bin hill polygons into editable vertex handles"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-prism/50 bg-prism/15 hover:bg-prism/25 disabled:opacity-40 text-xs font-semibold text-prism-hi"
+            className="inline-flex items-center justify-center gap-1.5 px-3 min-h-[44px] lg:min-h-[32px] rounded border border-prism/50 bg-prism/15 hover:bg-prism/25 disabled:opacity-40 text-xs font-semibold text-prism-hi"
           >
             <Download className="w-3.5 h-3.5 text-prism-soft" />
             Import .bin Polygons ({binAnchorPolygons.length})
@@ -1752,7 +1953,7 @@ export const PointDrawerStudio: React.FC = () => {
               type="button"
               onClick={handleSnapBinToShapes}
               title="Re-fit .bin overlay from manually drawn polygons"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-semibold text-amber-200"
+              className="inline-flex items-center justify-center gap-1.5 px-3 min-h-[44px] lg:min-h-[32px] rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-semibold text-amber-200"
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-300" />
               Refit to Shapes ({matchedShapePairs.length})
@@ -1760,19 +1961,26 @@ export const PointDrawerStudio: React.FC = () => {
           )}
           <button
             type="button"
-            onClick={handleResetAlignment}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/15 bg-[#08090a] text-xs text-slate-300 hover:text-white"
+            onClick={() => void handleResetAlignment()}
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 min-h-[44px] lg:min-h-[32px] rounded border border-white/15 bg-[#08090a] text-xs text-slate-300 hover:text-white"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Clear Pins / Reset
           </button>
           <label
-            className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded border border-white/10 bg-[#08090a] text-[11px] text-slate-300 cursor-pointer"
-            title="Also update packages/codm-maps/src/catalog.json objectives and tacticalMapMatrix on Save"
+            className={`inline-flex items-center gap-1.5 px-2 min-h-[44px] lg:min-h-[32px] rounded border border-white/10 bg-[#08090a] text-[11px] ${
+              isCloudRuntime ? "text-slate-500 cursor-not-allowed" : "text-slate-300 cursor-pointer"
+            }`}
+            title={
+              isCloudRuntime
+                ? "Catalog file sync is local desktop server only"
+                : "Also update packages/codm-maps/src/catalog.json objectives and tacticalMapMatrix on Save"
+            }
           >
             <input
               type="checkbox"
-              checked={syncCatalog}
+              checked={isCloudRuntime ? false : syncCatalog}
+              disabled={isCloudRuntime}
               onChange={(e) => setSyncCatalog(e.target.checked)}
               data-testid="studio-sync-catalog"
               className="accent-prism"
@@ -1782,8 +1990,8 @@ export const PointDrawerStudio: React.FC = () => {
           <button
             type="button"
             disabled={saving}
-            onClick={handleSaveAndApply}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-prism hover:bg-prism text-xs font-semibold text-white"
+            onClick={() => void handleSaveAndApply()}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-[44px] lg:min-h-[32px] rounded bg-prism hover:bg-prism-soft text-xs font-semibold text-[#08090a] disabled:opacity-50"
           >
             <Save className="w-3.5 h-3.5" />
             {saving ? "Saving..." : "Save & Update Replays"}
@@ -1792,9 +2000,14 @@ export const PointDrawerStudio: React.FC = () => {
       </div>
 
       {statusBanner && (
-        <div className="shrink-0 rounded border border-prism/40 bg-prism/10 px-3 py-1.5 text-xs text-prism-hi flex items-center justify-between">
+        <div role="status" className="shrink-0 rounded border border-prism/40 bg-prism/10 px-3 py-1.5 text-xs text-prism-hi flex items-center justify-between gap-2">
           <span>{statusBanner}</span>
-          <button type="button" onClick={() => setStatusBanner(null)} className="text-prism hover:text-white">
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            aria-label="Dismiss status banner"
+            className="text-prism-soft hover:text-white min-h-[36px] lg:min-h-0 px-2"
+          >
             Dismiss
           </button>
         </div>
@@ -1803,14 +2016,14 @@ export const PointDrawerStudio: React.FC = () => {
       <div
         className={
           pinToScreen
-            ? "flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[225px_1fr] gap-2.5 overflow-hidden"
+            ? "lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-[225px_1fr] gap-2.5 lg:overflow-hidden"
             : "grid grid-cols-1 lg:grid-cols-[225px_1fr] gap-3"
         }
       >
         <aside
           data-studio-map-list="true"
           className={`rounded-lg border border-white/10 bg-[#101214] p-2.5 space-y-1.5 ${
-            pinToScreen ? "h-full overflow-y-auto overscroll-contain" : "h-fit"
+            pinToScreen ? "max-h-56 lg:max-h-none lg:h-full overflow-y-auto overscroll-contain" : "h-fit"
           }`}
         >
           <div className="px-2 py-1 text-[11px] font-medium text-[#a0a6b2]">
@@ -1825,8 +2038,8 @@ export const PointDrawerStudio: React.FC = () => {
               <button
                 key={m.slug}
                 type="button"
-                onClick={() => setSelectedSlug(m.slug)}
-                className={`w-full flex items-center justify-between px-2.5 py-2 rounded text-left text-xs border transition-colors ${
+                onClick={() => void handleSelectMap(m.slug)}
+                className={`w-full flex items-center justify-between px-2.5 py-2 min-h-[44px] lg:min-h-0 rounded text-left text-xs border transition-colors ${
                   active
                     ? "border-prism/60 bg-prism/15 text-white"
                     : "border-transparent hover:bg-white/5 text-slate-300"
@@ -1861,11 +2074,11 @@ export const PointDrawerStudio: React.FC = () => {
 
         <div
           className={`rounded-lg border border-white/10 bg-[#101214] flex flex-col overflow-hidden ${
-            pinToScreen ? "h-full min-h-0" : ""
+            pinToScreen ? "lg:h-full lg:min-h-0" : ""
           }`}
         >
           {/* Row 1: Objective Slots & Interactive Modes */}
-          <div className="shrink-0 sticky top-0 z-10 border-b border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#0f131a]">
+          <div className="shrink-0 lg:sticky lg:top-0 z-10 border-b border-white/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#0f131a]">
             <div className="flex flex-wrap items-center gap-1">
               {POINT_SLOTS.map((slot) => {
                 const isPinned = pins.some((p) => p.label.toLowerCase() === slot.label.toLowerCase());
@@ -1883,7 +2096,7 @@ export const PointDrawerStudio: React.FC = () => {
                       if (tool === "edit" || tool === "align_bin") setTool("pin_align");
                     }}
                     title={hasAnchor ? `${slot.label} has .bin anchor` : slot.label}
-                    className={`px-2 py-1 rounded text-[11px] font-semibold border flex items-center gap-1 ${
+                    className={`px-2 py-1 min-h-[36px] lg:min-h-0 rounded text-[11px] font-semibold border flex items-center gap-1 ${
                       active
                         ? "border-white/75 bg-white/15 text-white shadow-sm"
                         : isPinned
@@ -1919,7 +2132,7 @@ export const PointDrawerStudio: React.FC = () => {
                     if (tId !== "polygon") setDraftPixelPoly([]);
                   }}
                   title={lbl}
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] ${
+                  className={`inline-flex items-center gap-1 px-2 py-1 min-h-[36px] lg:min-h-0 rounded border text-[11px] ${
                     tool === tId
                       ? tId === "pin_align"
                         ? "border-amber-400/80 bg-amber-500/20 text-amber-200 font-semibold"
@@ -1938,7 +2151,7 @@ export const PointDrawerStudio: React.FC = () => {
                 <button
                   type="button"
                   onClick={finishPolygonDraft}
-                  className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
+                  className="px-2 py-1 min-h-[36px] lg:min-h-0 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold"
                 >
                   Close Shape ({draftPixelPoly.length})
                 </button>
@@ -1946,31 +2159,34 @@ export const PointDrawerStudio: React.FC = () => {
 
               <button
                 type="button"
+                aria-label="Undo"
                 onClick={handleUndo}
                 disabled={tool === "pin_align" ? pinUndoStack.length === 0 : undoStack.length === 0}
-                title="Undo"
-                className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 disabled:opacity-35"
+                title="Undo (Ctrl+Z)"
+                className="inline-flex items-center justify-center p-1.5 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 rounded border border-white/10 bg-[#08090a] text-slate-300 disabled:opacity-35"
               >
                 <Undo2 className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
+                aria-label="Redo"
                 onClick={handleRedo}
-                disabled={redoStack.length === 0}
-                title="Redo"
-                className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 disabled:opacity-35"
+                disabled={tool === "pin_align" ? pinRedoStack.length === 0 : redoStack.length === 0}
+                title="Redo (Ctrl+Shift+Z)"
+                className="inline-flex items-center justify-center p-1.5 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 rounded border border-white/10 bg-[#08090a] text-slate-300 disabled:opacity-35"
               >
                 <Redo2 className="w-3.5 h-3.5" />
               </button>
               {selectedShapeId && (
                 <button
                   type="button"
+                  aria-label="Delete selected shape"
                   onClick={() => {
                     commitShapes((prev) => prev.filter((s) => s.id !== selectedShapeId));
                     setSelectedShapeId(null);
                   }}
-                  title="Delete Selected Shape"
-                  className="p-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                  title="Delete Selected Shape (Delete)"
+                  className="inline-flex items-center justify-center p-1.5 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -1985,7 +2201,7 @@ export const PointDrawerStudio: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setBgStyle("tactical")}
-                  className={`px-2 py-0.5 rounded ${
+                  className={`px-2 py-0.5 min-h-[32px] lg:min-h-0 rounded ${
                     bgStyle === "tactical"
                       ? "bg-prism/20 text-prism-soft font-medium"
                       : "text-slate-400 hover:text-slate-200"
@@ -1996,7 +2212,7 @@ export const PointDrawerStudio: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setBgStyle("v1")}
-                  className={`px-2 py-0.5 rounded ${
+                  className={`px-2 py-0.5 min-h-[32px] lg:min-h-0 rounded ${
                     bgStyle === "v1"
                       ? "bg-prism/20 text-prism-soft font-medium"
                       : "text-slate-400 hover:text-slate-200"
@@ -2006,21 +2222,23 @@ export const PointDrawerStudio: React.FC = () => {
                 </button>
               </div>
 
-              <div className="flex items-center gap-1 border-l border-white/10 pl-2">
+              <div className="flex flex-wrap items-center gap-1 border-l border-white/10 pl-2">
                 <span className="text-slate-500">Map:</span>
                 <button
                   type="button"
+                  aria-label="Rotate map view 90 degrees"
                   onClick={() => setViewRotateSteps((r) => (r + 1) % 4)}
-                  className="px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
+                  className="px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
                   title="Rotate view 90°"
                 >
                   90° ({viewRotateSteps * 90}°)
                 </button>
                 <button
                   type="button"
+                  aria-label="Mirror map image horizontally"
                   onClick={() => setMapMirrorX((m) => !m)}
                   title="Mirror map image horizontally"
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border ${
                     mapMirrorX ? "border-prism/60 bg-prism/15 text-prism-soft" : "border-white/10 bg-[#08090a]"
                   }`}
                 >
@@ -2029,9 +2247,10 @@ export const PointDrawerStudio: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  aria-label="Flip map image vertically"
                   onClick={() => setMapMirrorY((m) => !m)}
                   title="Flip map image vertically"
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border ${
                     mapMirrorY ? "border-prism/60 bg-prism/15 text-prism-soft" : "border-white/10 bg-[#08090a]"
                   }`}
                 >
@@ -2040,39 +2259,46 @@ export const PointDrawerStudio: React.FC = () => {
                 </button>
               </div>
 
-              <div className="flex items-center gap-1 border-l border-white/10 pl-2">
+              <div className="flex flex-wrap items-center gap-1 border-l border-white/10 pl-2">
                 <span className="text-rose-300/90 font-medium">.bin:</span>
                 <button
                   type="button"
+                  aria-label="Rotate .bin overlay -1 degree"
                   onClick={() => nudgeBinOverlay({ rotationDeg: -1 })}
                   title="Rotate .bin overlay -1°"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  1°
+                  -1°
                 </button>
                 <button
                   type="button"
+                  aria-label="Rotate .bin overlay +1 degree"
                   onClick={() => nudgeBinOverlay({ rotationDeg: 1 })}
                   title="Rotate .bin overlay +1°"
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
                 >
                   <RotateCw className="w-3 h-3" />
-                  1°
+                  +1°
                 </button>
                 <button
                   type="button"
+                  aria-label="Rotate .bin overlay 90 degrees"
                   onClick={() => nudgeBinOverlay({ rotationDeg: 90 })}
                   title="Rotate .bin overlay 90°"
-                  className="px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
+                  className="px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border border-white/10 bg-[#08090a] hover:border-white/25"
                 >
                   90°
                 </button>
                 <button
                   type="button"
-                  onClick={() => setBinMirrorX((m) => !m)}
+                  aria-label="Mirror .bin overlay horizontally"
+                  onClick={() => {
+                    setBinMirrorX((m) => !m);
+                    setIsDirty(true);
+                  }}
                   title="Mirror .bin overlay horizontally"
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border ${
                     binMirrorX ? "border-rose-500/60 bg-rose-500/15 text-rose-300" : "border-white/10 bg-[#08090a]"
                   }`}
                 >
@@ -2081,9 +2307,13 @@ export const PointDrawerStudio: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setBinMirrorY((m) => !m)}
+                  aria-label="Flip .bin overlay vertically"
+                  onClick={() => {
+                    setBinMirrorY((m) => !m);
+                    setIsDirty(true);
+                  }}
                   title="Flip .bin overlay vertically"
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 min-h-[32px] lg:min-h-0 rounded border ${
                     binMirrorY ? "border-rose-500/60 bg-rose-500/15 text-rose-300" : "border-white/10 bg-[#08090a]"
                   }`}
                 >
@@ -2095,7 +2325,7 @@ export const PointDrawerStudio: React.FC = () => {
                   onClick={() => nudgeBinOverlay({ scaleMul: 0.96 })}
                   aria-label="Shrink .bin overlay"
                   title="Shrink .bin overlay"
-                  className="px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] font-mono"
+                  className="px-1.5 py-0.5 min-h-[32px] min-w-[32px] lg:min-h-0 lg:min-w-0 rounded border border-white/10 bg-[#08090a] font-mono"
                 >
                   −
                 </button>
@@ -2104,7 +2334,7 @@ export const PointDrawerStudio: React.FC = () => {
                   onClick={() => nudgeBinOverlay({ scaleMul: 1.04 })}
                   aria-label="Enlarge .bin overlay"
                   title="Enlarge .bin overlay"
-                  className="px-1.5 py-0.5 rounded border border-white/10 bg-[#08090a] font-mono"
+                  className="px-1.5 py-0.5 min-h-[32px] min-w-[32px] lg:min-h-0 lg:min-w-0 rounded border border-white/10 bg-[#08090a] font-mono"
                 >
                   +
                 </button>
@@ -2155,6 +2385,7 @@ export const PointDrawerStudio: React.FC = () => {
                   checked={useLocalWarp}
                   onChange={(e) => {
                     setUseLocalWarp(e.target.checked);
+                    setIsDirty(true);
                   }}
                   className="accent-amber-400"
                 />
@@ -2164,6 +2395,7 @@ export const PointDrawerStudio: React.FC = () => {
                 <span>Op</span>
                 <input
                   type="range"
+                  aria-label="Map image opacity"
                   min={0.2}
                   max={1}
                   step={0.05}
@@ -2176,6 +2408,7 @@ export const PointDrawerStudio: React.FC = () => {
                 <span>Ctr</span>
                 <input
                   type="range"
+                  aria-label="Map image contrast"
                   min={0.6}
                   max={1.8}
                   step={0.05}
@@ -2203,8 +2436,10 @@ export const PointDrawerStudio: React.FC = () => {
 
           <div
             ref={wrapRef}
-            className={`relative w-full bg-[#08090a] select-none overflow-hidden overscroll-none touch-none ${
-              pinToScreen ? "flex-1 min-h-[360px]" : "h-[680px]"
+            className={`relative w-full bg-[#08090a] select-none overflow-hidden overscroll-none ${
+              pinToScreen
+                ? "min-h-[360px] h-[55dvh] lg:h-auto lg:flex-1 lg:min-h-[360px] touch-pan-y lg:touch-none"
+                : "h-[460px] sm:h-[620px] lg:h-[680px] touch-pan-y lg:touch-none"
             }`}
           >
             <canvas
@@ -2236,7 +2471,7 @@ export const PointDrawerStudio: React.FC = () => {
                 type="button"
                 aria-label="Zoom out canvas"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.5, round2(c.zoom * 0.85)) }))}
-                className="p-0.5 hover:text-white"
+                className="p-1 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 inline-flex items-center justify-center hover:text-white"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -2245,15 +2480,16 @@ export const PointDrawerStudio: React.FC = () => {
                 type="button"
                 aria-label="Zoom in canvas"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(8, round2(c.zoom * 1.18)) }))}
-                className="p-0.5 hover:text-white"
+                className="p-1 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 inline-flex items-center justify-center hover:text-white"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
+                aria-label="Reset view zoom and pan"
                 onClick={() => setCamera({ zoom: 1, panX: 0, panY: 0 })}
                 title="Reset View Zoom & Pan"
-                className="p-0.5 ml-1 border-l border-white/10 pl-1.5 hover:text-white"
+                className="p-1 ml-1 border-l border-white/10 pl-1.5 min-h-[36px] min-w-[36px] lg:min-h-0 lg:min-w-0 inline-flex items-center justify-center hover:text-white"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>

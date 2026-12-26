@@ -124,8 +124,9 @@ export function buildBroadcastHudIndex(replay: MatchReplayV1): BroadcastHudIndex
   const playersById = new Map<string, PlayerHudTimeline>();
   const combatants = replay.players.filter((p) => !p.isSpectator);
 
+  // Only Control resets all alive players' life score/combos between rounds; in SnD survivors carry combos.
   const roundResetTimes = replay.rounds
-    .filter((r) => replay.meta.mode === "snd" || replay.meta.mode === "control")
+    .filter((r) => replay.meta.mode === "control")
     .map((r) => r.startMs);
 
   const hillByLabel = new Map<string, { x: number; z: number; radiusM: number }>();
@@ -228,7 +229,10 @@ export function buildBroadcastHudIndex(replay: MatchReplayV1): BroadcastHudIndex
   // 2) Cumulative Hardpoint Hill Time (TIME Xs) per player
   const hillRunningMs = new Map<string, number>();
   let rotIdx = 0;
-  const hpRounds = replay.meta.mode === "hardpoint" ? replay.rounds : [];
+  const hpRounds =
+    replay.meta.mode === "hardpoint"
+      ? [...replay.rounds].sort((a, b) => a.endMs - b.endMs)
+      : [];
 
   for (let ti = 0; ti < replay.ticks.length; ti++) {
     const tk = replay.ticks[ti];
@@ -287,6 +291,14 @@ export function buildBroadcastHudIndex(replay: MatchReplayV1): BroadcastHudIndex
   for (const [pid, tl] of playersById.entries()) {
     tl.killTimes.sort((a, b) => a - b);
     tl.deathTimes.sort((a, b) => a - b);
+    // Deduplicate paired kill.targetId + death.actorId events within 250ms
+    const dedupDeaths: number[] = [];
+    for (const dt of tl.deathTimes) {
+      if (dedupDeaths.length === 0 || dt - dedupDeaths[dedupDeaths.length - 1] > 250) {
+        dedupDeaths.push(dt);
+      }
+    }
+    tl.deathTimes = dedupDeaths;
     tl.lifeResetTimes.sort((a, b) => a - b);
     tl.opActiveIntervals = mergeIntervals(rawOpWindowsByPlayer.get(pid) ?? [], 1200);
     const sMap = rawStreakWindowsByPlayer.get(pid);
@@ -300,22 +312,31 @@ export function buildBroadcastHudIndex(replay: MatchReplayV1): BroadcastHudIndex
     }
   }
 
+  const mode = replay.meta.mode;
+  const maxFinal = Math.max(replay.meta.finalScore[0], replay.meta.finalScore[1]);
   const defaultTarget =
-    replay.meta.mode === "hardpoint"
+    mode === "hardpoint"
       ? 250
-      : replay.meta.mode === "snd"
-        ? Math.max(replay.meta.finalScore[0], replay.meta.finalScore[1], 7)
-        : replay.meta.mode === "control"
-          ? Math.max(replay.meta.finalScore[0], replay.meta.finalScore[1], 3)
-          : replay.meta.scoreLimit ?? 250;
+      : mode === "snd"
+        ? Math.max(maxFinal, 7)
+        : mode === "control"
+          ? Math.max(maxFinal, 3)
+          : mode === "domination"
+            ? 150
+            : mode === "tdm"
+              ? Math.max(maxFinal, 75)
+              : Math.max(maxFinal, 150);
+
+  const explicitLimit = replay.meta.scoreLimit;
+  const matchTargetScore =
+    typeof explicitLimit === "number" && Number.isFinite(explicitLimit) && explicitLimit > 0
+      ? explicitLimit
+      : defaultTarget;
 
   return {
     replayHash: replay.meta.replayHash,
     playersById,
-    matchTargetScore:
-      replay.meta.scoreLimit && replay.meta.scoreLimit >= 150 && replay.meta.mode === "hardpoint"
-        ? replay.meta.scoreLimit
-        : defaultTarget,
+    matchTargetScore,
   };
 }
 
@@ -351,18 +372,19 @@ export function evaluateBroadcastHudAtTime(
         ? lookupWeapon(heldWeaponId)
         : { id: 0, name: "Loadout", category: "AR" as const };
 
-    // Operator skill state
+    // Operator skill state (floor charge so 99.4% never falsely reads READY / 100%)
     const opInfo =
       tl.opFallbackId !== undefined
         ? lookupOperatorSkill(tl.opFallbackId)
         : { id: 0, name: "Operator Skill", shortLabel: "OS", maxCharge: 200000 };
     const isOpActive = isInIntervals(tl.opActiveIntervals, tMs);
     const rawCharge = latestTupleValue(tl.opCharges, tMs);
+    const flooredCharge = rawCharge !== null ? Math.max(0, Math.min(100, Math.floor(rawCharge))) : null;
     let opState: OperatorSkillHudState = "unknown";
     if (isOpActive) {
       opState = "active";
-    } else if (rawCharge !== null) {
-      opState = rawCharge >= 99 ? "ready" : "loading";
+    } else if (flooredCharge !== null) {
+      opState = flooredCharge >= 100 ? "ready" : "loading";
     }
 
     // Scorestreaks state
@@ -418,7 +440,7 @@ export function evaluateBroadcastHudAtTime(
         id: tl.opFallbackId,
         name: opInfo.name,
         shortLabel: opInfo.shortLabel,
-        chargePct: rawCharge,
+        chargePct: flooredCharge,
         state: opState,
       },
       scorestreaks,

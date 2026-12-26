@@ -197,6 +197,30 @@ function mimeFromFilename(filename: string): string {
   return "application/octet-stream";
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, "utf8");
+  fs.renameSync(tmpPath, targetPath);
+}
+
+function removeSiblingImageExtensions(dir: string, stem: string, keepExt: string): void {
+  for (const ext of ["png", "jpg", "jpeg", "webp"]) {
+    if (ext === keepExt) continue;
+    const candidate = path.join(dir, `${stem}.${ext}`);
+    try {
+      if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+}
+
+function hasPathTraversal(raw: string): boolean {
+  return raw.includes("/") || raw.includes("\\") || raw.includes("..") || raw.includes("\0");
+}
+
 export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opts) => {
   const { db, dataDir } = opts;
   const userMapsDir = path.join(dataDir, "user-maps");
@@ -208,10 +232,10 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       if (style !== "tactical" && style !== "ingame" && style !== "v1" && style !== "v2") {
         return reply.code(400).send({ error: "Invalid map style" });
       }
-      const base = path.basename(request.params.filename);
-      if (!/^[a-z0-9_-]+\.png$/i.test(base)) {
+      if (hasPathTraversal(request.params.filename) || !/^[a-z0-9_-]+\.png$/i.test(request.params.filename)) {
         return reply.code(400).send({ error: "Invalid minimap filename" });
       }
+      const base = request.params.filename;
       let targetPath = path.join(BLUEPRINTS_DIR, style, base);
       if (!fs.existsSync(targetPath)) {
         const stem = base.replace(/\.png$/i, "");
@@ -223,7 +247,10 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       if (!fs.existsSync(targetPath)) {
         return reply.code(404).send({ error: "Minimap image not found" });
       }
-      return reply.header("Content-Type", "image/png").send(fs.readFileSync(targetPath));
+      return reply
+        .header("Content-Type", "image/png")
+        .header("Cache-Control", "public, max-age=3600")
+        .send(fs.createReadStream(targetPath));
     },
   );
 
@@ -257,8 +284,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       for (const item of all) {
         out[item.value.slug] = item.value;
       }
-      fs.mkdirSync(TOOLS_MAPS_DIR, { recursive: true });
-      fs.writeFileSync(path.join(TOOLS_MAPS_DIR, "user-points.json"), JSON.stringify(out, null, 2), "utf8");
+      writeFileAtomic(path.join(TOOLS_MAPS_DIR, "user-points.json"), JSON.stringify(out, null, 2));
     } catch {
       // ignore read-only tools dir in constrained test sandboxes
     }
@@ -321,7 +347,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
         ...(fittedMatrix ? { tacticalMapMatrix: fittedMatrix } : {}),
         objectives: [...updatedObjs, ...existingSpawns],
       };
-      fs.writeFileSync(catalogPath, JSON.stringify(catalogAll, null, 2) + "\n", "utf8");
+      writeFileAtomic(catalogPath, JSON.stringify(catalogAll, null, 2) + "\n");
       return true;
     } catch {
       return false;
@@ -350,13 +376,14 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
           process.execPath,
           [extractScript],
           { cwd: path.resolve(TOOLS_MAPS_DIR, "../.."), timeout: 60_000, maxBuffer: 4 * 1024 * 1024 },
-          (err) => {
+          (err, _stdout, stderr) => {
             if (err) {
+              const stderrHint = typeof stderr === "string" ? stderr.trim().slice(0, 500) : "";
               resolve({
                 ok: false,
                 mapsUpdated: 0,
                 durationMs: Date.now() - start,
-                error: err.message,
+                error: stderrHint ? `${err.message}: ${stderrHint}` : err.message,
               });
               return;
             }
@@ -404,9 +431,11 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
         "utf8",
       ),
     });
+    // Legacy V1 external drawing ZIP export (retained for API compatibility; unused by current web UI)
     const zipBuf = buildStoreZip(entries);
     return reply
       .header("Content-Type", "application/zip")
+      .header("Cache-Control", "public, max-age=3600")
       .header("Content-Disposition", 'attachment; filename="codm-2026-pool-v1-maps.zip"')
       .send(zipBuf);
   });
@@ -454,6 +483,17 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     const useLocalWarp =
       body.useLocalWarp !== undefined ? body.useLocalWarp : (prev?.useLocalWarp ?? true);
 
+    if (body.applyToReplays) {
+      const targetMatrix =
+        fittedMatrix ?? mapEntry.tacticalMapMatrix ?? mapEntry.blueprintMatrix ?? mapEntry.worldToSvgMatrix;
+      const det = targetMatrix[0] * targetMatrix[4] - targetMatrix[1] * targetMatrix[3];
+      if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) {
+        return reply.code(400).send({
+          error: "Singular fittedMatrix (determinant must be finite and non-zero)",
+        });
+      }
+    }
+
     const next: MapPointGeometryRecord = {
       slug: mapEntry.slug,
       shapes: body.shapes,
@@ -477,7 +517,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       const det = targetMatrix[0] * targetMatrix[4] - targetMatrix[1] * targetMatrix[3];
       const zoneOverrides = body.shapes
         .filter((s) => s.kind !== "spawn" && s.polygon.length >= 3)
-        .slice(0, 20)
+        .slice(0, 32)
         .map((s) => {
           const xs = s.polygon.map((p) => p.x);
           const zs = s.polygon.map((p) => p.z);
@@ -507,6 +547,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       );
       for (const idStr of allIds) {
         const existingCal = db.getMapCalibration(idStr);
+        const existingTransform = existingCal?.transform;
         db.upsertMapCalibration({
           mapId: idStr,
           mode: "tactical",
@@ -521,10 +562,13 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
           transform: {
             presetSlug: mapEntry.slug,
             imageStyle: "tactical",
-            opacity: existingCal?.transform?.opacity ?? 0.92,
-            contrast: existingCal?.transform?.contrast ?? 1.08,
-            mirrorX: false,
-            mirrorReplayX: false,
+            opacity: existingTransform?.opacity ?? 0.92,
+            contrast: existingTransform?.contrast ?? 1.08,
+            // Preserve previously saved orientation flags instead of silently wiping them
+            mirrorX: existingTransform?.mirrorX ?? false,
+            mirrorY: existingTransform?.mirrorY ?? false,
+            mirrorReplayX: existingTransform?.mirrorReplayX ?? false,
+            flipReplayY: existingTransform?.flipReplayY ?? false,
             useLocalWarp,
             smoothWarpAnchors,
             zoneOverrides,
@@ -545,6 +589,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     return { record: next, updatedCalibrations, clearedAnalyticsCache, catalogSynced };
   });
 
+  // Legacy V1 external drawn overlay endpoints (retained for API test compatibility)
   fastify.get<{ Params: { slug: string } }>("/api/maps/:slug/v1-drawn", async (request, reply) => {
     const slug = request.params.slug.trim().toLowerCase();
     const mapEntry = getTacticalMapById(slug);
@@ -562,7 +607,8 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     }
     return reply
       .header("Content-Type", mimeFromFilename(rec.externalDrawnFilename))
-      .send(fs.readFileSync(targetPath));
+      .header("Cache-Control", "no-store")
+      .send(fs.createReadStream(targetPath));
   });
 
   fastify.post<{ Params: { slug: string } }>("/api/maps/:slug/v1-drawn", async (request, reply) => {
@@ -573,8 +619,13 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     }
     let buf: Buffer | null = null;
     if (request.isMultipart()) {
+      let fileCount = 0;
       for await (const part of request.parts()) {
         if (part.type === "file") {
+          fileCount++;
+          if (fileCount > 1) {
+            return reply.code(400).send({ error: "Upload a single image file at a time" });
+          }
           buf = await part.toBuffer();
         }
       }
@@ -592,6 +643,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     }
     const drawnDir = path.join(dataDir, "v1-drawn");
     fs.mkdirSync(drawnDir, { recursive: true });
+    removeSiblingImageExtensions(drawnDir, mapEntry.slug, detected.ext);
     const filename = `${mapEntry.slug}.${detected.ext}`;
     const targetPath = resolveSafeChildPath(drawnDir, filename);
     fs.writeFileSync(targetPath, buf);
@@ -656,7 +708,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       };
     }
     const ptsAll = raw.pts ?? [];
-    const stride = Math.max(1, Math.floor(ptsAll.length / 2200));
+    const stride = Math.max(1, Math.ceil(ptsAll.length / 2200));
     const pts: Array<[number, number]> = [];
     for (let i = 0; i < ptsAll.length; i += stride) {
       pts.push([ptsAll[i][0], ptsAll[i][2]]);
@@ -814,10 +866,10 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
   });
 
   fastify.get<{ Params: { filename: string } }>("/maps/:filename", async (request, reply) => {
-    const base = path.basename(request.params.filename);
-    if (!/^[a-z0-9_-]+\.png$/i.test(base)) {
+    if (hasPathTraversal(request.params.filename) || !/^[a-z0-9_-]+\.png$/i.test(request.params.filename)) {
       return reply.code(400).send({ error: "Invalid blueprint filename" });
     }
+    const base = request.params.filename;
     let targetPath = path.join(BLUEPRINTS_DIR, base);
     if (!fs.existsSync(targetPath)) {
       const stem = base.replace(/\.png$/i, "");
@@ -829,7 +881,10 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     if (!fs.existsSync(targetPath)) {
       return reply.code(404).send({ error: "Blueprint image not found" });
     }
-    return reply.header("Content-Type", "image/png").send(fs.readFileSync(targetPath));
+    return reply
+      .header("Content-Type", "image/png")
+      .header("Cache-Control", "public, max-age=3600")
+      .send(fs.createReadStream(targetPath));
   });
 
   fastify.get("/api/maps", async () => {
@@ -884,10 +939,11 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       return reply.code(404).send({ error: "Map not found" });
     }
 
+    const canonicalId = tacticalMap ? String(tacticalMap.mapId) : mapId;
     return {
       map: tacticalMap,
       calibration,
-      userImageUrl: calibration?.imageFilename ? `/api/maps/${mapId}/image` : null,
+      userImageUrl: calibration?.imageFilename ? `/api/maps/${canonicalId}/image` : null,
     };
   });
 
@@ -916,10 +972,10 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       return reply.code(404).send({ error: "User map image file missing on disk" });
     }
 
-    const bytes = fs.readFileSync(targetPath);
     return reply
       .header("Content-Type", mimeFromFilename(cal.imageFilename))
-      .send(bytes);
+      .header("Cache-Control", "no-store")
+      .send(fs.createReadStream(targetPath));
   });
 
   fastify.post<{ Params: { mapId: string } }>("/api/maps/:mapId/image", async (request, reply) => {
@@ -930,8 +986,13 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
 
     let buf: Buffer | null = null;
     if (request.isMultipart()) {
+      let fileCount = 0;
       for await (const part of request.parts()) {
         if (part.type === "file") {
+          fileCount++;
+          if (fileCount > 1) {
+            return reply.code(400).send({ error: "Upload a single image file at a time" });
+          }
           buf = await part.toBuffer();
         }
       }
@@ -953,6 +1014,7 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
     }
 
     fs.mkdirSync(userMapsDir, { recursive: true });
+    removeSiblingImageExtensions(userMapsDir, mapId, detected.ext);
     const imageFilename = `${mapId}.${detected.ext}`;
     const targetPath = resolveSafeChildPath(userMapsDir, imageFilename);
     fs.writeFileSync(targetPath, buf);
@@ -1041,7 +1103,8 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
         p2: body.p2 ?? existing?.p2 ?? null,
         w1: body.w1 ?? existing?.w1 ?? null,
         w2: body.w2 ?? existing?.w2 ?? null,
-        imageFilename: safeImageFilename ?? existing?.imageFilename ?? null,
+        // Note: db.upsertMapCalibration uses COALESCE on image_filename; pass undefined -> existing
+        imageFilename: body.imageFilename === undefined ? (existing?.imageFilename ?? null) : safeImageFilename,
         notes: body.notes !== undefined ? body.notes : (existing?.notes ?? null),
         transform: body.transform !== undefined ? body.transform : (existing?.transform ?? null),
         updatedAt: Date.now(),
@@ -1053,22 +1116,47 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
   );
 
   const proofsDir = path.join(dataDir, "calibration-proofs");
+  let proofIndexCache: { mtimeMs: number; byKey: Map<string, string> } | null = null;
 
   function findProofFileForMap(mapId: string): string | null {
     if (!fs.existsSync(proofsDir)) return null;
-    const files = fs.readdirSync(proofsDir).filter((f) => f.startsWith("proof_") && f.endsWith(".json"));
-    for (const file of files) {
-      const fullPath = path.join(proofsDir, file);
-      try {
-        const parsed = JSON.parse(fs.readFileSync(fullPath, "utf8")) as { mapId?: string | number };
-        if (String(parsed.mapId) === String(mapId)) {
-          return fullPath;
-        }
-      } catch {
-        // Ignore malformed proof files
-      }
+    let dirMtimeMs = 0;
+    try {
+      dirMtimeMs = fs.statSync(proofsDir).mtimeMs;
+    } catch {
+      return null;
     }
-    return null;
+    if (!proofIndexCache || proofIndexCache.mtimeMs !== dirMtimeMs) {
+      const byKey = new Map<string, string>();
+      const files = fs.readdirSync(proofsDir).filter((f) => f.startsWith("proof_") && f.endsWith(".json"));
+      for (const file of files) {
+        const fullPath = path.join(proofsDir, file);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(fullPath, "utf8")) as {
+            mapId?: string | number;
+            slug?: string;
+          };
+          if (parsed.mapId !== undefined && parsed.mapId !== null) {
+            byKey.set(String(parsed.mapId).toLowerCase(), fullPath);
+          }
+          if (typeof parsed.slug === "string" && parsed.slug.trim()) {
+            byKey.set(parsed.slug.trim().toLowerCase(), fullPath);
+          }
+        } catch {
+          // Ignore malformed proof files
+        }
+      }
+      proofIndexCache = { mtimeMs: dirMtimeMs, byKey };
+    }
+    const direct = proofIndexCache.byKey.get(String(mapId).toLowerCase());
+    if (direct) return direct;
+    const resolved = getTacticalMapById(mapId);
+    if (!resolved) return null;
+    return (
+      proofIndexCache.byKey.get(String(resolved.mapId).toLowerCase()) ??
+      proofIndexCache.byKey.get(resolved.slug.toLowerCase()) ??
+      null
+    );
   }
 
   fastify.get<{ Params: { mapId: string } }>(
@@ -1080,10 +1168,15 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       }
       const proofPath = findProofFileForMap(mapId);
       if (!proofPath) {
-        return reply.code(404).send({ error: "No VOD calibration proof found for this map" });
+        // Return 200 { proof: null } so PointDrawerStudio does not log spurious 404 console errors
+        return { proof: null };
       }
-      const raw = JSON.parse(fs.readFileSync(proofPath, "utf8")) as Record<string, unknown>;
-      return { proof: raw };
+      try {
+        const raw = JSON.parse(fs.readFileSync(proofPath, "utf8")) as Record<string, unknown>;
+        return { proof: raw };
+      } catch {
+        return { proof: null };
+      }
     },
   );
 
@@ -1098,17 +1191,24 @@ export const mapsRoutes: FastifyPluginAsync<MapsRouteDeps> = async (fastify, opt
       if (!proofPath) {
         return reply.code(404).send({ error: "No VOD calibration proof found for this map" });
       }
-      const parsed = JSON.parse(fs.readFileSync(proofPath, "utf8")) as { slug?: string };
-      const slug = typeof parsed.slug === "string" ? parsed.slug.replace(/[^a-z0-9_-]/gi, "") : "";
+      let slug = "";
+      try {
+        const parsed = JSON.parse(fs.readFileSync(proofPath, "utf8")) as { slug?: string };
+        slug = typeof parsed.slug === "string" ? parsed.slug.replace(/[^a-z0-9_-]/gi, "") : "";
+      } catch {
+        return reply.code(404).send({ error: "Invalid proof file" });
+      }
       if (!slug) {
         return reply.code(404).send({ error: "Invalid proof slug" });
       }
-      const pngPath = path.join(proofsDir, `minimap_${slug}_clean.png`);
+      const pngPath = resolveSafeChildPath(proofsDir, `minimap_${slug}_clean.png`);
       if (!fs.existsSync(pngPath)) {
         return reply.code(404).send({ error: "Clean minimap proof PNG not found" });
       }
-      reply.type("image/png");
-      return fs.readFileSync(pngPath);
+      return reply
+        .header("Content-Type", "image/png")
+        .header("Cache-Control", "public, max-age=3600")
+        .send(fs.createReadStream(pngPath));
     },
   );
 };

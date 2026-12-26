@@ -46,6 +46,34 @@ export function parseAdbDevicesOutput(stdout: string): AdbDevice[] {
   return devices;
 }
 
+const SAFE_SERIAL_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const SAFE_PACKAGE_RE = /^[A-Za-z0-9._]{3,128}$/;
+
+function assertSafeSerial(serial?: string): void {
+  if (serial !== undefined && !SAFE_SERIAL_RE.test(serial)) {
+    throw new Error(`Invalid ADB serial: ${serial}`);
+  }
+}
+
+function assertSafePackage(packageName: string): void {
+  if (!SAFE_PACKAGE_RE.test(packageName) || packageName.includes("..")) {
+    throw new Error(`Invalid Android package name: ${packageName}`);
+  }
+}
+
+function assertSafeRemotePath(remotePath: string): void {
+  if (
+    !remotePath ||
+    !remotePath.startsWith("/sdcard/Android/data/") ||
+    remotePath.includes("\0") ||
+    remotePath.includes("\n") ||
+    remotePath.includes("\r") ||
+    remotePath.split("/").includes("..")
+  ) {
+    throw new Error("Invalid ADB replay path");
+  }
+}
+
 function quotePosixShellArg(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }
@@ -80,6 +108,8 @@ export class DefaultAdbRunner implements AdbRunner {
   }
 
   public async listReplayFiles(packageName: string, serial?: string): Promise<string[]> {
+    assertSafeSerial(serial);
+    assertSafePackage(packageName);
     const remoteDir = `/sdcard/Android/data/${packageName}/${REPLAY_SUBDIR}`;
     const prefix = serial ? ["-s", serial] : [];
     const out = (await this.runAdb(
@@ -102,6 +132,14 @@ export class DefaultAdbRunner implements AdbRunner {
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && l.endsWith(".bin") && !l.includes("No such file"))
       .map((entry) => (entry.startsWith("/") ? entry : `${remoteDir}/${entry}`))
+      .filter((entry) => {
+        try {
+          assertSafeRemotePath(entry);
+          return entry.startsWith(`${remoteDir}/`);
+        } catch {
+          return false;
+        }
+      })
       .sort((a, b) => path.posix.basename(b).localeCompare(path.posix.basename(a)));
   }
 
@@ -111,9 +149,12 @@ export class DefaultAdbRunner implements AdbRunner {
     maxBytes = 65_536,
     serial?: string,
   ): Promise<Uint8Array> {
+    assertSafeSerial(serial);
+    assertSafeRemotePath(remotePath);
     const prefix = serial ? ["-s", serial] : [];
+    const clampedBytes = Math.min(1024 * 1024, Math.max(1024, Math.floor(maxBytes)));
     const out = (await this.runAdb(
-      [...prefix, "exec-out", "head", "-c", String(Math.max(1024, Math.floor(maxBytes))), remotePath],
+      [...prefix, "exec-out", "head", "-c", String(clampedBytes), "--", quotePosixShellArg(remotePath)],
       "buffer",
     )) as Buffer;
     return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
@@ -121,9 +162,11 @@ export class DefaultAdbRunner implements AdbRunner {
 
   /** Strictly read-only stream pull via `exec-out cat` (never mutates device files). */
   public async pullReplayFile(remotePath: string, serial?: string): Promise<Uint8Array> {
+    assertSafeSerial(serial);
+    assertSafeRemotePath(remotePath);
     const prefix = serial ? ["-s", serial] : [];
     const out = (await this.runAdb(
-      [...prefix, "exec-out", "cat", remotePath],
+      [...prefix, "exec-out", "cat", "--", quotePosixShellArg(remotePath)],
       "buffer",
     )) as Buffer;
     return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
