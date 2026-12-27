@@ -258,7 +258,7 @@ export const AuthGatePage: React.FC = () => {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                    className="w-full min-h-[40px] h-10 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                   />
                   <button
                     type="button"
@@ -285,7 +285,7 @@ export const AuthGatePage: React.FC = () => {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your new password"
-                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                    className="w-full min-h-[40px] h-10 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                   />
                   <button
                     type="button"
@@ -310,7 +310,7 @@ export const AuthGatePage: React.FC = () => {
               <button
                 type="submit"
                 disabled={busy !== null}
-                className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                className="w-full min-h-[40px] h-10 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
               >
                 {busy === "password" ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -473,7 +473,7 @@ export const AuthGatePage: React.FC = () => {
                 ref={openBtnRef}
                 type="button"
                 onClick={() => openAuthModal("signin")}
-                className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/45 bg-prism/12 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/45 bg-prism/12 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 Sign in
@@ -520,14 +520,14 @@ export const AuthGatePage: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <a
                 href="#preview"
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] h-11 px-5 rounded-md bg-bone hover:bg-white text-canvas text-sm font-semibold transition-colors active:scale-[0.98]"
+                className="inline-flex items-center justify-center gap-2 min-h-[40px] h-10 px-5 rounded-md bg-bone hover:bg-white text-canvas text-sm font-semibold transition-colors active:scale-[0.98]"
               >
                 Watch live preview
                 <ArrowDown className="w-4 h-4" />
               </a>
               <a
                 href="#how-it-works"
-                className="inline-flex items-center justify-center min-h-[44px] h-11 px-4 rounded-md border border-white/12 bg-surface/80 text-sm font-medium text-[#d4d8df] hover:text-bone hover:border-white/25 transition-colors"
+                className="inline-flex items-center justify-center min-h-[40px] h-10 px-4 rounded-md border border-white/12 bg-surface/80 text-sm font-medium text-[#d4d8df] hover:text-bone hover:border-white/25 transition-colors"
               >
                 How it works
               </a>
@@ -646,7 +646,7 @@ export const AuthGatePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openAuthModal("signin")}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/40 bg-prism/10 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/40 bg-prism/10 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   Sign in to get started
@@ -713,7 +713,7 @@ export const AuthGatePage: React.FC = () => {
                   href={VOID_PORTFOLIO_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
                 >
                   <span>Portfolio</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -722,7 +722,7 @@ export const AuthGatePage: React.FC = () => {
                   href={VOID_GITHUB_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
                 >
                   <span>GitHub</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -803,7 +803,7 @@ export const AuthGatePage: React.FC = () => {
                         type="button"
                         disabled={busy !== null}
                         onClick={() => void handleOAuth("discord")}
-                        className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                        className="min-h-[40px] h-10 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                       >
                         {busy === "discord" ? (
                           <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
@@ -816,7 +816,7 @@ export const AuthGatePage: React.FC = () => {
                         type="button"
                         disabled={busy !== null}
                         onClick={() => void handleOAuth("google")}
-                        className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                        className="min-h-[40px] h-10 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                       >
                         {busy === "google" ? (
                           <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
@@ -866,7 +866,7 @@ export const AuthGatePage: React.FC = () => {
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         placeholder="Your in-game name"
-                        className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                        className="w-full min-h-[40px] h-10 rounded-md border border-white/12 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                       />
                     </div>
                   )}
@@ -887,7 +887,7 @@ export const AuthGatePage: React.FC = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@team.gg"
-                      className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                      className="w-full min-h-[40px] h-10 rounded-md border border-white/12 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                     />
                   </div>
 
@@ -922,7 +922,7 @@ export const AuthGatePage: React.FC = () => {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"}
-                          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                          className="w-full min-h-[40px] h-10 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                         />
                         <button
                           type="button"
@@ -971,7 +971,7 @@ export const AuthGatePage: React.FC = () => {
                           type="button"
                           disabled={busy !== null}
                           onClick={() => void handleResendConfirmation()}
-                          className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded border border-prism/40 bg-prism/10 hover:bg-prism/20 text-sm sm:text-xs font-medium text-prism-hi transition-colors disabled:opacity-50"
+                          className="min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-3 rounded border border-prism/40 bg-prism/10 hover:bg-prism/20 text-sm sm:text-xs font-medium text-prism-hi transition-colors disabled:opacity-50"
                         >
                           {busy === "resend" ? "Sending…" : "Resend confirmation email"}
                         </button>
@@ -982,7 +982,7 @@ export const AuthGatePage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={busy !== null}
-                    className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                    className="w-full min-h-[40px] h-10 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                   >
                     {busy === "email" || busy === "forgot" ? (
                       <Loader2 className="w-4 h-4 animate-spin" />

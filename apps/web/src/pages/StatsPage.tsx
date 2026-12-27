@@ -33,6 +33,11 @@ import {
   Target,
   X,
 } from "lucide-react";
+import {
+  ActiveFilterChips,
+  FloatingFilterButton,
+  MobileFilterSheet,
+} from "../components/MobileFilterSheet";
 import { PlayerAliasModal } from "../components/PlayerAliasModal";
 import { PlayerProfilePanel } from "../components/PlayerProfilePanel";
 import { ScrollPillStrip } from "../components/ScrollPillStrip";
@@ -83,7 +88,7 @@ import { PrismDatePicker } from "../components/PrismDatePicker";
 export type StatsSubTab = "overview" | "heatmaps" | "profile" | "utility" | "spawns" | "scouting";
 
 interface StatsFilterState {
-  roomType: "custom" | "ranked" | "all";
+  roomType: "custom";
   mapId: string;
   mode: string;
   opponent: string;
@@ -152,12 +157,6 @@ function formatScoutingConfidence(
   }
 }
 
-function formatRoomTypeLabel(roomType: StatsFilterState["roomType"]): string {
-  if (roomType === "custom") return "Custom Scrims";
-  if (roomType === "ranked") return "Ranked";
-  return "All Rooms";
-}
-
 export const StatsPage: React.FC = () => {
   const pushToast = usePrismToast();
   const { authEnabled, activeTeam, profile: authProfile } = useAuth();
@@ -169,13 +168,12 @@ export const StatsPage: React.FC = () => {
   const isDeveloper = !authEnabled || Boolean(authProfile?.isPlatformAdmin);
   const [subTab, setSubTab] = useState<StatsSubTab>("overview");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [showAllMapsMobile, setShowAllMapsMobile] = useState(false);
   const initialSavedFilters = useMemo<StatsFilterState>(() => {
     const saved = getLocalSnapshot<Partial<StatsFilterState>>("stats:appliedFilters");
-    const roomType =
-      saved?.roomType === "custom" || saved?.roomType === "ranked" || saved?.roomType === "all"
-        ? saved.roomType
-        : DEFAULT_STATS_FILTERS.roomType;
-    return { ...DEFAULT_STATS_FILTERS, ...saved, roomType };
+    // Scrims-only app: normalize any legacy saved "ranked"/"all" snapshot back to "custom"
+    return { ...DEFAULT_STATS_FILTERS, ...saved, roomType: "custom" };
   }, []);
   const [draftFilters, setDraftFilters] = useState<StatsFilterState>(initialSavedFilters);
   const [appliedFilters, setAppliedFilters] = useState<StatsFilterState>(initialSavedFilters);
@@ -542,7 +540,7 @@ export const StatsPage: React.FC = () => {
       const matchingReplayIds = replays
         .filter((r) => {
           if (!appliedFilters.includeTraining && r.mode === "training") return false;
-          if (appliedFilters.roomType !== "all" && (r.roomType ?? "custom") !== appliedFilters.roomType) {
+          if ((r.roomType ?? "custom") !== "custom") {
             return false;
           }
           if (rosterMembers) {
@@ -1161,7 +1159,7 @@ export const StatsPage: React.FC = () => {
       : null;
     return replays.filter((r) => {
       if (!appliedFilters.includeTraining && r.mode === "training") return false;
-      if (appliedFilters.roomType !== "all" && (r.roomType ?? "custom") !== appliedFilters.roomType) {
+      if ((r.roomType ?? "custom") !== "custom") {
         return false;
       }
       if (rosterMembers) {
@@ -1214,47 +1212,84 @@ export const StatsPage: React.FC = () => {
     return all.filter((z) => eqIds.has(z.mapId));
   }, [overview?.zoneBreakdown, appliedHeatmap.mapId]);
 
+  const removeFilterChip = useCallback(
+    (key: string) => {
+      const patch: Partial<StatsFilterState> = {};
+      if (key === "team") patch.teamTag = "";
+      else if (key === "map") patch.mapId = "";
+      else if (key === "mode") patch.mode = "";
+      else if (key === "scrim") patch.scrimId = "";
+      else if (key === "opponent") patch.opponent = "";
+      else if (key === "dates") {
+        patch.fromDate = "";
+        patch.toDate = "";
+      } else if (key === "bots") patch.includeBots = false;
+      setDraftFilters((prev) => ({ ...prev, ...patch }));
+      setAppliedFilters((prev) => {
+        const next = { ...prev, ...patch, roomType: "custom" as const };
+        setLocalSnapshot("stats:appliedFilters", next);
+        return next;
+      });
+    },
+    [],
+  );
+
   const activeFilterChips = useMemo(() => {
-    const chips: Array<{ key: string; label: string }> = [
-      { key: "roomType", label: formatRoomTypeLabel(appliedFilters.roomType) },
-    ];
+    const chips: Array<{ key: string; label: string; onRemove?: () => void }> = [];
     if (appliedFilters.teamTag) {
       if (appliedFilters.teamTag.startsWith("roster:")) {
         const rName = rosters.find((r) => r.id === appliedFilters.teamTag.slice("roster:".length))?.name;
-        chips.push({ key: "team", label: `Roster: ${rName ?? appliedFilters.teamTag}` });
+        chips.push({
+          key: "team",
+          label: `Roster: ${rName ?? appliedFilters.teamTag}`,
+          onRemove: () => removeFilterChip("team"),
+        });
       } else {
-        chips.push({ key: "team", label: `Team: ${appliedFilters.teamTag}` });
+        chips.push({
+          key: "team",
+          label: `Team: ${appliedFilters.teamTag}`,
+          onRemove: () => removeFilterChip("team"),
+        });
       }
     }
-    if (appliedFilters.mapId && subTab === "utility") {
+    if (appliedFilters.mapId && (subTab === "overview" || subTab === "utility")) {
       const mName =
         mapOptions.find((m) => String(m.mapId) === appliedFilters.mapId)?.mapName ??
         `Map #${appliedFilters.mapId}`;
-      chips.push({ key: "map", label: `Map: ${mName}` });
+      chips.push({ key: "map", label: mName, onRemove: () => removeFilterChip("map") });
     }
     if (subTab === "spawns") {
-      chips.push({ key: "mode", label: "Mode: Hardpoint" });
+      chips.push({ key: "mode", label: "Hardpoint" });
     } else if (appliedFilters.mode) {
-      chips.push({ key: "mode", label: `Mode: ${formatModeLabel(appliedFilters.mode as GameMode)}` });
+      chips.push({
+        key: "mode",
+        label: formatModeLabel(appliedFilters.mode as GameMode),
+        onRemove: () => removeFilterChip("mode"),
+      });
     }
     if (appliedFilters.scrimId) {
       const sName = scrims.find((s) => s.id === appliedFilters.scrimId)?.name ?? appliedFilters.scrimId;
-      chips.push({ key: "scrim", label: `Scrim: ${sName}` });
+      chips.push({ key: "scrim", label: sName, onRemove: () => removeFilterChip("scrim") });
     }
     if (appliedFilters.opponent.trim()) {
-      chips.push({ key: "opponent", label: `Opponent: ${appliedFilters.opponent.trim()}` });
+      chips.push({
+        key: "opponent",
+        label: `vs ${appliedFilters.opponent.trim()}`,
+        onRemove: () => removeFilterChip("opponent"),
+      });
     }
     if (appliedFilters.fromDate || appliedFilters.toDate) {
       chips.push({
         key: "dates",
-        label: `Dates: ${appliedFilters.fromDate || "…"} → ${appliedFilters.toDate || "…"}`,
+        label: `${appliedFilters.fromDate || "…"} → ${appliedFilters.toDate || "…"}`,
+        onRemove: () => removeFilterChip("dates"),
       });
     }
     if (appliedFilters.includeBots) {
-      chips.push({ key: "bots", label: "Including Bots" });
+      chips.push({ key: "bots", label: "Bots", onRemove: () => removeFilterChip("bots") });
     }
     return chips;
-  }, [appliedFilters, rosters, mapOptions, scrims, subTab]);
+  }, [appliedFilters, rosters, mapOptions, scrims, subTab, removeFilterChip]);
 
   const canEditPlayerUid = useCallback(
     (uid: string) =>
@@ -1369,8 +1404,7 @@ export const StatsPage: React.FC = () => {
 
   const handleCopyOverviewBrief = useCallback(async () => {
     if (!overview) return;
-    const parts: string[] = [];
-    if (appliedFilters.roomType !== "all") parts.push(appliedFilters.roomType === "custom" ? "Custom Scrims" : "Ranked");
+    const parts: string[] = ["Custom Scrims"];
     if (appliedFilters.mode) parts.push(formatModeLabel(appliedFilters.mode as GameMode));
     if (appliedFilters.opponent) parts.push(`vs ${appliedFilters.opponent}`);
     const ratingRankedPlayers = [...visiblePlayers].sort(
@@ -1456,13 +1490,157 @@ export const StatsPage: React.FC = () => {
     subTab === "heatmaps" ||
     (showCompactFilterSummary && filtersExpanded);
 
+  const removableActiveChips = activeFilterChips.filter((c) => Boolean(c.onRemove));
+
+  const renderFilterFields = (isMobileSheet: boolean) => (
+    <div
+      className={
+        isMobileSheet
+          ? "grid grid-cols-2 gap-2.5 text-xs"
+          : `order-2 sm:order-3 w-full grid ${filterGridColsClass} gap-2.5 sm:gap-2 text-xs`
+      }
+    >
+      <label className="block min-w-0 space-y-1">
+        <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Team</span>
+        <PrismSelect
+          aria-label="Filter by team"
+          value={draftFilters.teamTag}
+          onChange={(e) => setDraftFilters((prev) => ({ ...prev, teamTag: e.target.value }))}
+          className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+        >
+          <option value="">All Teams</option>
+          {(rosters ?? []).length > 0 && (
+            <optgroup label="Combined Rosters">
+              {rosters.map((r) => (
+                <option key={r.id} value={`roster:${r.id}`}>
+                  {r.name} ({r.memberIds.length})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {(teams ?? []).length > 0 && (
+            <optgroup label="Tags">
+              {teams.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </PrismSelect>
+      </label>
+
+      {showTopMapFilter && (
+        <label className="block min-w-0 space-y-1">
+          <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Map</span>
+          <PrismSelect
+            aria-label="Filter by map"
+            value={draftFilters.mapId}
+            onChange={(e) => setDraftFilters((prev) => ({ ...prev, mapId: e.target.value }))}
+            className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+          >
+            <option value="">All Maps</option>
+            {mapOptions.map((m) => (
+              <option key={m.mapId} value={m.mapId}>
+                {m.mapName}
+              </option>
+            ))}
+          </PrismSelect>
+        </label>
+      )}
+
+      {showTopModeFilter && (
+        <label className="block min-w-0 space-y-1">
+          <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Mode</span>
+          <PrismSelect
+            aria-label="Filter by mode"
+            value={draftFilters.mode}
+            onChange={(e) => setDraftFilters((prev) => ({ ...prev, mode: e.target.value }))}
+            className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+          >
+            <option value="">All Modes</option>
+            <option value="hardpoint">Hardpoint</option>
+            <option value="snd">Search &amp; Destroy</option>
+            <option value="control">Control</option>
+          </PrismSelect>
+        </label>
+      )}
+
+      <label
+        className={`block min-w-0 space-y-1 ${
+          !showTopMapFilter && showTopModeFilter ? "col-span-2 sm:col-span-1" : ""
+        }`}
+      >
+        <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Scrim</span>
+        <PrismSelect
+          aria-label="Filter by scrim"
+          value={draftFilters.scrimId}
+          onChange={(e) => setDraftFilters((prev) => ({ ...prev, scrimId: e.target.value }))}
+          className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+        >
+          <option value="">All Scrims</option>
+          {scrims.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </PrismSelect>
+      </label>
+
+      <label className="block min-w-0 space-y-1">
+        <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">From Date</span>
+        <PrismDatePicker
+          value={draftFilters.fromDate}
+          sheetTitle="From Date"
+          onChange={(e) => setDraftFilters((prev) => ({ ...prev, fromDate: e.target.value }))}
+          className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200 font-mono"
+        />
+      </label>
+
+      <label className="block min-w-0 space-y-1">
+        <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">To Date</span>
+        <PrismDatePicker
+          value={draftFilters.toDate}
+          sheetTitle="To Date"
+          onChange={(e) => setDraftFilters((prev) => ({ ...prev, toDate: e.target.value }))}
+          className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200 font-mono"
+        />
+      </label>
+
+      <label className={isMobileSheet ? "col-span-2 block min-w-0 space-y-1" : "block min-w-0 space-y-1"}>
+        <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Opponent</span>
+        <input
+          type="text"
+          placeholder="Team tag..."
+          value={draftFilters.opponent}
+          onChange={(e) => setDraftFilters((prev) => ({ ...prev, opponent: e.target.value }))}
+          className="w-full min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+        />
+      </label>
+
+      {isMobileSheet && (
+        <label className="col-span-2 h-[38px] inline-flex items-center justify-between gap-2 cursor-pointer text-sm text-slate-200 px-3 rounded-md border border-white/[0.08] bg-[#08090a] select-none">
+          <span>Include Bots</span>
+          <input
+            type="checkbox"
+            checked={draftFilters.includeBots}
+            onChange={(e) =>
+              setDraftFilters((prev) => ({ ...prev, includeBots: e.target.checked }))
+            }
+            className="w-4 h-4 accent-[#d4ff3b]"
+          />
+        </label>
+      )}
+    </div>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6 pb-14 md:pb-0">
       {/* Sub-navigation bar */}
-      <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-2 font-medium">
+      <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-1.5 sm:p-2 font-medium">
         <ScrollPillStrip
           className="min-w-0 flex-1"
-          listClassName="items-center gap-2"
+          listClassName="items-center gap-1.5 sm:gap-2"
           fadeColor="#101214"
           aria-label="Stats sections"
         >
@@ -1485,7 +1663,7 @@ export const StatsPage: React.FC = () => {
                   setLoadError(null);
                   setSubTab(id);
                 }}
-                className={`relative min-h-[44px] h-11 sm:min-h-0 sm:h-9 inline-flex items-center gap-1.5 px-3.5 sm:px-3 rounded-[6px] border text-sm sm:text-xs whitespace-nowrap transition-colors ${
+                className={`relative min-h-[38px] h-[38px] sm:min-h-0 sm:h-9 inline-flex items-center gap-1.5 px-3 rounded-[6px] border text-sm sm:text-xs whitespace-nowrap transition-colors ${
                   active
                     ? "border-transparent text-prism-soft"
                     : "bg-raised border-white/[0.08] text-ink-2 hover:text-bone hover:border-white/[0.16]"
@@ -1526,16 +1704,63 @@ export const StatsPage: React.FC = () => {
           staticCatalog={staticCatalog}
           teams={teams}
           rosters={rosters}
-          defaultRoomType={appliedFilters.roomType}
+          defaultRoomType="custom"
         />
       )}
 
+      {subTab !== "profile" && (
+        <>
+          <ActiveFilterChips
+            chips={removableActiveChips}
+            onClearAll={hasNonDefaultFilters ? handleClearAllFilters : undefined}
+          />
+          <FloatingFilterButton
+            onClick={() => setMobileFiltersOpen(true)}
+            activeCount={removableActiveChips.length}
+            dirty={isFiltersDirty}
+            label="Filters"
+          />
+          <MobileFilterSheet
+            open={mobileFiltersOpen}
+            onClose={() => setMobileFiltersOpen(false)}
+            title="Scrim Filters"
+            mode="apply"
+            applyLabel={isFiltersDirty ? "Apply Filters" : "Done"}
+            resetLabel="Reset"
+            onApply={() => {
+              handleApplyFilters();
+            }}
+            onReset={() => {
+              handleClearAllFilters();
+              setMobileFiltersOpen(false);
+            }}
+            canReset={hasNonDefaultFilters || isFiltersDirty}
+            dirty={isFiltersDirty}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.08]">
+              <span className="text-xs text-slate-400">Your roster identity</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFiltersOpen(false);
+                  setRosterModalOpen(true);
+                }}
+                className="h-[34px] px-3 rounded-md border border-prism/35 bg-prism/10 text-xs font-medium text-prism-hi hover:bg-prism/20 whitespace-nowrap"
+              >
+                {perspective.playerId || rosters.length > 0 ? "Edit IGN/Roster" : "Set My IGN"}
+              </button>
+            </div>
+            {renderFilterFields(true)}
+          </MobileFilterSheet>
+        </>
+      )}
+
       {showCompactFilterSummary && (
-        <div className="rounded-lg border border-white/[0.08] bg-[#101214] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="hidden md:flex rounded-lg border border-white/[0.08] bg-[#101214] px-4 py-2.5 flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200 mr-1">
               <Filter className="w-3.5 h-3.5 text-prism" />
-              Active Filters:
+              {activeFilterChips.length > 0 ? "Active Filters:" : "Custom Scrims · All Matches"}
             </span>
             {activeFilterChips.map((chip) => (
               <span
@@ -1551,14 +1776,14 @@ export const StatsPage: React.FC = () => {
               </span>
             )}
           </div>
-          <div className="w-full sm:w-auto flex items-center gap-2">
+          <div className="flex items-center gap-2">
             {hasNonDefaultFilters && (
               <button
                 type="button"
                 onClick={handleClearAllFilters}
-                className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
+                className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded border border-white/10 bg-[#08090a] text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
               >
-                <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                <X className="w-3 h-3" />
                 Clear filters
               </button>
             )}
@@ -1566,7 +1791,7 @@ export const StatsPage: React.FC = () => {
               type="button"
               onClick={() => setFiltersExpanded((v) => !v)}
               aria-expanded={filtersExpanded}
-              className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-prism/40 bg-prism/10 text-sm sm:text-xs text-prism-soft hover:bg-prism/20 font-medium whitespace-nowrap transition-colors"
+              className="h-8 inline-flex items-center justify-center gap-1.5 px-2.5 rounded border border-prism/40 bg-prism/10 text-xs text-prism-soft hover:bg-prism/20 font-medium whitespace-nowrap transition-colors"
             >
               {filtersExpanded ? (
                 <>
@@ -1584,295 +1809,114 @@ export const StatsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Filters Bar */}
+      {/* Desktop Inline Filters Bar */}
       {showFullFilterPanel && (
-        <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
-          <div className="order-1 w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
-            <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
-              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 whitespace-nowrap">
-                <Filter className="w-4 h-4 text-prism" />
-                Multi-Match Filters
-              </h2>
-              <button
-                type="button"
-                onClick={() => setRosterModalOpen(true)}
-                className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-prism/30 bg-prism/10 text-sm sm:text-xs font-medium text-prism-soft hover:text-prism-hi hover:bg-prism/15 whitespace-nowrap transition-colors"
-              >
-                {perspective.playerId || rosters.length > 0 ? "Edit IGN/Roster" : "Set My IGN"}
-              </button>
-            </div>
-            <div
-              role="group"
-              aria-label="Room type filter"
-              className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex rounded border border-white/[0.08] bg-[#08090a] p-0.5 text-sm sm:text-xs"
+        <div className="hidden md:flex rounded-lg border border-white/[0.08] bg-[#101214] p-4 flex-wrap items-center justify-between gap-3">
+          <div className="order-1 flex flex-wrap items-center gap-3">
+            <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 whitespace-nowrap">
+              <Filter className="w-4 h-4 text-prism" />
+              Multi-Match Filters
+            </h2>
+            <button
+              type="button"
+              onClick={() => setRosterModalOpen(true)}
+              className="h-8 inline-flex items-center justify-center px-2.5 rounded border border-prism/30 bg-prism/10 text-xs font-medium text-prism-soft hover:text-prism-hi hover:bg-prism/15 whitespace-nowrap transition-colors"
             >
-              {(
-                [
-                  {
-                    id: "custom",
-                    label: "Custom",
-                    desktopSuffix: " Scrims",
-                    count: overview?.roomCounts?.custom,
-                  },
-                  {
-                    id: "ranked",
-                    label: "Ranked",
-                    desktopSuffix: "",
-                    count: overview?.roomCounts?.ranked,
-                  },
-                  {
-                    id: "all",
-                    label: "All",
-                    desktopSuffix: "",
-                    count: overview?.roomCounts
-                      ? overview.roomCounts.custom +
-                        overview.roomCounts.ranked +
-                        (draftFilters.includeTraining ? overview.roomCounts.training : 0)
-                      : undefined,
-                  },
-                ] as const
-              ).map(({ id, label, desktopSuffix, count }) => {
-                const active = draftFilters.roomType === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setDraftFilters((prev) => ({ ...prev, roomType: id }))}
-                    className={`min-h-[44px] h-11 sm:min-h-0 sm:h-8 min-w-0 inline-flex items-center justify-center px-1 sm:px-2.5 rounded text-sm sm:text-xs font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? "bg-prism/20 text-prism-hi border border-prism/40"
-                        : "text-slate-400 hover:text-slate-200 border border-transparent"
-                    }`}
-                  >
-                    <span>
-                      {label}
-                      {desktopSuffix && <span className="hidden sm:inline">{desktopSuffix}</span>}
-                    </span>
-                    {count !== undefined && (
-                      <span className="ml-0.5 sm:ml-1 tabular-nums opacity-80">· {count}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+              {perspective.playerId || rosters.length > 0 ? "Edit IGN/Roster" : "Set My IGN"}
+            </button>
           </div>
 
-          <div className="order-3 sm:order-2 w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-2.5 text-sm sm:text-xs pt-2 sm:pt-0 border-t border-white/[0.06] sm:border-t-0">
-            {(isFiltersDirty || hasNonDefaultFilters) && (
-              <div className="order-1 sm:order-2 w-full sm:w-auto flex items-center gap-2">
-                {isFiltersDirty && (
-                  <span className="px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200 font-medium whitespace-nowrap">
-                    Pending changes
-                  </span>
-                )}
-                {isFiltersDirty && (
-                  <button
-                    type="button"
-                    onClick={handleDiscardFilterChanges}
-                    className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
-                  >
-                    Discard changes
-                  </button>
-                )}
-                {!isFiltersDirty && hasNonDefaultFilters && (
-                  <button
-                    type="button"
-                    onClick={handleClearAllFilters}
-                    className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
+          <div className="order-2 flex flex-wrap items-center gap-2.5 text-xs">
+            {isFiltersDirty && (
+              <>
+                <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-[11px] text-amber-200 font-medium whitespace-nowrap">
+                  Pending changes
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDiscardFilterChanges}
+                  className="h-8 inline-flex items-center justify-center px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
+                >
+                  Discard changes
+                </button>
+              </>
             )}
-            <div className="order-2 sm:contents grid grid-cols-2 gap-2 w-full">
-              <label className="sm:order-1 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center sm:justify-start gap-2 sm:gap-1.5 cursor-pointer text-sm sm:text-xs text-slate-200 px-3 sm:px-1 rounded border border-white/[0.08] sm:border-transparent bg-[#08090a] sm:bg-transparent select-none whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={draftFilters.includeBots}
-                  onChange={(e) =>
-                    setDraftFilters((prev) => ({ ...prev, includeBots: e.target.checked }))
-                  }
-                  className="w-4 h-4 sm:w-3.5 sm:h-3.5 accent-[#d4ff3b]"
-                />
-                Include Bots
-              </label>
+            {!isFiltersDirty && hasNonDefaultFilters && (
               <button
                 type="button"
-                onClick={handleApplyFilters}
-                className={`sm:order-3 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 sm:gap-1 px-3 rounded text-sm sm:text-xs font-semibold whitespace-nowrap transition-colors ${
-                  isFiltersDirty
-                    ? "bg-prism text-prism-ink hover:bg-prism-soft"
-                    : "border border-white/[0.08] bg-[#171a1f] text-slate-300 hover:text-white"
-                }`}
+                onClick={handleClearAllFilters}
+                className="h-8 inline-flex items-center justify-center px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {isFiltersDirty ? "Apply Filters" : "Apply"}
+                Clear filters
               </button>
-            </div>
-          </div>
-
-          <div className={`order-2 sm:order-3 w-full grid ${filterGridColsClass} gap-2.5 sm:gap-2 text-xs`}>
-            <label className="order-1 sm:order-none block min-w-0 space-y-1">
-              <span className="h-6 flex items-center text-slate-400">Team</span>
-              <PrismSelect
-                aria-label="Filter by team"
-                value={draftFilters.teamTag}
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, teamTag: e.target.value }))}
-                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
-              >
-                <option value="">All Teams</option>
-                {(rosters ?? []).length > 0 && (
-                  <optgroup label="Combined Rosters">
-                    {rosters.map((r) => (
-                      <option key={r.id} value={`roster:${r.id}`}>
-                        {r.name} ({r.memberIds.length})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {(teams ?? []).length > 0 && (
-                  <optgroup label="Tags">
-                    {teams.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </PrismSelect>
+            )}
+            <label className="h-8 inline-flex items-center gap-1.5 cursor-pointer text-xs text-slate-200 px-1 select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={draftFilters.includeBots}
+                onChange={(e) =>
+                  setDraftFilters((prev) => ({ ...prev, includeBots: e.target.checked }))
+                }
+                className="w-3.5 h-3.5 accent-[#d4ff3b]"
+              />
+              Include Bots
             </label>
-
-            {showTopMapFilter && (
-              <label className="order-2 sm:order-none block min-w-0 space-y-1">
-                <span className="h-6 flex items-center text-slate-400">Map</span>
-                <PrismSelect
-                  aria-label="Filter by map"
-                  value={draftFilters.mapId}
-                  onChange={(e) => setDraftFilters((prev) => ({ ...prev, mapId: e.target.value }))}
-                  className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
-                >
-                  <option value="">All Maps</option>
-                  {mapOptions.map((m) => (
-                    <option key={m.mapId} value={m.mapId}>
-                      {m.mapName}
-                    </option>
-                  ))}
-                </PrismSelect>
-              </label>
-            )}
-
-            {showTopModeFilter && (
-              <label className="order-3 sm:order-none block min-w-0 space-y-1">
-                <span className="h-6 flex items-center text-slate-400">Mode</span>
-                <PrismSelect
-                  aria-label="Filter by mode"
-                  value={draftFilters.mode}
-                  onChange={(e) => setDraftFilters((prev) => ({ ...prev, mode: e.target.value }))}
-                  className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
-                >
-                  <option value="">All Modes</option>
-                  <option value="hardpoint">Hardpoint</option>
-                  <option value="snd">Search &amp; Destroy</option>
-                  <option value="control">Control</option>
-                </PrismSelect>
-              </label>
-            )}
-
-            <label
-              className={`order-4 sm:order-none block min-w-0 space-y-1 ${
-                !showTopMapFilter && showTopModeFilter ? "col-span-2 sm:col-span-1" : ""
+            <button
+              type="button"
+              onClick={handleApplyFilters}
+              className={`h-8 inline-flex items-center justify-center gap-1 px-3 rounded text-xs font-semibold whitespace-nowrap transition-colors ${
+                isFiltersDirty
+                  ? "bg-prism text-prism-ink hover:bg-prism-soft"
+                  : "border border-white/[0.08] bg-[#171a1f] text-slate-300 hover:text-white"
               }`}
             >
-              <span className="h-6 flex items-center text-slate-400">Scrim</span>
-              <PrismSelect
-                aria-label="Filter by scrim"
-                value={draftFilters.scrimId}
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, scrimId: e.target.value }))}
-                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
-              >
-                <option value="">All Scrims</option>
-                {scrims.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </PrismSelect>
-            </label>
-
-            <label className="order-7 col-span-2 sm:col-span-1 sm:order-none block min-w-0 space-y-1">
-              <span className="h-6 flex items-center text-slate-400">Opponent</span>
-              <input
-                type="text"
-                placeholder="Team tag..."
-                value={draftFilters.opponent}
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, opponent: e.target.value }))}
-                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
-              />
-            </label>
-
-            <label className="order-5 sm:order-none block min-w-0 space-y-1">
-              <span className="h-6 flex items-center text-slate-400">From Date</span>
-              <PrismDatePicker
-                value={draftFilters.fromDate}
-                sheetTitle="From Date"
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, fromDate: e.target.value }))}
-                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
-              />
-            </label>
-
-            <label className="order-6 sm:order-none block min-w-0 space-y-1">
-              <span className="h-6 flex items-center text-slate-400">To Date</span>
-              <PrismDatePicker
-                value={draftFilters.toDate}
-                sheetTitle="To Date"
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, toDate: e.target.value }))}
-                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
-              />
-            </label>
+              <RefreshCw className="w-3.5 h-3.5" />
+              {isFiltersDirty ? "Apply Filters" : "Apply"}
+            </button>
           </div>
+
+          {renderFilterFields(false)}
         </div>
       )}
 
       {subTab === "overview" && (
       <>
       {/* KPI Summary & Mode/Map Breakdowns */}
-      <div className={`grid grid-cols-1 lg:grid-cols-12 gap-4 transition-opacity ${overview && loadingOverview ? "opacity-60" : ""}`}>
+      <div className={`grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 transition-opacity ${overview && loadingOverview ? "opacity-60" : ""}`}>
         {!overview && loadingOverview ? (
           <>
-            <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <SkeletonBlock className="h-24 w-full" />
-              <SkeletonBlock className="h-24 w-full" />
-              <SkeletonBlock className="h-24 w-full" />
+            <div className="lg:col-span-4 grid grid-cols-3 gap-2 sm:gap-3">
+              <SkeletonBlock className="h-[74px] sm:h-24 w-full" />
+              <SkeletonBlock className="h-[74px] sm:h-24 w-full" />
+              <SkeletonBlock className="h-[74px] sm:h-24 w-full" />
             </div>
             <SkeletonBlock className="lg:col-span-4 h-24 w-full" />
             <SkeletonBlock className="lg:col-span-4 h-24 w-full" />
           </>
         ) : (
           <>
-        <div className="lg:col-span-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4">
-            <div className="text-xs text-[#a0a6b2]">Matches</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-[#f4f5f7] mt-1">
+        <div className="lg:col-span-4 grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-2.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs text-[#a0a6b2]">Matches</div>
+            <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-[#f4f5f7] mt-0.5 sm:mt-1 leading-tight">
               {overview?.matchCount ?? 0}
             </div>
           </div>
-          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4">
-            <div className="text-xs text-[#a0a6b2]">Win rate</div>
-            <div className="text-2xl font-bold font-mono tabular-nums text-prism mt-1">
+          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-2.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs text-[#a0a6b2]">Win rate</div>
+            <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-prism mt-0.5 sm:mt-1 leading-tight">
               {(overview?.winRate ?? 0).toFixed(1)}%
             </div>
           </div>
-          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4">
-            <div className="text-xs text-[#a0a6b2]">W – L – D</div>
-            <div className="text-base font-bold font-mono tabular-nums whitespace-nowrap text-[#f4f5f7] mt-2">
+          <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-2.5 sm:p-4 min-w-0">
+            <div className="text-[11px] sm:text-xs text-[#a0a6b2]">W – L – D</div>
+            <div className="text-sm sm:text-base font-bold font-mono tabular-nums whitespace-nowrap text-[#f4f5f7] mt-1 sm:mt-2 leading-tight">
               {overview?.wins ?? 0}–{overview?.losses ?? 0}–{overview?.draws ?? 0}
             </div>
           </div>
         </div>
 
-        <div className="lg:col-span-4 rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-2">
+        <div className="lg:col-span-4 rounded-lg border border-white/[0.08] bg-[#101214] p-3 sm:p-4 space-y-1.5 sm:space-y-2">
           <div className="text-xs font-semibold text-[#f4f5f7] flex items-center gap-1.5">
             <BarChart3 className="w-3.5 h-3.5 text-prism" />
             Mode breakdown
@@ -1880,7 +1924,7 @@ export const StatsPage: React.FC = () => {
           {(overview?.modeBreakdown ?? []).length === 0 ? (
             <div className="text-xs text-[#6c7382]">No matches in filter</div>
           ) : (
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-1 sm:space-y-1.5 text-xs">
               {overview!.modeBreakdown.map((m) => {
                 const ext = m as typeof m & { losses?: number; draws?: number };
                 const draws =
@@ -1905,16 +1949,29 @@ export const StatsPage: React.FC = () => {
           )}
         </div>
 
-        <div className="lg:col-span-4 rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-2">
-          <div className="text-xs font-semibold text-[#f4f5f7] flex items-center gap-1.5">
-            <BarChart3 className="w-3.5 h-3.5 text-amber-400" />
-            Map breakdown
+        <div className="lg:col-span-4 rounded-lg border border-white/[0.08] bg-[#101214] p-3 sm:p-4 space-y-1.5 sm:space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-[#f4f5f7] flex items-center gap-1.5">
+              <BarChart3 className="w-3.5 h-3.5 text-amber-400" />
+              Map breakdown
+            </div>
+            {(overview?.mapBreakdown ?? []).length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllMapsMobile((v) => !v)}
+                className="sm:hidden text-[11px] font-medium text-prism hover:text-prism-soft whitespace-nowrap"
+              >
+                {showAllMapsMobile
+                  ? "Show less"
+                  : `Show all (${overview!.mapBreakdown.length})`}
+              </button>
+            )}
           </div>
           {(overview?.mapBreakdown ?? []).length === 0 ? (
             <div className="text-xs text-[#6c7382]">No maps in filter</div>
           ) : (
-            <div className="space-y-1.5 text-xs">
-              {overview!.mapBreakdown.map((m) => {
+            <div className="space-y-1 sm:space-y-1.5 text-xs">
+              {overview!.mapBreakdown.map((m, idx) => {
                 const ext = m as typeof m & { losses?: number; draws?: number };
                 const draws =
                   typeof ext.draws === "number"
@@ -1925,8 +1982,12 @@ export const StatsPage: React.FC = () => {
                     ? ext.losses
                     : Math.max(0, m.matches - m.wins - draws);
                 const record = draws > 0 ? `${m.wins}–${losses}–${draws}` : `${m.wins}–${losses}`;
+                const hideOnMobile = !showAllMapsMobile && idx >= 5;
                 return (
-                  <div key={m.mapId} className="flex items-center justify-between font-mono tabular-nums">
+                  <div
+                    key={m.mapId}
+                    className={`${hideOnMobile ? "hidden sm:flex" : "flex"} items-center justify-between font-mono tabular-nums`}
+                  >
                     <span className="text-[#f4f5f7] truncate max-w-[160px]">{m.mapName}</span>
                     <span className="text-[#a0a6b2]">
                       {record} ({m.winRate.toFixed(1)}%)
@@ -1963,7 +2024,7 @@ export const StatsPage: React.FC = () => {
                 onChange={(e) => setPlayerSearch(e.target.value)}
                 placeholder="Search player or UID..."
                 aria-label="Search player stats"
-                className="w-full sm:w-48 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2.5 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                className="w-full sm:w-48 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
               />
             </div>
             {rosterPlayerIdSet.size > 0 && (
@@ -1971,7 +2032,7 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRosterOnly(false)}
-                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  className={`min-h-[38px] h-[38px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                     !rosterOnly ? "bg-white/10 text-[#f4f5f7]" : "text-[#6c7382] hover:text-[#f4f5f7]"
                   }`}
                 >
@@ -1980,7 +2041,7 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRosterOnly(true)}
-                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  className={`min-h-[38px] h-[38px] sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                     rosterOnly ? "bg-prism/20 text-prism-soft" : "text-[#6c7382] hover:text-[#f4f5f7]"
                   }`}
                 >
@@ -1992,7 +2053,7 @@ export const StatsPage: React.FC = () => {
               type="button"
               onClick={handleCopyOverviewBrief}
               disabled={!overview || overview.players.length === 0}
-              className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap transition-colors"
+              className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap transition-colors"
               title="Copy formatted stats summary for Discord"
             >
               {copiedBrief ? (
@@ -2019,7 +2080,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setPlayerSort((prev) => ({ key: e.target.value as PlayerSortKey, dir: prev.dir }))
               }
-              className="flex-1 min-w-0 min-h-[44px] h-11 rounded border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-[#f4f5f7]"
+              className="flex-1 min-w-0 min-h-[38px] h-[38px] rounded border border-white/10 bg-[#101214] px-3 text-sm sm:text-xs text-[#f4f5f7]"
             >
               <option value="rating">Sort: Rating</option>
               <option value="matches">Sort: Matches</option>
@@ -2038,7 +2099,7 @@ export const StatsPage: React.FC = () => {
               onClick={() =>
                 setPlayerSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
               }
-              className="min-h-[44px] h-11 min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
+              className="min-h-[38px] h-[38px] min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
             >
               {playerSort.dir === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
               {playerSort.dir === "desc" ? "Desc" : "Asc"}
@@ -2092,7 +2153,7 @@ export const StatsPage: React.FC = () => {
                               })
                             }
                             aria-label={`Edit IGN for ${p.ign}`}
-                            className="min-h-[44px] h-11 w-11 min-w-[44px] sm:min-h-0 sm:h-auto sm:w-auto sm:min-w-0 inline-flex items-center justify-center rounded text-sm sm:text-xs text-[#6c7382] hover:text-prism-soft"
+                            className="min-h-[38px] h-[38px] w-11 min-w-[44px] sm:min-h-0 sm:h-auto sm:w-auto sm:min-w-0 inline-flex items-center justify-center rounded text-sm sm:text-xs text-[#6c7382] hover:text-prism-soft"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -2279,7 +2340,7 @@ export const StatsPage: React.FC = () => {
                               }
                               aria-label={`Edit IGN for ${p.ign}`}
                               title="Edit player display IGN"
-                              className="min-h-[44px] h-11 min-w-[44px] sm:min-h-0 sm:h-auto sm:min-w-0 inline-flex items-center justify-center opacity-70 group-hover:opacity-100 p-1 rounded text-[#6c7382] hover:text-prism-soft transition-opacity"
+                              className="min-h-[38px] h-[38px] min-w-[44px] sm:min-h-0 sm:h-auto sm:min-w-0 inline-flex items-center justify-center opacity-70 group-hover:opacity-100 p-1 rounded text-[#6c7382] hover:text-prism-soft transition-opacity"
                             >
                               <Pencil className="w-3 h-3" />
                             </button>
@@ -2397,7 +2458,7 @@ export const StatsPage: React.FC = () => {
                 setRenameMapInput("");
                 setDraftHeatmap((prev) => ({ ...prev, mapId: e.target.value }));
               }}
-              className="order-1 sm:order-none w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+              className="order-1 sm:order-none w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
             >
               {mapOptions.map((m) => (
                 <option key={m.mapId} value={m.mapId}>
@@ -2415,7 +2476,7 @@ export const StatsPage: React.FC = () => {
                     placeholder="Name this map..."
                     value={renameMapInput}
                     onChange={(e) => setRenameMapInput(e.target.value)}
-                    className="flex-1 min-w-0 sm:flex-none sm:w-32 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.1] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+                    className="flex-1 min-w-0 sm:flex-none sm:w-32 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.1] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
                   />
                   <button
                     type="button"
@@ -2437,7 +2498,7 @@ export const StatsPage: React.FC = () => {
                         setSavingMapName(false);
                       }
                     }}
-                    className="shrink-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism/20 text-prism-hi border border-prism/40 hover:bg-prism/30 disabled:opacity-40 text-sm sm:text-xs whitespace-nowrap"
+                    className="shrink-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism/20 text-prism-hi border border-prism/40 hover:bg-prism/30 disabled:opacity-40 text-sm sm:text-xs whitespace-nowrap"
                   >
                     Save Name
                   </button>
@@ -2450,7 +2511,7 @@ export const StatsPage: React.FC = () => {
                   key={k}
                   type="button"
                   onClick={() => setDraftHeatmap((prev) => ({ ...prev, kind: k }))}
-                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-2 sm:px-2.5 rounded text-sm sm:text-xs capitalize whitespace-nowrap ${
+                  className={`min-h-[38px] h-[38px] sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-2 sm:px-2.5 rounded text-sm sm:text-xs capitalize whitespace-nowrap ${
                     draftHeatmap.kind === k
                       ? "bg-prism/20 text-prism-soft font-semibold"
                       : "text-slate-400 hover:text-slate-200"
@@ -2467,7 +2528,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setDraftHeatmap((prev) => ({ ...prev, team: e.target.value as "" | "0" | "1" }))
               }
-              className="order-2 sm:order-none w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+              className="order-2 sm:order-none w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
             >
               <option value="">All Teams</option>
               <option value="0">Us (Lime)</option>
@@ -2501,7 +2562,7 @@ export const StatsPage: React.FC = () => {
                   setAppliedHeatmap(draftHeatmap);
                 }
               }}
-              className="order-6 col-span-2 sm:col-span-1 sm:order-none w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
+              className="order-6 col-span-2 sm:col-span-1 sm:order-none w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
             >
               {loadingHeatmap ? "Computing..." : "Update Heatmap"}
             </button>
@@ -2690,7 +2751,7 @@ export const StatsPage: React.FC = () => {
                               role="tab"
                               aria-selected={active}
                               onClick={() => setUtilityLoadoutTab(tab.id)}
-                              className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-3 sm:px-2 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
+                              className={`min-h-[38px] h-[38px] sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-3 sm:px-2 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                                 active
                                   ? "bg-prism/20 text-prism-soft"
                                   : "text-[#6c7382] hover:text-[#f4f5f7]"
@@ -2709,7 +2770,7 @@ export const StatsPage: React.FC = () => {
                           No {current.heading.toLowerCase()} data for the active filters.
                         </div>
                         <div className="text-[11px] text-[#6c7382]">
-                          Try switching Room Type to All, clearing date/scrim filters, or uploading replays with loadout telemetry.
+                          Try clearing date or scrim filters, or uploading replays with loadout telemetry.
                         </div>
                       </div>
                     ) : (
@@ -2746,7 +2807,7 @@ export const StatsPage: React.FC = () => {
                     onChange={(e) => setUtilSearch(e.target.value)}
                     placeholder="Search player..."
                     aria-label="Search utility specialists"
-                    className="w-full sm:w-40 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                    className="w-full sm:w-40 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
                   />
                 </div>
               </div>
@@ -2760,7 +2821,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setUtilSort((prev) => ({ key: e.target.value as UtilSortKey, dir: prev.dir }))
               }
-              className="flex-1 min-w-0 min-h-[44px] h-11 rounded border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-[#f4f5f7]"
+              className="flex-1 min-w-0 min-h-[38px] h-[38px] rounded border border-white/10 bg-[#101214] px-3 text-sm sm:text-xs text-[#f4f5f7]"
             >
               <option value="pressurePct">Sort: Eff %</option>
               <option value="throws">Sort: Throws</option>
@@ -2775,7 +2836,7 @@ export const StatsPage: React.FC = () => {
               onClick={() =>
                 setUtilSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
               }
-              className="min-h-[44px] h-11 min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
+              className="min-h-[38px] h-[38px] min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
             >
               {utilSort.dir === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
               {utilSort.dir === "desc" ? "Desc" : "Asc"}
@@ -2792,7 +2853,7 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setUtilSearch("")}
-                  className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-200 hover:text-white"
+                  className="min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-200 hover:text-white"
                 >
                   Clear search
                 </button>
@@ -2938,7 +2999,7 @@ export const StatsPage: React.FC = () => {
                 aria-label="Spawn map"
                 value={draftSpawn.mapId}
                 onChange={(e) => setDraftSpawn((prev) => ({ ...prev, mapId: e.target.value }))}
-                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
               >
                 {mapOptions.map((m) => (
                   <option key={m.mapId} value={m.mapId}>
@@ -2950,7 +3011,7 @@ export const StatsPage: React.FC = () => {
                 aria-label="Spawn hill filter"
                 value={draftSpawn.hillFilter}
                 onChange={(e) => setDraftSpawn((prev) => ({ ...prev, hillFilter: e.target.value }))}
-                className="w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+                className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
               >
                 <option value="">All Hills</option>
                 {(spawnAnalysis?.availableHills ?? [1, 2, 3, 4]).map((h) => (
@@ -2965,7 +3026,7 @@ export const StatsPage: React.FC = () => {
                 onChange={(e) =>
                   setDraftSpawn((prev) => ({ ...prev, timing: e.target.value as SpawnTimingBucket }))
                 }
-                className="w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+                className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
               >
                 <option value="all">Full Hill</option>
                 <option value="first_15s">First 15s</option>
@@ -2998,7 +3059,7 @@ export const StatsPage: React.FC = () => {
                     setAppliedSpawn(draftSpawn);
                   }
                 }}
-                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
               >
                 Apply Spawns
               </button>
@@ -3072,7 +3133,7 @@ export const StatsPage: React.FC = () => {
               aria-label="Select opponent squad"
               value={activeOpponent?.opponentKey ?? ""}
               onChange={(e) => setSelectedOpponentKey(e.target.value)}
-              className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2.5 text-base sm:text-xs text-slate-200"
+              className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2.5 text-sm sm:text-xs text-slate-200"
             >
               {(scouting?.opponents ?? []).map((o) => (
                 <option key={o.opponentKey} value={o.opponentKey}>
@@ -3145,7 +3206,7 @@ export const StatsPage: React.FC = () => {
                       aria-label="Scouting route map"
                       value={effectiveScoutMapId}
                       onChange={(e) => setScoutMapId(e.target.value)}
-                      className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2 text-base sm:text-xs text-slate-200"
+                      className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2 text-sm sm:text-xs text-slate-200"
                     >
                       {scoutMapOptions.map((m) => (
                         <option key={m.mapId} value={m.mapId}>
@@ -3193,7 +3254,7 @@ export const StatsPage: React.FC = () => {
                         onChange={(e) => setScoutSearch(e.target.value)}
                         placeholder="Search player or weapon..."
                         aria-label="Search standout enemy players"
-                        className="w-full sm:w-44 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                        className="w-full sm:w-44 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
                       />
                     </div>
                     <PrismSelect
@@ -3205,7 +3266,7 @@ export const StatsPage: React.FC = () => {
                           dir: prev.dir,
                         }))
                       }
-                      className="flex-1 min-w-0 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/10 bg-[#08090a] px-3 sm:px-2 text-base sm:text-xs text-[#f4f5f7]"
+                      className="flex-1 min-w-0 sm:flex-none min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/10 bg-[#08090a] px-3 sm:px-2 text-sm sm:text-xs text-[#f4f5f7]"
                     >
                       <option value="avgRating">Sort: Rating</option>
                       <option value="matches">Sort: Matches</option>
@@ -3223,7 +3284,7 @@ export const StatsPage: React.FC = () => {
                       }
                       aria-label={scoutSort.dir === "desc" ? "Sort ascending" : "Sort descending"}
                       title={scoutSort.dir === "desc" ? "Highest first (click for lowest)" : "Lowest first (click for highest)"}
-                      className="min-h-[44px] h-11 min-w-[84px] shrink-0 sm:min-h-0 sm:h-8 sm:min-w-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7]"
+                      className="min-h-[38px] h-[38px] min-w-[84px] shrink-0 sm:min-h-0 sm:h-8 sm:min-w-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7]"
                     >
                       {scoutSort.dir === "desc" ? (
                         <ArrowDown className="w-3.5 h-3.5" />
@@ -3250,7 +3311,7 @@ export const StatsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setScoutSearch("")}
-                        className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#171a1f] text-sm sm:text-xs text-slate-200 hover:text-white"
+                        className="min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#171a1f] text-sm sm:text-xs text-slate-200 hover:text-white"
                       >
                         <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                         Clear search

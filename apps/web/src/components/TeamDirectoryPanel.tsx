@@ -307,7 +307,7 @@ export const TeamDirectoryPanel: React.FC<TeamDirectoryPanelProps> = ({
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
           placeholder="Search team name"
-          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-9 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+          className="w-full min-h-[38px] h-[38px] rounded-md border border-white/12 bg-[#08090a] pl-9 pr-12 text-sm sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
         />
         {searchInput && (
           <button

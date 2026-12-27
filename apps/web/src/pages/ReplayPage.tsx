@@ -1350,7 +1350,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("replay")}
-              className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
                 viewMode === "replay"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
@@ -1362,7 +1362,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             <button
               type="button"
               onClick={() => setViewMode("analysis")}
-              className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
+              className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
                 viewMode === "analysis"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
@@ -1382,7 +1382,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                   aria-label="Ghost comparison match"
                   value={ghostReplayId}
                   onChange={(e) => void handleSelectGhost(e.target.value)}
-                  className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200 sm:max-w-[180px]"
+                  className="w-full min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-sm sm:text-xs text-slate-200 sm:max-w-[180px]"
                 >
                   <option value="">Ghost: None</option>
                   {compatibleComparisonReplays.map((r) => (
@@ -1396,7 +1396,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 type="button"
                 data-testid="toggle-inspector-drawer"
                 onClick={() => setInspectorOpen((o) => !o)}
-                className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md border px-3 text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md border px-3 text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
                   inspectorOpen
                     ? "border-prism/60 bg-prism/15 text-prism-hi"
                     : "border-white/10 bg-[#08090a] text-slate-200 hover:border-white/25"
@@ -2520,7 +2520,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         );
                       }
                     }}
-                    className="col-span-2 sm:col-span-1 min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50 font-medium"
+                    className="col-span-2 sm:col-span-1 min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50 font-medium"
                   >
                     <Download className="w-3.5 h-3.5 text-prism" />
                     Export Markdown
@@ -2540,7 +2540,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "pdf",
                       )
                     }
-                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 font-medium whitespace-nowrap"
+                    className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 1-page A4 summary PDF"
                   >
                     <Printer className="w-3.5 h-3.5 text-prism-soft" />
@@ -2561,7 +2561,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "pdf",
                       )
                     }
-                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/40 disabled:opacity-40 font-medium whitespace-nowrap"
+                    className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/40 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark full match debrief PDF"
                   >
                     <Printer className="w-3.5 h-3.5 text-prism" />
@@ -2582,7 +2582,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "png",
                       )
                     }
-                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 disabled:opacity-40 font-medium whitespace-nowrap"
+                    className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 2x retina 1-page summary PNG"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-sky-300" />
@@ -2603,7 +2603,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "png",
                       )
                     }
-                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-sky-500/40 disabled:opacity-40 font-medium whitespace-nowrap"
+                    className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-sky-500/40 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 2x retina full match report PNG"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-sky-400" />

@@ -385,7 +385,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
             type="button"
             onClick={() => setErrorMsg(null)}
             aria-label="Dismiss error message"
-            className="inline-flex items-center justify-center shrink-0 text-rose-300/80 hover:text-rose-100 text-sm sm:text-[11px] min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
+            className="inline-flex items-center justify-center shrink-0 text-rose-300/80 hover:text-rose-100 text-sm sm:text-[11px] min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
           >
             Dismiss
           </button>
@@ -399,7 +399,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
             type="button"
             onClick={() => setStatusMsg(null)}
             aria-label="Dismiss status message"
-            className="inline-flex items-center justify-center shrink-0 text-prism-soft hover:text-prism-hi text-sm sm:text-[11px] min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
+            className="inline-flex items-center justify-center shrink-0 text-prism-soft hover:text-prism-hi text-sm sm:text-[11px] min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
           >
             Dismiss
           </button>
@@ -426,7 +426,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
             type="button"
             disabled={!authEnabled || savingToggle}
             onClick={() => void handleToggleArchive()}
-            className={`w-full sm:w-auto inline-flex items-center justify-center px-3 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border text-sm sm:text-xs font-medium transition-colors disabled:opacity-50 ${
+            className={`w-full sm:w-auto inline-flex items-center justify-center px-3 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border text-sm sm:text-xs font-medium transition-colors disabled:opacity-50 ${
               retainRawBin
                 ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
                 : "border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
@@ -452,7 +452,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
             <button
               type="button"
               onClick={onOpenPointStudio}
-              className="w-full sm:w-auto inline-flex items-center justify-center px-3 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-prism/40 bg-prism/15 hover:bg-prism/25 text-prism-hi text-sm sm:text-xs font-medium"
+              className="w-full sm:w-auto inline-flex items-center justify-center px-3 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-prism/40 bg-prism/15 hover:bg-prism/25 text-prism-hi text-sm sm:text-xs font-medium"
             >
               Open Point &amp; Site Studio
             </button>
@@ -480,12 +480,12 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
               onChange={(e) => setNewName(e.target.value)}
               placeholder="New team name (e.g. Alpha Squad)"
               aria-label="New team name"
-              className="sm:col-span-2 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 focus:outline-none focus:border-prism/60"
+              className="sm:col-span-2 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-100 focus:outline-none focus:border-prism/60"
             />
             <button
               type="submit"
               disabled={creatingTeam}
-              className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              className="min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
             >
               {creatingTeam ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Create Team
@@ -503,7 +503,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
               <button
                 type="button"
                 onClick={() => void handleCopyCode(lastCreatedInvite.code)}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 rounded border border-prism/40 bg-[#08090a] text-prism-hi text-sm sm:text-[11px]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 rounded border border-prism/40 bg-[#08090a] text-prism-hi text-sm sm:text-[11px]"
               >
                 {copiedCode === lastCreatedInvite.code ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
                 {copiedCode === lastCreatedInvite.code ? "Copied" : "Copy"}
@@ -544,7 +544,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                           type="button"
                           aria-expanded={isExpanded}
                           onClick={() => handleToggleTeamInvites(t.id)}
-                          className={`col-span-2 sm:col-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded border font-medium transition-colors ${
+                          className={`col-span-2 sm:col-auto inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded border font-medium transition-colors ${
                             isExpanded
                               ? "border-prism/50 bg-prism/15 text-prism-hi"
                               : "border-white/10 bg-[#101214] text-slate-200 hover:border-prism/40"
@@ -561,7 +561,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                             setEditName(t.name);
                           }}
                           aria-label={`Edit team ${t.name}`}
-                          className="inline-flex items-center justify-center gap-1 px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#101214] text-slate-200 hover:border-white/25"
+                          className="inline-flex items-center justify-center gap-1 px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#101214] text-slate-200 hover:border-white/25"
                         >
                           <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           Edit
@@ -573,7 +573,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                             setDeleteConfirmText("");
                           }}
                           aria-label={`Delete team ${t.name}`}
-                          className="inline-flex items-center justify-center gap-1 px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#101214] text-rose-300/80 hover:border-rose-500/50 hover:text-rose-200"
+                          className="inline-flex items-center justify-center gap-1 px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#101214] text-rose-300/80 hover:border-rose-500/50 hover:text-rose-200"
                         >
                           <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           Delete
@@ -592,7 +592,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                               aria-label={`Invite role for ${t.name}`}
                               value={inviteRole}
                               onChange={(e) => setInviteRole(e.target.value as "player" | "coach" | "captain")}
-                              className="col-span-2 sm:col-span-1 w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-100"
+                              className="col-span-2 sm:col-span-1 w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-100"
                             >
                               <option value="player">Player</option>
                               <option value="coach">Coach</option>
@@ -606,7 +606,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                               onChange={(e) => setInviteMaxUses(e.target.value)}
                               placeholder="Unlimited (∞)"
                               aria-label="Invite max uses (blank = unlimited)"
-                              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs font-mono text-slate-100"
+                              className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs font-mono text-slate-100"
                             />
                             <input
                               type="number"
@@ -616,12 +616,12 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                               onChange={(e) => setInviteDays(e.target.value)}
                               placeholder="Never expires"
                               aria-label="Invite expiry days (blank = never expires)"
-                              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs font-mono text-slate-100"
+                              className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs font-mono text-slate-100"
                             />
                             <button
                               type="submit"
                               disabled={creatingInvite}
-                              className="col-span-2 sm:col-span-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                              className="col-span-2 sm:col-span-1 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50"
                             >
                               {creatingInvite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                               Generate Code
@@ -679,7 +679,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                                     <button
                                       type="button"
                                       onClick={() => void handleCopyCode(inv.code)}
-                                      className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 w-full sm:w-auto rounded border border-white/10 bg-[#08090a] text-sm sm:text-[11px] text-slate-300 hover:text-white"
+                                      className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 w-full sm:w-auto rounded border border-white/10 bg-[#08090a] text-sm sm:text-[11px] text-slate-300 hover:text-white"
                                     >
                                       {copiedCode === inv.code ? <Check className="w-3.5 h-3.5 sm:w-3 sm:h-3 text-prism" /> : <Copy className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
                                       {copiedCode === inv.code ? "Copied" : "Copy"}
@@ -689,7 +689,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                                         type="button"
                                         disabled={isRevoking}
                                         onClick={() => void handleRevokeInvite(t.id, inv)}
-                                        className="inline-flex items-center justify-center px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 w-full sm:w-auto rounded border border-rose-500/30 bg-rose-500/10 text-sm sm:text-[11px] text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+                                        className="inline-flex items-center justify-center px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 w-full sm:w-auto rounded border border-rose-500/30 bg-rose-500/10 text-sm sm:text-[11px] text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
                                       >
                                         {isRevoking ? "Revoking..." : "Revoke"}
                                       </button>
@@ -764,7 +764,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                 maxLength={80}
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100"
+                className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-100"
               />
             </label>
             <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
@@ -772,14 +772,14 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                 type="button"
                 disabled={savingEdit}
                 onClick={() => setEditingTeam(null)}
-                className="px-3 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 text-sm sm:text-xs text-slate-300 hover:text-white disabled:opacity-40"
+                className="px-3 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/10 text-sm sm:text-xs text-slate-300 hover:text-white disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || editName.trim().length < 2}
-                className="px-3.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold disabled:opacity-50"
+                className="px-3.5 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded bg-prism hover:bg-prism-soft text-prism-ink text-sm sm:text-xs font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
@@ -830,7 +830,7 @@ export const PlatformAdminPage: React.FC<PlatformAdminPageProps> = ({ onOpenPoin
                 autoFocus
                 value={deleteConfirmText}
                 onChange={(e) => setDeleteConfirmText(e.target.value)}
-                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100"
+                className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-100"
               />
             </label>
             <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
