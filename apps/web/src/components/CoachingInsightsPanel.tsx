@@ -109,8 +109,9 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
               <button
                 key={pl.playerId}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedId(pl.playerId)}
-                className={`w-full text-left px-3 py-3 space-y-2 transition-colors ${
+                className={`w-full text-left px-3 py-3 space-y-2 transition-colors min-h-[44px] ${
                   isSelected ? "bg-prism/10" : "active:bg-white/[0.04]"
                 }`}
               >
@@ -120,9 +121,12 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                       {pl.ign}
                     </span>
                     <span className="ml-2 text-[11px] text-slate-400">{pl.archetype}</span>
+                    {pl.primaryWeaponName && (
+                      <span className="ml-1.5 text-[11px] text-slate-500">· {pl.primaryWeaponName}</span>
+                    )}
                   </div>
                   {pl.leaks.length > 0 && (
-                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-mono">
+                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 font-mono shrink-0">
                       {pl.leaks.length} leak{pl.leaks.length === 1 ? "" : "s"}
                     </span>
                   )}
@@ -133,12 +137,12 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                     <div className="text-slate-200">{fmtPct(pl.firstShotWinPct)}</div>
                   </div>
                   <div>
-                    <div className="text-slate-500 font-sans">Acc / Bubble</div>
-                    <div className="text-slate-200">{fmtPct(pl.accuracyPct)} · {pl.avgCombatSpacingM !== null ? `${pl.avgCombatSpacingM}m` : "—"}</div>
+                    <div className="text-slate-500 font-sans">Pre-Aim (D/K)</div>
+                    <div className="text-slate-200">{fmtDeg(pl.avgDeathPreAimErrorDeg)} / {fmtDeg(pl.avgKillPreAimErrorDeg)}</div>
                   </div>
                   <div>
                     <div className="text-slate-500 font-sans">Unready / Trd</div>
-                    <div className="text-amber-300">{pl.unreadyDeathsPct}% / {pl.missedTrades}</div>
+                    <div className="text-amber-300">{pl.unreadyDeathsPct ?? 0}% / {pl.missedTrades}</div>
                   </div>
                 </div>
               </button>
@@ -149,45 +153,65 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
         {/* Per-Player Interactive Table (sm+) */}
         <div className="hidden sm:block overflow-x-auto">
           <table className="w-full text-left">
-            <thead className="border-b border-white/10 bg-[#08090a] text-slate-400">
+            <thead className="border-b border-white/10 bg-[#08090a] text-slate-400 text-[11px]">
               <tr>
-                <th className="px-3 py-2 font-medium">Player</th>
-                <th className="px-3 py-2 font-medium">Role / Weapon</th>
-                <th className="px-3 py-2 text-right font-medium">Pre-Aim Err (D/K)</th>
-                <th className="px-3 py-2 text-right font-medium">1st-Shot Win</th>
-                <th className="px-3 py-2 text-right font-medium">Hit Acc</th>
-                <th className="px-3 py-2 text-right font-medium">Unready / Slide</th>
-                <th className="px-3 py-2 text-right font-medium">&lt;10 / 10-25 / &gt;25m</th>
-                <th className="px-3 py-2 text-right font-medium">Missed Trades</th>
-                <th className="px-3 py-2 text-right font-medium">Bubble</th>
-                <th className="px-3 py-2 text-right font-medium">Ping</th>
+                <th scope="col" className="sticky left-0 z-10 bg-[#08090a] px-3 py-2 font-medium">Player</th>
+                <th scope="col" className="px-3 py-2 font-medium">Role / Weapon</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium" title="Average pre-aim angle error on Deaths vs Kills">Pre-Aim (Death / Kill)</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">1st-Shot Win</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Hit Acc</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Unready / Slide</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">&lt;10 / 10-25 / &gt;25m</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Missed Trades</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium" title="Average distance to nearest living teammate during combat">Bubble</th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">Ping</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5 font-mono tabular-nums">
+            <tbody className="divide-y divide-white/5 font-mono tabular-nums text-[11px]">
               {coaching.players.map((pl) => {
                 const isSelected = pl.playerId === selected.playerId;
                 const isUs = pl.team === usTeam;
                 return (
                   <tr
                     key={pl.playerId}
+                    tabIndex={0}
+                    role="row"
+                    aria-selected={isSelected}
                     onClick={() => setSelectedId(pl.playerId)}
-                    className={`cursor-pointer transition-colors ${
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedId(pl.playerId);
+                      }
+                    }}
+                    className={`cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-prism ${
                       isSelected ? "bg-prism/10" : "hover:bg-white/[0.03]"
                     }`}
                   >
-                    <td className="px-3 py-2 font-sans">
-                      <span className={`font-medium ${isUs ? "text-prism-soft" : "text-rose-300"}`}>
+                    <td className={`sticky left-0 z-10 px-3 py-2 font-sans whitespace-nowrap ${isSelected ? "bg-[#191d14]" : "bg-[#101214]"}`}>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedId(pl.playerId);
+                        }}
+                        aria-pressed={isSelected}
+                        className={`text-left font-medium transition-colors ${isUs ? "text-prism-soft" : "text-rose-300"}`}
+                      >
                         {pl.ign}
-                      </span>
+                      </button>
                       {pl.leaks.length > 0 && (
-                        <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">
-                          {pl.leaks.length}
+                        <span
+                          className="ml-1.5 text-[11px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300"
+                          title={`${pl.leaks.length} detected coaching leak${pl.leaks.length === 1 ? "" : "s"}`}
+                        >
+                          {pl.leaks.length} leak{pl.leaks.length === 1 ? "" : "s"}
                         </span>
                       )}
                     </td>
                     <td className="px-3 py-2 font-sans text-slate-300">
                       <div>{pl.archetype}</div>
-                      <div className="text-[10px] text-slate-500">{pl.primaryWeaponName}</div>
+                      <div className="text-[11px] text-slate-500">{pl.primaryWeaponName}</div>
                     </td>
                     <td className="px-3 py-2 text-right text-slate-200">
                       {fmtDeg(pl.avgDeathPreAimErrorDeg)} / {fmtDeg(pl.avgKillPreAimErrorDeg)}
@@ -195,7 +219,7 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                     <td className="px-3 py-2 text-right text-slate-200">{fmtPct(pl.firstShotWinPct)}</td>
                     <td className="px-3 py-2 text-right text-slate-300">{fmtPct(pl.accuracyPct)}</td>
                     <td className="px-3 py-2 text-right text-amber-300">
-                      {pl.unreadyDeathsPct}% ({pl.overSlideDeaths})
+                      {pl.unreadyDeathsPct ?? 0}% ({pl.overSlideDeaths})
                     </td>
                     <td className="px-3 py-2 text-right text-slate-300">
                       {fmtPct(pl.closeDuelWinPct)} / {fmtPct(pl.midDuelWinPct)} / {fmtPct(pl.longDuelWinPct)}
@@ -220,7 +244,7 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
         <div className="rounded-lg border border-white/10 bg-[#101214] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-100 flex items-center gap-2">
-              <Target className="w-4 h-4 text-rose-400" />
+              <Target className="w-4 h-4 text-rose-400" aria-hidden="true" />
               {selected.ign} — Detected Leaks ({selected.leaks.length})
             </span>
             <span className="text-[11px] text-slate-400 font-mono">{selected.archetype}</span>
@@ -236,7 +260,7 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-slate-100">{lk.title}</span>
                     <span
-                      className={`text-[10px] uppercase px-1.5 py-0.5 rounded border font-mono ${severityBadgeClass(
+                      className={`text-[11px] capitalize px-1.5 py-0.5 rounded border font-mono ${severityBadgeClass(
                         lk.severity,
                       )}`}
                     >
@@ -245,7 +269,7 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                   </div>
                   <div className="font-mono text-[11px] text-amber-300">{lk.metricLabel}</div>
                   <div className="text-slate-400">{lk.detail}</div>
-                  <div className="text-[10px] text-slate-500">Target: {lk.targetBenchmark}</div>
+                  <div className="text-[11px] text-slate-500">Target: {lk.targetBenchmark}</div>
                   {lk.clipTimesMs.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {lk.clipTimesMs.map((tMs, idx) => (
@@ -253,9 +277,10 @@ export const CoachingInsightsPanel: React.FC<CoachingInsightsPanelProps> = ({
                           key={`${lk.id}-${idx}`}
                           type="button"
                           onClick={() => onWatchAtTime(tMs)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-prism/15 text-prism-soft hover:bg-prism/25 font-mono text-[10px]"
+                          aria-label={`Watch clip at ${formatClock(tMs)} for ${lk.title}`}
+                          className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[30px] px-2.5 py-1 rounded bg-prism/15 text-prism-soft hover:bg-prism/25 font-mono text-[11px] transition-colors"
                         >
-                          <Play className="w-2.5 h-2.5" />
+                          <Play className="w-3 h-3" aria-hidden="true" />
                           {formatClock(tMs)}
                         </button>
                       ))}

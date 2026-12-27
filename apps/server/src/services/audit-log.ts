@@ -101,6 +101,19 @@ export async function recordTeamAuditLog(
     }
 
     const actorRole = input.actorRole ?? (input.user?.isPlatformAdmin ? "admin" : "member");
+    const safeSummary = input.summary
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted-email]")
+      .slice(0, 400);
+    const safeMetadata: Record<string, unknown> = { ...(input.metadata ?? {}) };
+    if (typeof safeMetadata.code === "string" && safeMetadata.code.length > 4) {
+      safeMetadata.code = `****-${safeMetadata.code.slice(-4)}`;
+    }
+    if (typeof safeMetadata.invite_code === "string" && safeMetadata.invite_code.length > 4) {
+      safeMetadata.invite_code = `****-${safeMetadata.invite_code.slice(-4)}`;
+    }
+    if (typeof safeMetadata.email === "string") {
+      delete safeMetadata.email;
+    }
 
     const { error } = await admin.from("team_audit_logs").insert({
       team_id: input.teamId,
@@ -111,8 +124,8 @@ export async function recordTeamAuditLog(
       action: input.action,
       entity_type: input.entityType,
       entity_id: input.entityId ?? null,
-      summary: input.summary.slice(0, 400),
-      metadata_json: input.metadata ?? {},
+      summary: safeSummary,
+      metadata_json: safeMetadata,
     });
     if (error) {
       console.error("[audit-log] insert failed:", error.message);

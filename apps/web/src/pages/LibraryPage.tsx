@@ -97,16 +97,12 @@ interface LibraryFilterState {
   teamTag: string;
   scrimId: string;
   mode: "" | GameMode;
-  roomType: "all" | "custom" | "ranked";
-  includeTraining: boolean;
 }
 
 const DEFAULT_LIBRARY_FILTERS: LibraryFilterState = {
   teamTag: "",
   scrimId: "",
   mode: "",
-  roomType: "custom",
-  includeTraining: false,
 };
 
 const FLAG_BADGE_LABELS: Record<string, string> = {
@@ -115,6 +111,31 @@ const FLAG_BADGE_LABELS: Record<string, string> = {
   small_lobby: "SMALL LOBBY",
   unfinished: "UNFINISHED",
 };
+
+function friendlyErrorMessage(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  if (!raw) return fallback;
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
+    return "You appear to be offline or the server is unreachable. Check your connection and retry.";
+  }
+  return raw;
+}
+
+/** Prefer user-edited mapName when it differs from internal codenames or catalog defaults. */
+function resolveDisplayMapName(r: ReplaySummary): string {
+  const catalog = getTacticalMapById(r.mapId);
+  const custom = r.mapName?.trim();
+  if (custom) {
+    const looksInternal = /^mp_/i.test(custom) || /^Map\s+\d+(?:\b|\s*\()/i.test(custom);
+    const matchesCatalogName = catalog
+      ? custom.toLowerCase() === catalog.displayName.toLowerCase()
+      : false;
+    if (!looksInternal && !matchesCatalogName) {
+      return custom;
+    }
+  }
+  return catalog?.displayName ?? custom ?? `Map ${r.mapId}`;
+}
 
 export interface LibraryPageProps {
   onOpenReplay: (replayId: string) => void;
@@ -129,28 +150,35 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const { confirm } = usePrismDialog();
   const pwaInstall = usePwaInstall();
   const [installSheetOpen, setInstallSheetOpen] = useState(false);
+
   const canManageMatches =
     !authEnabled ||
     Boolean(profile?.isPlatformAdmin) ||
     activeTeam?.role === "captain" ||
     activeTeam?.role === "coach";
+
+  const scopeKey = authEnabled && activeTeam ? activeTeam.teamId : "local";
+
   const [libraryTab, setLibraryTab] = useState<"matches" | "history">("matches");
   const [flaggedView, setFlaggedView] = useState<"clean" | "include" | "only">("clean");
   const [flaggedCount, setFlaggedCount] = useState<number>(0);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [isCloudRuntime, setIsCloudRuntime] = useState(false);
+  const [runtimeMode, setRuntimeMode] = useState<"unknown" | "cloud" | "local">("unknown");
   const [cloudBackendReady, setCloudBackendReady] = useState(false);
-  const initialSavedFilters = useMemo(
-    () => getLocalSnapshot<LibraryFilterState>("library:appliedFilters") ?? DEFAULT_LIBRARY_FILTERS,
+  const isCloudRuntime = runtimeMode === "cloud";
+
+  const filtersStorageKey = `library:${scopeKey}:appliedFilters`;
+  const [appliedFilters, setAppliedFilters] = useState<LibraryFilterState>(
+    () => getLocalSnapshot<LibraryFilterState>(filtersStorageKey) ?? DEFAULT_LIBRARY_FILTERS,
+  );
+  const makeReplaysCacheKey = useCallback(
+    (scope: string, filters: LibraryFilterState, flagged: "clean" | "include" | "only") =>
+      `replays:lib:${scope}:${JSON.stringify(filters)}:${flagged}`,
     [],
   );
-  const [draftFilters, setDraftFilters] = useState<LibraryFilterState>(initialSavedFilters);
-  const [appliedFilters, setAppliedFilters] = useState<LibraryFilterState>(initialSavedFilters);
-  const initialCacheKey = useMemo(
-    () => `replays:lib:${JSON.stringify(initialSavedFilters)}`,
-    [initialSavedFilters],
-  );
+
+  const initialCacheKey = makeReplaysCacheKey(scopeKey, appliedFilters, flaggedView);
   const [replays, setReplays] = useState<ReplaySummary[]>(
     () =>
       getMemoryCache<ReplaySummary[]>(initialCacheKey) ??
@@ -158,19 +186,32 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       [],
   );
   const [scrims, setScrims] = useState<ScrimRecord[]>(
-    () => getMemoryCache<ScrimRecord[]>("scrims:all") ?? getLocalSnapshot<ScrimRecord[]>("scrims:all") ?? [],
+    () =>
+      getMemoryCache<ScrimRecord[]>(`scrims:${scopeKey}`) ??
+      getLocalSnapshot<ScrimRecord[]>(`scrims:${scopeKey}`) ??
+      [],
   );
   const [teams, setTeams] = useState<string[]>(
-    () => getMemoryCache<string[]>("teams") ?? getLocalSnapshot<string[]>("teams") ?? [],
+    () =>
+      getMemoryCache<string[]>(`teams:${scopeKey}`) ??
+      getLocalSnapshot<string[]>(`teams:${scopeKey}`) ??
+      [],
   );
   const [rosters, setRosters] = useState<TeamRosterRecord[]>(
-    () => getMemoryCache<TeamRosterRecord[]>("rosters") ?? getLocalSnapshot<TeamRosterRecord[]>("rosters") ?? [],
+    () =>
+      getMemoryCache<TeamRosterRecord[]>(`rosters:${scopeKey}`) ??
+      getLocalSnapshot<TeamRosterRecord[]>(`rosters:${scopeKey}`) ??
+      [],
   );
   const [perspective, setPerspective] = useState<PerspectiveSettings>(
     () =>
-      getMemoryCache<PerspectiveSettings>("perspective") ??
-      getLocalSnapshot<PerspectiveSettings>("perspective") ?? { playerId: null, rosterId: null },
+      getMemoryCache<PerspectiveSettings>(`perspective:${scopeKey}`) ??
+      getLocalSnapshot<PerspectiveSettings>(`perspective:${scopeKey}`) ?? {
+        playerId: null,
+        rosterId: null,
+      },
   );
+
   const [rosterModalOpen, setRosterModalOpen] = useState(false);
   const [tableSearch, setTableSearch] = useState("");
   const [tableSort, setTableSort] = useState<SortState<"date" | "map" | "mode" | "result" | "duration">>({
@@ -200,7 +241,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     notes: string;
     flagOverride: "" | ReplayFlagOverride;
   }>({ scrimId: "", teamTag: "", mapName: "", notes: "", flagOverride: "" });
+  const [modalError, setModalError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [busyScrimId, setBusyScrimId] = useState<string | null>(null);
+  const [busyMatchId, setBusyMatchId] = useState<string | null>(null);
+  const [busyFlagId, setBusyFlagId] = useState<string | null>(null);
   const [pendingImportFiles, setPendingImportFiles] = useState<File[] | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [initialLoading, setInitialLoading] = useState(
@@ -225,18 +270,77 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const bundleInputRef = useRef<HTMLInputElement | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef(0);
   const opAbortRef = useRef<AbortController | null>(null);
+  const dragDepthRef = useRef(0);
+  const prevScopeRef = useRef(scopeKey);
+  const healthPromiseRef = useRef<Promise<{ runtime?: "cloud" | "local"; cloudEnabled?: boolean } | null> | null>(null);
 
-  const isFiltersDirty = JSON.stringify(draftFilters) !== JSON.stringify(appliedFilters);
+  // Isolate state immediately when switching teams so Team A never flashes inside Team B.
+  useEffect(() => {
+    if (prevScopeRef.current === scopeKey) return;
+    prevScopeRef.current = scopeKey;
+    const saved = getLocalSnapshot<LibraryFilterState>(`library:${scopeKey}:appliedFilters`) ?? DEFAULT_LIBRARY_FILTERS;
+    setAppliedFilters(saved);
+    setFlaggedView("clean");
+    setTableSearch("");
+    setUploadScrimId("");
+    const nextKey = makeReplaysCacheKey(scopeKey, saved, "clean");
+    const cachedReplays = getMemoryCache<ReplaySummary[]>(nextKey) ?? getLocalSnapshot<ReplaySummary[]>(nextKey);
+    setReplays(cachedReplays ?? []);
+    setInitialLoading(cachedReplays === null);
+    setScrims(
+      getMemoryCache<ScrimRecord[]>(`scrims:${scopeKey}`) ??
+        getLocalSnapshot<ScrimRecord[]>(`scrims:${scopeKey}`) ??
+        [],
+    );
+    setTeams(
+      getMemoryCache<string[]>(`teams:${scopeKey}`) ??
+        getLocalSnapshot<string[]>(`teams:${scopeKey}`) ??
+        [],
+    );
+    setRosters(
+      getMemoryCache<TeamRosterRecord[]>(`rosters:${scopeKey}`) ??
+        getLocalSnapshot<TeamRosterRecord[]>(`rosters:${scopeKey}`) ??
+        [],
+    );
+    setPerspective(
+      getMemoryCache<PerspectiveSettings>(`perspective:${scopeKey}`) ??
+        getLocalSnapshot<PerspectiveSettings>(`perspective:${scopeKey}`) ?? {
+          playerId: null,
+          rosterId: null,
+        },
+    );
+  }, [scopeKey, makeReplaysCacheKey]);
+
+  // Escape key closes inline modals when idle.
+  useEffect(() => {
+    if (!editingScrim && !editingMatch && !bulkDeleteOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (editingScrim && !savingEdit) {
+        setEditingScrim(null);
+        setModalError(null);
+      } else if (editingMatch && !savingEdit) {
+        setEditingMatch(null);
+        setModalError(null);
+      } else if (bulkDeleteOpen && !bulkDeleting) {
+        setBulkDeleteOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editingScrim, editingMatch, bulkDeleteOpen, savingEdit, bulkDeleting]);
 
   useGlobalLoadingIndicator("library-fetch", initialLoading || isRefreshing);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (opts?: { forceHealth?: boolean }) => {
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
     fetchAbortRef.current = controller;
+    const reqId = ++fetchSeqRef.current;
 
-    const cacheKey = `replays:lib:${JSON.stringify(appliedFilters)}:${flaggedView}`;
+    const cacheKey = makeReplaysCacheKey(scopeKey, appliedFilters, flaggedView);
     const cached =
       getMemoryCache<ReplaySummary[]>(cacheKey) ?? getLocalSnapshot<ReplaySummary[]>(cacheKey);
     if (cached) {
@@ -247,11 +351,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     setIsRefreshing(true);
     setLoadError(null);
     try {
-      const healthRes = await fetchHealthStatus().catch(() => null);
+      if (opts?.forceHealth || !healthPromiseRef.current) {
+        healthPromiseRef.current = fetchHealthStatus().catch(() => null);
+      }
+      const healthRes = await healthPromiseRef.current;
+      if (controller.signal.aborted || reqId !== fetchSeqRef.current) return;
+
       const cloudRuntime = healthRes?.runtime === "cloud";
-      const useCloud = Boolean(authEnabled && activeTeam && healthRes?.cloudEnabled);
-      setIsCloudRuntime(cloudRuntime);
-      setCloudBackendReady(Boolean(healthRes?.cloudEnabled));
+      const cloudReady = Boolean(healthRes?.cloudEnabled);
+      setRuntimeMode(healthRes ? (cloudRuntime ? "cloud" : "local") : authEnabled ? "cloud" : "local");
+      setCloudBackendReady(cloudReady);
+
+      const useCloud = Boolean(authEnabled && activeTeam && cloudReady);
 
       if (useCloud) {
         const [repRes, scrimRes, teamsRes] = await Promise.all([
@@ -259,41 +370,62 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             teamTag: appliedFilters.teamTag || undefined,
             scrimId: appliedFilters.scrimId || undefined,
             mode: appliedFilters.mode || undefined,
-            roomType: appliedFilters.roomType === "all" ? undefined : appliedFilters.roomType,
-            includeTraining: appliedFilters.includeTraining,
+            roomType: "custom",
+            includeTraining: false,
             includeFlagged: flaggedView === "include",
             onlyFlagged: flaggedView === "only",
             signal: controller.signal,
-          }).catch(() => fetchCloudReplays()),
-          fetchScrims({ signal: controller.signal }).catch(() => ({ scrims: [] })),
-          fetchTeams({ signal: controller.signal }).catch(() => ({
-            teams: [],
-            rosters: [],
-            perspective: { playerId: null, rosterId: null },
-          })),
+          }).catch((err) => {
+            if (isAbortError(err)) throw err;
+            // Only fall back when no filters are active so filtered views never silently turn unfiltered.
+            const hasActiveFilter = Boolean(
+              appliedFilters.teamTag ||
+                appliedFilters.scrimId ||
+                appliedFilters.mode ||
+                flaggedView !== "clean",
+            );
+            if (!hasActiveFilter) {
+              return fetchCloudReplays(controller.signal);
+            }
+            throw err;
+          }),
+          fetchScrims({ signal: controller.signal }).catch((err) => {
+            if (isAbortError(err)) throw err;
+            return null;
+          }),
+          fetchTeams({ signal: controller.signal }).catch((err) => {
+            if (isAbortError(err)) throw err;
+            return null;
+          }),
         ]);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqId !== fetchSeqRef.current) return;
+
         const nextReplays = repRes?.replays ?? [];
-        const nextScrims = scrimRes?.scrims ?? [];
-        const nextTeams = teamsRes?.teams ?? [];
-        const nextRosters = teamsRes?.rosters ?? [];
-        const nextPerspective = teamsRes?.perspective ?? { playerId: null, rosterId: null };
         setReplays(nextReplays);
         setFlaggedCount(repRes?.flaggedCount ?? 0);
-        setScrims(nextScrims);
-        setTeams(nextTeams);
-        setRosters(nextRosters);
-        setPerspective(nextPerspective);
         setMemoryCache(cacheKey, nextReplays);
         setLocalSnapshot(cacheKey, nextReplays);
-        setMemoryCache("scrims:all", nextScrims);
-        setLocalSnapshot("scrims:all", nextScrims);
-        setMemoryCache("teams", nextTeams);
-        setLocalSnapshot("teams", nextTeams);
-        setMemoryCache("rosters", nextRosters);
-        setLocalSnapshot("rosters", nextRosters);
-        setMemoryCache("perspective", nextPerspective);
-        setLocalSnapshot("perspective", nextPerspective);
+
+        if (scrimRes) {
+          const nextScrims = scrimRes.scrims ?? [];
+          setScrims(nextScrims);
+          setMemoryCache(`scrims:${scopeKey}`, nextScrims);
+          setLocalSnapshot(`scrims:${scopeKey}`, nextScrims);
+        }
+        if (teamsRes) {
+          const nextTeams = teamsRes.teams ?? [];
+          const nextRosters = teamsRes.rosters ?? [];
+          const nextPerspective = teamsRes.perspective ?? { playerId: null, rosterId: null };
+          setTeams(nextTeams);
+          setRosters(nextRosters);
+          setPerspective(nextPerspective);
+          setMemoryCache(`teams:${scopeKey}`, nextTeams);
+          setLocalSnapshot(`teams:${scopeKey}`, nextTeams);
+          setMemoryCache(`rosters:${scopeKey}`, nextRosters);
+          setLocalSnapshot(`rosters:${scopeKey}`, nextRosters);
+          setMemoryCache(`perspective:${scopeKey}`, nextPerspective);
+          setLocalSnapshot(`perspective:${scopeKey}`, nextPerspective);
+        }
         setInitialLoading(false);
         return;
       }
@@ -303,18 +435,21 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           teamTag: appliedFilters.teamTag || undefined,
           scrimId: appliedFilters.scrimId || undefined,
           mode: appliedFilters.mode || undefined,
-          roomType: appliedFilters.roomType === "all" ? undefined : appliedFilters.roomType,
-          includeTraining: appliedFilters.includeTraining,
+          roomType: "custom",
+          includeTraining: false,
           includeFlagged: flaggedView === "include",
           onlyFlagged: flaggedView === "only",
           signal: controller.signal,
         }),
         fetchScrims({ signal: controller.signal }),
-        fetchTeams({ signal: controller.signal }).catch(() => ({
-          teams: [],
-          rosters: [],
-          perspective: { playerId: null, rosterId: null },
-        })),
+        fetchTeams({ signal: controller.signal }).catch((err) => {
+          if (isAbortError(err)) throw err;
+          return {
+            teams: [],
+            rosters: [],
+            perspective: { playerId: null, rosterId: null },
+          };
+        }),
       ]);
       const [adbRes, drvRes] = cloudRuntime
         ? [null, null]
@@ -322,7 +457,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             fetchAdbStatus({ signal: controller.signal }).catch(() => null),
             fetchDriveStatus({ signal: controller.signal }).catch(() => null),
           ]);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || reqId !== fetchSeqRef.current) return;
+
       const nextReplays = repRes?.replays ?? [];
       const nextScrims = scrimRes?.scrims ?? [];
       const nextTeams = teamsRes?.teams ?? [];
@@ -336,14 +472,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       setPerspective(nextPerspective);
       setMemoryCache(cacheKey, nextReplays);
       setLocalSnapshot(cacheKey, nextReplays);
-      setMemoryCache("scrims:all", nextScrims);
-      setLocalSnapshot("scrims:all", nextScrims);
-      setMemoryCache("teams", nextTeams);
-      setLocalSnapshot("teams", nextTeams);
-      setMemoryCache("rosters", nextRosters);
-      setLocalSnapshot("rosters", nextRosters);
-      setMemoryCache("perspective", nextPerspective);
-      setLocalSnapshot("perspective", nextPerspective);
+      setMemoryCache(`scrims:${scopeKey}`, nextScrims);
+      setLocalSnapshot(`scrims:${scopeKey}`, nextScrims);
+      setMemoryCache(`teams:${scopeKey}`, nextTeams);
+      setLocalSnapshot(`teams:${scopeKey}`, nextTeams);
+      setMemoryCache(`rosters:${scopeKey}`, nextRosters);
+      setLocalSnapshot(`rosters:${scopeKey}`, nextRosters);
+      setMemoryCache(`perspective:${scopeKey}`, nextPerspective);
+      setLocalSnapshot(`perspective:${scopeKey}`, nextPerspective);
       if (adbRes) {
         setAdbStatus(adbRes);
         setSelectedPackage(adbRes.defaultPackage);
@@ -351,32 +487,47 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       if (drvRes) setDriveStatus(drvRes);
       setInitialLoading(false);
     } catch (err) {
-      if (isAbortError(err)) return;
-      setLoadError(err instanceof Error ? err.message : "Failed to load replay library");
+      if (isAbortError(err) || reqId !== fetchSeqRef.current) return;
+      setLoadError(friendlyErrorMessage(err, "Failed to load replay library"));
       setInitialLoading(false);
     } finally {
-      if (fetchAbortRef.current === controller) {
+      if (fetchSeqRef.current === reqId) {
         setIsRefreshing(false);
       }
     }
-  }, [appliedFilters, authEnabled, activeTeam, flaggedView]);
+  }, [appliedFilters, authEnabled, activeTeam, flaggedView, makeReplaysCacheKey, scopeKey]);
 
   useEffect(() => {
-    refreshAll();
-    return () => fetchAbortRef.current?.abort();
+    void refreshAll();
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
   }, [refreshAll]);
 
-  const handleApplyFilters = () => {
-    setLocalSnapshot("library:appliedFilters", draftFilters);
-    if (JSON.stringify(draftFilters) === JSON.stringify(appliedFilters)) {
-      refreshAll();
-    } else {
-      setAppliedFilters(draftFilters);
-    }
-  };
+  const updateFilterImmediate = useCallback(
+    (patch: Partial<LibraryFilterState>) => {
+      setAppliedFilters((prev) => {
+        const next = { ...prev, ...patch };
+        setLocalSnapshot(`library:${scopeKey}:appliedFilters`, next);
+        return next;
+      });
+    },
+    [scopeKey],
+  );
 
-  const handleResetFilters = () => {
-    setDraftFilters(appliedFilters);
+  const hasActiveFilters = Boolean(
+    appliedFilters.teamTag ||
+      appliedFilters.scrimId ||
+      appliedFilters.mode ||
+      flaggedView !== "clean" ||
+      tableSearch.trim(),
+  );
+
+  const clearAllFilters = () => {
+    setLocalSnapshot(`library:${scopeKey}:appliedFilters`, DEFAULT_LIBRARY_FILTERS);
+    setAppliedFilters(DEFAULT_LIBRARY_FILTERS);
+    setFlaggedView("clean");
+    setTableSearch("");
   };
 
   const startCancelableOp = (title: string, subtitle: string): AbortController => {
@@ -393,6 +544,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     setModalOp(null);
     setBusyAction(null);
     setUploadProgress(null);
+    setBanner({ kind: "ok", text: "Operation cancelled." });
   };
 
   const collectDroppedBinFiles = async (dataTransfer: DataTransfer): Promise<File[]> => {
@@ -470,7 +622,6 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
     try {
       if (authEnabled && activeTeam && cloudBackendReady) {
-        // Group files by destination team so 2-team players can route matches cleanly in one batch
         const groups = new Map<string, File[]>();
         for (const entry of selected) {
           const tid = entry.targetTeamId || activeTeam.teamId;
@@ -484,18 +635,30 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         let dupCnt = 0;
         let rejectedCnt = 0;
         let completedOverall = 0;
+        let skippedScrimForOtherTeam = false;
         const errItems: Array<{ filename: string; error?: string }> = [];
         const rejectedItems: Array<{ filename: string; error?: string; reasons?: string[] }> = [];
         const routeSummary: string[] = [];
 
         for (const [targetTeamId, groupFiles] of groups.entries()) {
+          if (controller.signal.aborted) return;
+          const isCurrentTeam = targetTeamId === activeTeam.teamId;
+          if (!isCurrentTeam && (uploadScrimId || uploadTeamTag.trim())) {
+            skippedScrimForOtherTeam = true;
+          }
           const cloudResults = await uploadCloudReplaysDirect(groupFiles, {
             region: uploadRegion === "auto" ? undefined : uploadRegion,
-            scrimId: targetTeamId === activeTeam.teamId ? uploadScrimId || null : null,
-            teamTag: uploadTeamTag.trim() || null,
+            scrimId: isCurrentTeam ? uploadScrimId || null : null,
+            teamTag: isCurrentTeam ? uploadTeamTag.trim() || null : null,
             targetTeamId,
-            onProgress: (done) => setUploadProgress({ done: completedOverall + done, total: selected.length }),
+            signal: controller.signal,
+            onProgress: (done) => {
+              if (!controller.signal.aborted) {
+                setUploadProgress({ done: completedOverall + done, total: selected.length });
+              }
+            },
           });
+          if (controller.signal.aborted) return;
           completedOverall += groupFiles.length;
           const gImp = cloudResults.filter((r) => r.status === "imported").length;
           const gMrg = cloudResults.filter((r) => r.status === "merged").length;
@@ -516,8 +679,13 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           }
         }
 
+        if (controller.signal.aborted) return;
         invalidateClientCache("all");
         await refreshAll();
+        if (controller.signal.aborted) return;
+        const otherTeamNote = skippedScrimForOtherTeam
+          ? " Scrim/tag applied to the active team only."
+          : "";
         const rejectedSuffix =
           rejectedItems.length > 0
             ? `, rejected ${rejectedCnt} (${rejectedItems
@@ -527,14 +695,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         if (errItems.length > 0 || rejectedItems.length > 0) {
           setBanner({
             kind: errItems.length > 0 ? "err" : "ok",
-            text: `Imported ${importedCnt}, merged POV ${mergedCnt}, duplicates ${dupCnt}${rejectedSuffix}${errItems.length > 0 ? `, failed ${errItems.length}: ${errItems.map((e) => `${e.filename}: ${e.error}`).join(" | ")}` : ""}.`,
+            text: `Imported ${importedCnt}, merged POV ${mergedCnt}, duplicates ${dupCnt}${rejectedSuffix}${errItems.length > 0 ? `, failed ${errItems.length}: ${errItems.map((e) => `${e.filename}: ${e.error}`).join(" | ")}` : ""}.${otherTeamNote}`,
           });
           if (errItems.length === 0) setImportDrawerOpen(false);
         } else {
           const routedText = routeSummary.length > 0 ? ` (${routeSummary.join(" · ")})` : "";
           setBanner({
             kind: "ok",
-            text: `Uploaded ${importedCnt} new, merged ${mergedCnt} POV(s), skipped ${dupCnt} duplicate(s)${routedText}.`,
+            text: `Uploaded ${importedCnt} new, merged ${mergedCnt} POV(s), skipped ${dupCnt} duplicate(s)${routedText}.${otherTeamNote}`,
           });
           setImportDrawerOpen(false);
         }
@@ -550,18 +718,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         onProgress: (done, total) => setUploadProgress({ done, total }),
       });
 
+      if (controller.signal.aborted) return;
       invalidateClientCache("all");
       await refreshAll();
       if (res.errors.length > 0) {
         const errText = res.errors.map((e) => `${e.file}: ${e.error}`).join(" | ");
         setBanner({
           kind: "err",
-          text: `Imported ${res.imported}, duplicates ${res.duplicates}, failed ${res.errors.length}: ${errText}`,
+          text: `Imported ${res.imported}, merged ${res.merged ?? 0}, duplicates ${res.duplicates}, failed ${res.errors.length}: ${errText}`,
         });
       } else {
         setBanner({
           kind: "ok",
-          text: `Bulk imported ${res.imported} .bin replay(s) (${res.duplicates} duplicate skipped out of ${res.total}).`,
+          text: `Bulk imported ${res.imported} replay(s), merged ${res.merged ?? 0} POV(s), skipped ${res.duplicates} duplicate(s) out of ${res.total}.`,
         });
         setImportDrawerOpen(false);
       }
@@ -571,14 +740,16 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : String(err),
+          text: friendlyErrorMessage(err, "Upload failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
-      setUploadProgress(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+        setUploadProgress(null);
+      }
     }
   };
 
@@ -602,6 +773,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         },
         { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       invalidateClientCache("all");
       await refreshAll();
       const errSuffix =
@@ -616,13 +788,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "Bulk folder import failed",
+          text: friendlyErrorMessage(err, "Bulk folder import failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
 
@@ -642,6 +816,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         },
         { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       invalidateClientCache("all");
       await refreshAll();
       const skipped = res.skippedNonCustom ?? 0;
@@ -656,13 +831,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "ADB sync failed",
+          text: friendlyErrorMessage(err, "ADB sync failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
 
@@ -678,6 +855,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         { scrimId: uploadScrimId || null },
         { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       invalidateClientCache("all");
       await refreshAll();
       setBanner({
@@ -690,13 +868,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "Drive sample import failed",
+          text: friendlyErrorMessage(err, "Drive sample import failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
 
@@ -719,6 +899,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         },
         { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       invalidateClientCache("all");
       await refreshAll();
       const errSuffix =
@@ -733,20 +914,23 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "Live Google Drive sync failed",
+          text: friendlyErrorMessage(err, "Live Google Drive sync failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
 
   const handleCreateScrim = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newScrimName.trim()) return;
+    if (!canManageMatches || !newScrimName.trim()) return;
     setBusyAction("scrim");
+    setBanner(null);
     try {
       await createScrim({
         name: newScrimName.trim(),
@@ -759,13 +943,40 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Failed to create scrim" });
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Failed to create scrim") });
     } finally {
       setBusyAction(null);
     }
   };
 
+  const handleDeleteScrim = async (s: ScrimRecord) => {
+    if (!canManageMatches || busyScrimId) return;
+    const ok = await confirm({
+      title: "Delete scrim",
+      message: `Delete scrim "${s.name}"? Linked matches will be kept and unlinked.`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setBusyScrimId(s.id);
+    setBanner(null);
+    try {
+      await deleteScrim(s.id);
+      if (appliedFilters.scrimId === s.id) {
+        updateFilterImmediate({ scrimId: "" });
+      }
+      setBanner({ kind: "ok", text: `Deleted scrim "${s.name}".` });
+      invalidateClientCache("all");
+      await refreshAll();
+    } catch (err) {
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Failed to delete scrim") });
+    } finally {
+      setBusyScrimId(null);
+    }
+  };
+
   const openEditScrim = (s: ScrimRecord) => {
+    setModalError(null);
     setEditingScrim(s);
     setScrimDraft({
       name: s.name,
@@ -779,6 +990,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     e.preventDefault();
     if (!editingScrim || !scrimDraft.name.trim()) return;
     setSavingEdit(true);
+    setModalError(null);
     try {
       await updateScrim(editingScrim.id, {
         name: scrimDraft.name.trim(),
@@ -791,18 +1003,19 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Failed to update scrim" });
+      setModalError(friendlyErrorMessage(err, "Failed to update scrim"));
     } finally {
       setSavingEdit(false);
     }
   };
 
   const openEditMatch = (r: ReplaySummary) => {
+    setModalError(null);
     setEditingMatch(r);
     setMatchDraft({
       scrimId: r.scrimId ?? "",
       teamTag: r.teamTag ?? "",
-      mapName: r.mapName,
+      mapName: resolveDisplayMapName(r),
       notes: r.notes ?? "",
       flagOverride: r.flagOverride ?? "",
     });
@@ -812,6 +1025,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     e.preventDefault();
     if (!editingMatch) return;
     setSavingEdit(true);
+    setModalError(null);
     try {
       await patchReplay(editingMatch.id, {
         scrimId: matchDraft.scrimId || null,
@@ -825,28 +1039,49 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Failed to update match" });
+      setModalError(friendlyErrorMessage(err, "Failed to update match"));
     } finally {
       setSavingEdit(false);
     }
   };
 
+  const handleInlineScrimAssign = async (r: ReplaySummary, nextScrimId: string) => {
+    if (!canManageMatches || busyMatchId) return;
+    setBusyMatchId(r.id);
+    setBanner(null);
+    try {
+      await patchReplay(r.id, { scrimId: nextScrimId || null });
+      invalidateClientCache("all");
+      await refreshAll();
+    } catch (err) {
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Failed to assign scrim") });
+    } finally {
+      setBusyMatchId(null);
+    }
+  };
+
   const handleQuickFlagOverride = async (r: ReplaySummary, nextOverride: ReplayFlagOverride | null) => {
+    if (busyFlagId) return;
+    setBusyFlagId(r.id);
+    setBanner(null);
     try {
       await patchReplay(r.id, { flagOverride: nextOverride });
+      const label = resolveDisplayMapName(r);
       setBanner({
         kind: "ok",
         text:
           nextOverride === "keep"
-            ? `Marked "${getTacticalMapById(r.mapId)?.displayName ?? r.mapName}" as valid scrim.`
+            ? `Marked "${label}" as valid scrim.`
             : nextOverride === "flagged"
-              ? `Flagged "${getTacticalMapById(r.mapId)?.displayName ?? r.mapName}" as non-scrim.`
-              : `Reset "${getTacticalMapById(r.mapId)?.displayName ?? r.mapName}" flag to auto.`,
+              ? `Flagged "${label}" as non-scrim.`
+              : `Reset "${label}" flag to auto.`,
       });
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Failed to update flag" });
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Failed to update flag") });
+    } finally {
+      setBusyFlagId(null);
     }
   };
 
@@ -862,32 +1097,62 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       return;
     }
     setBulkDeleting(true);
+    setBanner(null);
     try {
-      const res = await bulkDeleteReplays(ids);
+      let totalDeleted = 0;
+      for (let i = 0; i < ids.length; i += 100) {
+        const res = await bulkDeleteReplays(ids.slice(i, i + 100));
+        totalDeleted += res.deletedCount;
+      }
       setBulkDeleteOpen(false);
       setFlaggedView("clean");
       setBanner({
         kind: "ok",
-        text: `Deleted ${res.deletedCount} flagged replay(s).`,
+        text: `Deleted ${totalDeleted} flagged replay(s).`,
       });
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Bulk delete failed" });
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Bulk delete failed") });
     } finally {
       setBulkDeleting(false);
     }
   };
 
+  const resolveFocusScores = useCallback((r: ReplaySummary) => {
+    const povId = r.povPlayerIds?.[0];
+    const povPlayer = povId ? r.players?.find((p) => p.id === povId) : undefined;
+    const usTeam = r.focusTeam ?? povPlayer?.team ?? 0;
+    const oppTeam = usTeam === 0 ? 1 : 0;
+    const usScore = r.finalScore[usTeam] ?? 0;
+    const oppScore = r.finalScore[oppTeam] ?? 0;
+    return { usScore, oppScore };
+  }, []);
+
   const handleDeleteReplayConfirm = async (r: ReplaySummary) => {
-    const label = getTacticalMapById(r.mapId)?.displayName ?? r.mapName;
+    if (busyMatchId) return;
+    const label = resolveDisplayMapName(r);
+    const { usScore, oppScore } = resolveFocusScores(r);
+    const datePart = r.recordedAt
+      ? new Date(r.recordedAt).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : r.filename;
+    const povCount = r.povPlayerIds?.length ?? 0;
+    const povWarning =
+      povCount > 1 ? ` Includes ${povCount} merged player POVs.` : "";
     const ok = await confirm({
       title: "Delete match",
-      message: `Delete match "${label}" (${formatModeLabel(r.mode)})? This cannot be undone.`,
+      message: `Delete "${label}" (${formatModeLabel(r.mode)}, ${usScore}–${oppScore}, ${datePart})?${povWarning} This cannot be undone.`,
       confirmLabel: "Delete",
       tone: "danger",
     });
     if (!ok) return;
+    setBusyMatchId(r.id);
+    setBanner(null);
     try {
       if (authEnabled && activeTeam && cloudBackendReady) {
         await deleteCloudReplay(r.id);
@@ -897,7 +1162,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       invalidateClientCache("all");
       await refreshAll();
     } catch (err) {
-      setBanner({ kind: "err", text: err instanceof Error ? err.message : "Failed to delete match" });
+      setBanner({ kind: "err", text: friendlyErrorMessage(err, "Failed to delete match") });
+    } finally {
+      setBusyMatchId(null);
     }
   };
 
@@ -923,17 +1190,26 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "Export bundle failed",
+          text: friendlyErrorMessage(err, "Export bundle failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
 
   const handleImportBundle = async (file: File) => {
+    const ok = await confirm({
+      title: "Restore JSON backup",
+      message: `Import "${file.name}" (${(file.size / 1024).toFixed(0)} KB)? Existing matching records will be updated.`,
+      confirmLabel: "Restore backup",
+      tone: "danger",
+    });
+    if (!ok) return;
     setBusyAction("import");
     const controller = startCancelableOp(
       "Restoring JSON Backup",
@@ -954,44 +1230,39 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       } else {
         setBanner({
           kind: "err",
-          text: err instanceof Error ? err.message : "Import bundle failed",
+          text: friendlyErrorMessage(err, "Import bundle failed"),
         });
       }
     } finally {
-      opAbortRef.current = null;
-      setModalOp(null);
-      setBusyAction(null);
+      if (opAbortRef.current === controller) {
+        opAbortRef.current = null;
+        setModalOp(null);
+        setBusyAction(null);
+      }
     }
   };
-
-  const resolveFocusScores = useCallback((r: ReplaySummary) => {
-    const povId = r.povPlayerIds?.[0];
-    const povPlayer = povId ? r.players?.find((p) => p.id === povId) : undefined;
-    const usTeam = r.focusTeam ?? povPlayer?.team ?? 0;
-    const oppTeam = usTeam === 0 ? 1 : 0;
-    const usScore = r.finalScore[usTeam] ?? 0;
-    const oppScore = r.finalScore[oppTeam] ?? 0;
-    return { usScore, oppScore };
-  }, []);
 
   const summaryStats = useMemo(() => {
     const nonTrain = replays.filter((r) => r.mode !== "training");
     let w = 0;
     let l = 0;
+    let d = 0;
     for (const r of nonTrain) {
       const { usScore, oppScore } = resolveFocusScores(r);
       if (usScore > oppScore) w++;
       else if (oppScore > usScore) l++;
+      else d++;
     }
-    const wr = nonTrain.length > 0 ? Number(((w / nonTrain.length) * 100).toFixed(1)) : 0;
-    return { count: replays.length, wins: w, losses: l, winRate: wr };
+    const decided = w + l;
+    const wr = decided > 0 ? Number(((w / decided) * 100).toFixed(1)) : 0;
+    return { count: replays.length, wins: w, losses: l, draws: d, winRate: wr };
   }, [replays, resolveFocusScores]);
 
   const visibleReplays = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     const filtered = q
       ? replays.filter((r) => {
-          const mapName = (getTacticalMapById(r.mapId)?.displayName ?? r.mapName).toLowerCase();
+          const mapName = resolveDisplayMapName(r).toLowerCase();
           const modeLabel = formatModeLabel(r.mode).toLowerCase();
           const scrimName = (scrims.find((s) => s.id === r.scrimId)?.name ?? "").toLowerCase();
           const playerHit = (r.players ?? []).some((p) => p.ign.toLowerCase().includes(q));
@@ -1008,43 +1279,48 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     const dir = tableSort.dir === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
       switch (tableSort.key) {
-        case "map": {
-          const ma = getTacticalMapById(a.mapId)?.displayName ?? a.mapName;
-          const mb = getTacticalMapById(b.mapId)?.displayName ?? b.mapName;
-          return ma.localeCompare(mb) * dir;
-        }
+        case "map":
+          return resolveDisplayMapName(a).localeCompare(resolveDisplayMapName(b)) * dir;
         case "mode":
           return formatModeLabel(a.mode).localeCompare(formatModeLabel(b.mode)) * dir;
         case "result": {
           const sa = resolveFocusScores(a);
           const sb = resolveFocusScores(b);
-          const da = sa.usScore - sa.oppScore;
-          const db = sb.usScore - sb.oppScore;
-          return (da - db) * dir;
+          return (sa.usScore - sa.oppScore - (sb.usScore - sb.oppScore)) * dir;
         }
         case "duration":
           return (a.durationMs - b.durationMs) * dir;
         case "date":
-        default: {
-          const ta = a.recordedAt ?? 0;
-          const tb = b.recordedAt ?? 0;
-          return (ta - tb) * dir;
-        }
+        default:
+          return ((a.recordedAt ?? 0) - (b.recordedAt ?? 0)) * dir;
       }
     });
   }, [replays, tableSearch, tableSort, scrims, resolveFocusScores]);
 
+  const emptyLibraryNoError = !initialLoading && !loadError && replays.length === 0 && !hasActiveFilters;
+  const adbReady = Boolean(adbStatus?.available && adbStatus.devices.length > 0);
+
   return (
     <div
-      className="space-y-5"
-      onDragOver={(e) => {
+      className="space-y-4 sm:space-y-5"
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
+        dragDepthRef.current += 1;
         setIsDragging(true);
         setImportDrawerOpen(true);
       }}
-      onDragLeave={() => setIsDragging(false)}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+      }}
+      onDragLeave={() => {
+        if (dragDepthRef.current > 0) dragDepthRef.current -= 1;
+        if (dragDepthRef.current === 0) setIsDragging(false);
+      }}
       onDrop={async (e) => {
         e.preventDefault();
+        dragDepthRef.current = 0;
         setIsDragging(false);
         const binFiles = await collectDroppedBinFiles(e.dataTransfer);
         if (binFiles.length > 0) {
@@ -1055,26 +1331,27 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-lg font-semibold text-slate-100">My Matches</h1>
-          <p className="text-xs text-slate-400">
-            Review Garena &amp; Global CODM replays, organize scrim sets, or import new .bin files.
+          <p className="text-xs text-[#a0a6b2]">
+            Review Garena &amp; Global CODM custom scrims, organize sessions, or import new .bin files.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={refreshAll}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-white/10 bg-[#101214] text-xs text-slate-300 hover:text-white"
+            disabled={isRefreshing}
+            onClick={() => void refreshAll({ forceHealth: true })}
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 rounded-md border border-white/10 bg-[#101214] text-xs text-slate-300 hover:text-white disabled:opacity-50"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
             Refresh
           </button>
           <button
             type="button"
             onClick={() => setImportDrawerOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[6px] bg-bone text-canvas text-xs font-semibold hover:bg-white active:scale-[0.98] transition-[background-color,transform] duration-150"
+            className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3.5 rounded-[6px] bg-bone text-canvas text-xs font-semibold hover:bg-white active:scale-[0.98] transition-[background-color,transform] duration-150"
           >
             {importDrawerOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
             Import Replays
@@ -1100,52 +1377,67 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         isIos={pwaInstall.isIos}
       />
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-2.5">
-        <button
-          type="button"
-          onClick={() => setLibraryTab("matches")}
-          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
-            libraryTab === "matches"
-              ? "border-prism/40 bg-prism/15 text-prism-hi"
-              : "border-white/10 bg-[#101214] text-slate-400 hover:text-slate-200"
-          }`}
+      {runtimeMode !== "local" && (
+        <div
+          role="tablist"
+          aria-label="Library sections"
+          className="flex flex-wrap items-center gap-2 border-b border-white/[0.08] pb-2.5"
         >
-          Matches
-        </button>
-        <button
-          type="button"
-          onClick={() => setLibraryTab("history")}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
-            libraryTab === "history"
-              ? "border-prism/40 bg-prism/15 text-prism-hi"
-              : "border-white/10 bg-[#101214] text-slate-400 hover:text-slate-200"
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          Import History
-        </button>
-      </div>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === "matches"}
+            onClick={() => setLibraryTab("matches")}
+            className={`min-h-[44px] sm:min-h-[34px] px-3 rounded-md text-xs font-medium border transition-colors ${
+              libraryTab === "matches"
+                ? "border-prism/40 bg-prism/15 text-prism-hi"
+                : "border-white/10 bg-[#101214] text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Matches
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={libraryTab === "history"}
+            onClick={() => setLibraryTab("history")}
+            className={`min-h-[44px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-3 rounded-md text-xs font-medium border transition-colors ${
+              libraryTab === "history"
+                ? "border-prism/40 bg-prism/15 text-prism-hi"
+                : "border-white/10 bg-[#101214] text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            Import History
+          </button>
+        </div>
+      )}
 
       {banner && (
         <div
+          role={banner.kind === "err" ? "alert" : "status"}
           className={`rounded-md border px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
             banner.kind === "err"
               ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
               : "border-prism/40 bg-prism/10 text-prism-hi"
           }`}
         >
-          <span className="break-words">{banner.text}</span>
-          <div className="flex items-center gap-3 shrink-0">
+          <span className="break-words min-w-0 flex-1">{banner.text}</span>
+          <div className="flex items-center gap-2 shrink-0">
             {isCloudRuntime && libraryTab !== "history" && (
               <button
                 type="button"
                 onClick={() => setLibraryTab("history")}
-                className="text-prism hover:text-prism-soft underline underline-offset-2"
+                className="min-h-[36px] sm:min-h-0 px-1.5 text-prism hover:text-prism-soft underline underline-offset-2"
               >
                 Import History
               </button>
             )}
-            <button type="button" onClick={() => setBanner(null)} className="text-slate-400 hover:text-white">
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              className="min-h-[36px] sm:min-h-0 px-1.5 text-slate-300 hover:text-white"
+            >
               Dismiss
             </button>
           </div>
@@ -1155,7 +1447,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
       {loadError && (
         <InlineErrorBanner
           message={loadError}
-          onRetry={refreshAll}
+          onRetry={() => void refreshAll({ forceHealth: true })}
           onDismiss={() => setLoadError(null)}
         />
       )}
@@ -1173,985 +1465,1068 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         <div className="rounded-lg border border-white/10 bg-[#101214] p-3.5 sm:p-4 space-y-4">
           <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
             <span className="text-sm font-medium text-slate-100">
-              {isCloudRuntime ? "Import CODM .bin Replays" : "Import CODM Replays & Backups"}
+              {isCloudRuntime ? "Import CODM .bin Replays" : runtimeMode === "local" ? "Import CODM Replays & Backups" : "Loading import options…"}
             </span>
             <button
               type="button"
               onClick={() => setImportDrawerOpen(false)}
-              className="text-xs text-slate-400 hover:text-white"
+              className="min-h-[44px] sm:min-h-[30px] px-2 text-xs text-slate-400 hover:text-white"
             >
               Close
             </button>
           </div>
 
-          <div className={`grid grid-cols-1 gap-4 ${isCloudRuntime ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}>
-            <div
-              className={`rounded-lg border p-4 transition-colors flex flex-col justify-between ${
-                isDragging ? "border-prism bg-prism/10" : "border-white/10 bg-[#08090a]"
-              }`}
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-prism" />
-                    Bulk Import .bin Replays
-                  </h2>
-                  <span className="text-[11px] font-mono text-slate-500">50 MB / file</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                  <label className="space-y-1">
-                    <span className="text-slate-400">Region</span>
-                    <PrismSelect
-                      aria-label="Upload region override"
-                      value={uploadRegion}
-                      onChange={(e) => setUploadRegion(e.target.value as "auto" | ReplayRegion)}
-                      className="w-full rounded border border-white/10 bg-[#101214] px-2 py-1.5 text-slate-200"
-                    >
-                      <option value="auto">Auto-detect</option>
-                      <option value="garena">Garena</option>
-                      <option value="global">Global</option>
-                    </PrismSelect>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-400">Scrim Set</span>
-                    <PrismSelect
-                      aria-label="Target scrim for imports"
-                      value={uploadScrimId}
-                      onChange={(e) => setUploadScrimId(e.target.value)}
-                      disabled={scrims.length === 0}
-                      className="w-full rounded border border-white/10 bg-[#101214] px-2 py-1.5 text-slate-200 disabled:opacity-50"
-                    >
-                      <option value="">{scrims.length === 0 ? "No scrims yet" : "No scrim"}</option>
-                      {scrims.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </PrismSelect>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-400">Team Tag</span>
-                    <input
-                      type="text"
-                      placeholder="Roster..."
-                      aria-label="Team tag for imports"
-                      value={uploadTeamTag}
-                      onChange={(e) => setUploadTeamTag(e.target.value)}
-                      className="w-full rounded border border-white/10 bg-[#101214] px-2 py-1.5 text-slate-200"
-                    />
-                  </label>
-                </div>
-              </div>
-              <div className="pt-3 space-y-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".bin,application/octet-stream"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files) handleFilesUpload(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-                <input
-                  ref={folderInputRef}
-                  type="file"
-                  accept=".bin,application/octet-stream"
-                  multiple
-                  {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files) handleFilesUpload(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busyAction === "upload" || busyAction === "local-dir"}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="py-2.5 sm:py-2 px-2.5 rounded bg-prism text-slate-950 font-semibold text-xs hover:bg-prism disabled:opacity-50"
-                  >
-                    {busyAction === "upload" && uploadProgress
-                      ? `Uploading ${uploadProgress.done}/${uploadProgress.total}...`
-                      : "Select .bin File(s)"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction === "upload" || busyAction === "local-dir"}
-                    onClick={() => folderInputRef.current?.click()}
-                    className="py-2.5 sm:py-2 px-2.5 rounded border border-prism/40 bg-prism/15 text-prism-hi font-semibold text-xs hover:bg-prism/25 disabled:opacity-50"
-                  >
-                    Select Folder (.bin)
-                  </button>
-                </div>
-                {!isCloudRuntime && (
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="Local folder path (e.g. F:\replays\dec16)"
-                    aria-label="Local folder path for bulk .bin import"
-                    value={localBulkDir}
-                    onChange={(e) => setLocalBulkDir(e.target.value)}
-                    className="flex-1 min-w-0 rounded border border-white/10 bg-[#101214] px-2 py-1 font-mono text-[11px] text-slate-200"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyAction === "upload" || busyAction === "local-dir" || !localBulkDir.trim()}
-                    onClick={handleLocalDirBulkImport}
-                    className="px-2.5 py-1 rounded border border-white/10 bg-[#101214] text-slate-200 text-[11px] font-medium hover:border-prism/60 disabled:opacity-40 shrink-0"
-                  >
-                    {busyAction === "local-dir" ? "Importing..." : "Bulk Import"}
-                  </button>
-                </div>
-                )}
-              </div>
+          {runtimeMode === "unknown" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <SkeletonBlock className="h-36 w-full" />
+              <SkeletonBlock className="h-36 w-full" />
             </div>
-
-            {!isCloudRuntime && (
-            <div className="rounded-lg border border-white/10 bg-[#08090a] p-4 flex flex-col justify-between">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                    <Smartphone className="w-4 h-4 text-prism" />
-                    Android ADB Pull (Read-Only)
-                  </h2>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    {adbStatus?.available
-                      ? `${adbStatus.devices.length} device`
-                      : "ADB check"}
-                  </span>
+          ) : (
+            <div className={`grid grid-cols-1 gap-4 ${isCloudRuntime ? "lg:grid-cols-2" : "lg:grid-cols-3"}`}>
+              <div
+                className={`rounded-lg border p-4 transition-colors flex flex-col justify-between ${
+                  isDragging ? "border-prism bg-prism/10" : "border-white/10 bg-[#08090a]"
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                      <Upload className="w-4 h-4 text-prism shrink-0" />
+                      Bulk Import .bin Replays
+                    </h2>
+                    <span className="text-[11px] font-mono text-[#949ca8] shrink-0">
+                      {isCloudRuntime ? "Max 25 MB" : "50 MB / file"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-slate-400">Region</span>
+                      <PrismSelect
+                        aria-label="Upload region override"
+                        value={uploadRegion}
+                        onChange={(e) => setUploadRegion(e.target.value as "auto" | ReplayRegion)}
+                        className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-[#101214] px-2 text-slate-200"
+                      >
+                        <option value="auto">Auto-detect</option>
+                        <option value="garena">Garena</option>
+                        <option value="global">Global</option>
+                      </PrismSelect>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400">Scrim Set</span>
+                      <PrismSelect
+                        aria-label="Target scrim for imports"
+                        value={uploadScrimId}
+                        onChange={(e) => setUploadScrimId(e.target.value)}
+                        disabled={scrims.length === 0}
+                        className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-[#101214] px-2 text-slate-200 disabled:opacity-50"
+                      >
+                        <option value="">{scrims.length === 0 ? "No scrims yet" : "No scrim"}</option>
+                        {scrims.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </PrismSelect>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-slate-400">Team Tag</span>
+                      <input
+                        type="text"
+                        placeholder="Roster..."
+                        aria-label="Team tag for imports"
+                        value={uploadTeamTag}
+                        onChange={(e) => setUploadTeamTag(e.target.value)}
+                        className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-[#101214] px-2 text-slate-200"
+                      />
+                    </label>
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Pulls Custom Rooms only via read-only stream (ranked &amp; practice skipped at header; zero writes to game files).
-                </p>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-slate-400">CODM Package</span>
-                  <PrismSelect
-                    aria-label="CODM Android package"
-                    value={selectedPackage}
-                    onChange={(e) => setSelectedPackage(e.target.value as SupportedCodmPackage)}
-                    className="w-full rounded border border-white/10 bg-[#101214] px-2 py-1 font-mono text-xs text-slate-200"
-                  >
-                    {SUPPORTED_CODM_PACKAGES.map((pkg) => (
-                      <option key={pkg} value={pkg}>
-                        {pkg} {pkg === DEFAULT_CODM_PACKAGE ? "(Garena)" : "(Global)"}
-                      </option>
-                    ))}
-                  </PrismSelect>
-                </label>
-              </div>
-              <div className="pt-3">
-                <button
-                  type="button"
-                  disabled={busyAction === "adb"}
-                  onClick={handleAdbSync}
-                  className="w-full py-2 px-3 rounded border border-prism/40 bg-prism/15 text-prism-hi font-medium text-xs hover:bg-prism/25 disabled:opacity-50"
-                >
-                  {busyAction === "adb" ? "Pulling Custom Replays..." : "Pull Custom Scrims (Read-Only)"}
-                </button>
-              </div>
-            </div>
-            )}
-
-            {isCloudRuntime ? (
-              <BinImportGuide />
-            ) : (
-            <div className="rounded-lg border border-white/10 bg-[#08090a] p-4 flex flex-col justify-between">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                    <Cloud className="w-4 h-4 text-amber-400" />
-                    ZArchiver → Drive <span className="font-mono text-slate-400">bin</span>
-                  </h2>
-                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                    {driveStatus?.availableFiles.length ?? 0} local
-                  </span>
-                </div>
-                <div className="text-[11px] font-mono text-slate-400 truncate">
-                  {driveStatus?.folderId ?? "1rdQmkHZ6d5G1yCe9n5w8mIrxlHxQoZpq"}
-                </div>
-                <input
-                  type="text"
-                  placeholder="Custom Drive folder URL or ID (optional)"
-                  aria-label="Google Drive folder URL or ID"
-                  value={driveFolderInput}
-                  onChange={(e) => setDriveFolderInput(e.target.value)}
-                  className="w-full rounded border border-white/10 bg-[#101214] px-2 py-1 font-mono text-[11px] text-slate-200"
-                />
-                {driveStatus?.folderUrl && (
-                  <a
-                    href={driveStatus.folderUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-prism hover:text-prism-soft"
-                  >
-                    Open Drive Folder
-                    <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
-              </div>
-
-              <div className="pt-3 space-y-2">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busyAction === "drive" || busyAction === "drive-sync"}
-                    onClick={handleDriveImport}
-                    className="py-1.5 px-2 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200 font-medium text-xs hover:bg-amber-500/25 disabled:opacity-50"
-                  >
-                    {busyAction === "drive" ? "Importing..." : "Import Local Drive Samples"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyAction === "drive" || busyAction === "drive-sync"}
-                    onClick={handleRemoteDriveSync}
-                    className="py-1.5 px-2 rounded border border-white/10 bg-[#101214] text-slate-200 font-medium text-xs hover:border-amber-400/60 disabled:opacity-50"
-                  >
-                    {busyAction === "drive-sync" ? "Syncing..." : "Sync Live Drive"}
-                  </button>
-                </div>
-                <div className="flex gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={handleExportBundle}
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-1 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
-                  >
-                    <Download className="w-3 h-3" />
-                    Export JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => bundleInputRef.current?.click()}
-                    className="flex-1 inline-flex items-center justify-center gap-1 py-1 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
-                  >
-                    <Upload className="w-3 h-3" />
-                    Restore JSON
-                  </button>
+                <div className="pt-3 space-y-2">
                   <input
-                    ref={bundleInputRef}
+                    ref={fileInputRef}
                     type="file"
-                    accept="application/json"
+                    accept=".bin,application/octet-stream"
+                    multiple
                     className="hidden"
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) handleImportBundle(f);
+                      if (e.target.files) handleFilesUpload(e.target.files);
+                      e.target.value = "";
                     }}
                   />
+                  <input
+                    ref={folderInputRef}
+                    type="file"
+                    accept=".bin,application/octet-stream"
+                    multiple
+                    {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files) handleFilesUpload(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={busyAction === "upload" || busyAction === "local-dir"}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded bg-prism text-slate-950 font-semibold text-xs hover:bg-prism-soft disabled:opacity-50"
+                    >
+                      {busyAction === "upload" && uploadProgress
+                        ? `Uploading ${uploadProgress.done}/${uploadProgress.total}...`
+                        : "Select .bin File(s)"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction === "upload" || busyAction === "local-dir"}
+                      onClick={() => folderInputRef.current?.click()}
+                      className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded border border-prism/40 bg-prism/15 text-prism-hi font-semibold text-xs hover:bg-prism/25 disabled:opacity-50"
+                    >
+                      Select Folder (.bin)
+                    </button>
+                  </div>
+                  {!isCloudRuntime && (
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        placeholder="Local folder path (e.g. /replays/dec16)"
+                        aria-label="Local folder path for bulk .bin import"
+                        value={localBulkDir}
+                        onChange={(e) => setLocalBulkDir(e.target.value)}
+                        className="flex-1 min-w-0 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#101214] px-2 font-mono text-[11px] text-slate-200"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyAction === "upload" || busyAction === "local-dir" || !localBulkDir.trim()}
+                        onClick={handleLocalDirBulkImport}
+                        className="min-h-[44px] sm:min-h-[32px] px-2.5 rounded border border-white/10 bg-[#101214] text-slate-200 text-[11px] font-medium hover:border-prism/60 disabled:opacity-40 shrink-0"
+                      >
+                        {busyAction === "local-dir" ? "Importing..." : "Bulk Import"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
+
+              {!isCloudRuntime && (
+                <div className="rounded-lg border border-white/10 bg-[#08090a] p-4 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-prism shrink-0" />
+                        Android ADB Pull (Read-Only)
+                      </h2>
+                      <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                        {adbStatus?.available
+                          ? `${adbStatus.devices.length} device`
+                          : "No device"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#a0a6b2]">
+                      Pulls Custom Rooms only via read-only stream (ranked &amp; practice skipped at header; zero writes to game files).
+                    </p>
+                    <label className="block space-y-1 text-xs">
+                      <span className="text-slate-400">CODM Package</span>
+                      <PrismSelect
+                        aria-label="CODM Android package"
+                        value={selectedPackage}
+                        onChange={(e) => setSelectedPackage(e.target.value as SupportedCodmPackage)}
+                        className="w-full min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#101214] px-2 font-mono text-xs text-slate-200"
+                      >
+                        {SUPPORTED_CODM_PACKAGES.map((pkg) => (
+                          <option key={pkg} value={pkg}>
+                            {pkg} {pkg === DEFAULT_CODM_PACKAGE ? "(Garena)" : "(Global)"}
+                          </option>
+                        ))}
+                      </PrismSelect>
+                    </label>
+                  </div>
+                  <div className="pt-3">
+                    <button
+                      type="button"
+                      disabled={busyAction === "adb" || (adbStatus !== null && !adbReady)}
+                      onClick={handleAdbSync}
+                      className="w-full min-h-[44px] sm:min-h-[36px] px-3 rounded border border-prism/40 bg-prism/15 text-prism-hi font-medium text-xs hover:bg-prism/25 disabled:opacity-50"
+                    >
+                      {busyAction === "adb" ? "Pulling Custom Replays..." : "Pull Custom Scrims (Read-Only)"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isCloudRuntime ? (
+                <BinImportGuide />
+              ) : (
+                <div className="rounded-lg border border-white/10 bg-[#08090a] p-4 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                        <Cloud className="w-4 h-4 text-amber-400 shrink-0" />
+                        ZArchiver → Drive <span className="font-mono text-slate-400">bin</span>
+                      </h2>
+                      <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
+                        {driveStatus?.availableFiles.length ?? 0} local
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-[#949ca8] truncate">
+                      {driveStatus?.folderId ?? "Set PRISM_DRIVE_FOLDER_ID or paste URL below"}
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Google Drive folder URL or ID"
+                      aria-label="Google Drive folder URL or ID"
+                      value={driveFolderInput}
+                      onChange={(e) => setDriveFolderInput(e.target.value)}
+                      className="w-full min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#101214] px-2 font-mono text-[11px] text-slate-200"
+                    />
+                    {driveStatus?.folderUrl && (
+                      <a
+                        href={driveStatus.folderUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-0 text-xs text-prism hover:text-prism-soft"
+                      >
+                        Open Drive Folder
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="pt-3 space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busyAction === "drive" || busyAction === "drive-sync"}
+                        onClick={handleDriveImport}
+                        className="min-h-[44px] sm:min-h-[34px] px-2 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200 font-medium text-xs hover:bg-amber-500/25 disabled:opacity-50"
+                      >
+                        {busyAction === "drive" ? "Importing..." : "Import Local Samples"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === "drive" || busyAction === "drive-sync" || (!driveFolderInput.trim() && !driveStatus?.folderId)}
+                        onClick={handleRemoteDriveSync}
+                        className="min-h-[44px] sm:min-h-[34px] px-2 rounded border border-white/10 bg-[#101214] text-slate-200 font-medium text-xs hover:border-amber-400/60 disabled:opacity-50"
+                      >
+                        {busyAction === "drive-sync" ? "Syncing..." : "Sync Live Drive"}
+                      </button>
+                    </div>
+                    <div className="flex gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        disabled={busyAction === "export" || busyAction === "import"}
+                        onClick={handleExportBundle}
+                        className="flex-1 inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        Export JSON
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === "export" || busyAction === "import"}
+                        onClick={() => bundleInputRef.current?.click()}
+                        className="flex-1 inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white disabled:opacity-50"
+                      >
+                        <Upload className="w-3 h-3" />
+                        Restore JSON
+                      </button>
+                      <input
+                        ref={bundleInputRef}
+                        type="file"
+                        accept="application/json"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void handleImportBundle(f);
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
-      {libraryTab === "history" ? (
+      {libraryTab === "history" && runtimeMode !== "local" ? (
         <ImportHistoryPanel isCloudRuntime={isCloudRuntime} />
       ) : (
-      <>
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-4 rounded-lg border border-white/10 bg-[#101214] p-4 flex items-center justify-between">
-          {initialLoading ? (
-            <>
-              <div className="space-y-2">
-                <SkeletonBlock className="h-3 w-24" />
-                <SkeletonBlock className="h-7 w-16" />
-              </div>
-              <div className="space-y-2 flex flex-col items-end">
-                <SkeletonBlock className="h-5 w-28" />
-                <SkeletonBlock className="h-3 w-16" />
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <div className="text-xs text-slate-400">Matches Shown</div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-slate-100 mt-0.5">
-                  {summaryStats.count}
-                </div>
-              </div>
-              <div className="text-right font-mono tabular-nums">
-                <div className="text-lg font-semibold font-mono tabular-nums text-prism">{summaryStats.winRate.toFixed(1)}% Win Rate</div>
-                <div className="text-xs text-slate-400">
-                  {summaryStats.wins}W – {summaryStats.losses}L
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="lg:col-span-8 rounded-lg border border-white/10 bg-[#101214] p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
-              <FolderOpen className="w-4 h-4 text-prism" />
-              Scrim Sessions
-            </div>
-            <form onSubmit={handleCreateScrim} className="flex flex-wrap items-center gap-1.5 text-xs">
-              <input
-                type="text"
-                placeholder="Scrim title"
-                value={newScrimName}
-                onChange={(e) => setNewScrimName(e.target.value)}
-                className="rounded border border-white/10 bg-[#08090a] px-2.5 py-1 text-slate-200 w-32"
-              />
-              <input
-                type="text"
-                placeholder="Opponent"
-                value={newScrimOpponent}
-                onChange={(e) => setNewScrimOpponent(e.target.value)}
-                className="rounded border border-white/10 bg-[#08090a] px-2.5 py-1 text-slate-200 w-24"
-              />
-              <input
-                type="text"
-                placeholder="Team"
-                aria-label="Scrim team tag"
-                value={newScrimTeamTag}
-                onChange={(e) => setNewScrimTeamTag(e.target.value)}
-                className="rounded border border-white/10 bg-[#08090a] px-2.5 py-1 text-slate-200 w-20"
-              />
-              <button
-                type="submit"
-                disabled={busyAction === "scrim" || !newScrimName.trim()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/60 disabled:opacity-40"
-              >
-                <Plus className="w-3.5 h-3.5 text-prism" />
-                Add
-              </button>
-            </form>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setDraftFilters((prev) => ({ ...prev, scrimId: "" }))}
-              className={`px-2.5 py-1 rounded border ${
-                draftFilters.scrimId === ""
-                  ? "bg-white/10 border-white/25 text-white font-medium"
-                  : "bg-[#08090a] border-white/10 text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              All Scrims
-            </button>
-            {scrims.map((s) => (
-              <div
-                key={s.id}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border ${
-                  draftFilters.scrimId === s.id
-                    ? "bg-prism/15 border-prism/50 text-prism-hi"
-                    : "bg-[#08090a] border-white/10 text-slate-300"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDraftFilters((prev) => ({
-                      ...prev,
-                      scrimId: prev.scrimId === s.id ? "" : s.id,
-                    }))
-                  }
-                >
-                  {s.name}
-                  {s.teamTag ? ` [${s.teamTag}]` : ""}
-                  {s.opponent ? ` · vs ${s.opponent}` : ""}
-                  <span className="ml-1.5 font-mono text-[10px] text-slate-400">
-                    ({s.wins ?? 0}-{s.losses ?? 0})
-                  </span>
-                </button>
-                {canManageMatches && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openEditScrim(s)}
-                      aria-label={`Edit scrim ${s.name}`}
-                      title="Edit scrim session"
-                      className="text-slate-500 hover:text-prism-soft"
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const ok = await confirm({
-                          title: "Delete scrim",
-                          message: `Delete scrim "${s.name}"? Matches will be kept and unlinked.`,
-                          confirmLabel: "Delete",
-                          tone: "danger",
-                        });
-                        if (!ok) return;
-                        await deleteScrim(s.id);
-                        invalidateClientCache("all");
-                        await refreshAll();
-                      }}
-                      aria-label={`Delete scrim ${s.name}`}
-                      title="Delete scrim session"
-                      className="text-slate-500 hover:text-rose-400"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-white/10 bg-[#101214] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="flex items-center gap-1.5">
-              <PrismSelect
-                aria-label="Filter matches by team"
-                value={draftFilters.teamTag}
-                onChange={(e) => setDraftFilters((prev) => ({ ...prev, teamTag: e.target.value }))}
-                className="rounded border border-white/10 bg-[#08090a] px-2 py-1 text-slate-200"
-              >
-                <option value="">All Teams</option>
-                {(rosters ?? []).length > 0 && (
-                  <optgroup label="Combined Rosters">
-                    {rosters.map((r) => (
-                      <option key={r.id} value={`roster:${r.id}`}>
-                        {r.name} ({r.memberIds.length})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {(teams ?? []).length > 0 && (
-                  <optgroup label="Tags">
-                    {teams.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </PrismSelect>
+        <>
+          {/* Prominent above-the-fold empty state on fresh workspaces */}
+          {emptyLibraryNoError && (
+            <div className="rounded-lg border border-prism/25 bg-[#101214] p-6 text-center space-y-3">
+              <div className="text-sm font-semibold text-[#f4f5f7]">No scrim replays yet</div>
+              <p className="text-xs text-[#a0a6b2] max-w-md mx-auto">
+                Upload CODM custom room <code className="font-mono text-slate-200">.bin</code> replays to unlock 2D playback, debriefs, and team stats.
+              </p>
               <button
                 type="button"
-                onClick={() => setRosterModalOpen(true)}
-                className="px-2 py-1 rounded border border-prism/35 bg-prism/10 text-prism-hi hover:bg-prism/20 text-[11px] font-medium whitespace-nowrap"
-                title="Set your IGN and combine teammates/subs into a roster"
+                onClick={() => setImportDrawerOpen(true)}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-md bg-prism hover:bg-prism-soft text-prism-ink text-xs font-semibold"
               >
-                {perspective.playerId || rosters.length > 0 ? "Team / IGN" : "+ Set My IGN"}
+                <Upload className="w-4 h-4" />
+                Import Your First Replay
               </button>
             </div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-prism/40 bg-prism/15 text-prism-hi font-medium">
-              Custom Competitive Scrims
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-4 rounded-lg border border-white/10 bg-[#101214] p-4 flex items-center justify-between">
+              {initialLoading ? (
+                <>
+                  <div className="space-y-2">
+                    <SkeletonBlock className="h-3 w-24" />
+                    <SkeletonBlock className="h-7 w-16" />
+                  </div>
+                  <div className="space-y-2 flex flex-col items-end">
+                    <SkeletonBlock className="h-5 w-28" />
+                    <SkeletonBlock className="h-3 w-16" />
+                  </div>
+                </>
+              ) : loadError && replays.length === 0 ? (
+                <>
+                  <div>
+                    <div className="text-xs text-[#a0a6b2]">Matches Shown</div>
+                    <div className="text-2xl font-semibold font-mono tabular-nums text-[#949ca8] mt-0.5">
+                      —
+                    </div>
+                  </div>
+                  <div className="text-right font-mono text-xs text-[#949ca8]">
+                    Stats unavailable offline
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <div className="text-xs text-[#a0a6b2]">Matches Shown</div>
+                    <div className="text-2xl font-semibold font-mono tabular-nums text-slate-100 mt-0.5">
+                      {summaryStats.count}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-lg font-semibold text-prism">
+                      {summaryStats.wins + summaryStats.losses > 0
+                        ? `${summaryStats.winRate.toFixed(1)}% Win Rate`
+                        : "—"}
+                    </div>
+                    <div className="text-xs text-[#a0a6b2]">
+                      {summaryStats.wins}W – {summaryStats.losses}L
+                      {summaryStats.draws > 0 ? ` – ${summaryStats.draws}D` : ""}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
-            {(flaggedCount > 0 || flaggedView !== "clean") && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFlaggedView((prev) =>
-                      prev === "clean" ? "only" : prev === "only" ? "include" : "clean",
-                    )
-                  }
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium transition-colors ${
-                    flaggedView !== "clean"
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                      : "border-white/10 bg-[#08090a] text-slate-400 hover:text-amber-200"
-                  }`}
-                  title="Cycle between Clean Scrims Only, Flagged Only, and All Including Flagged"
-                >
-                  <Flag className="w-3 h-3" />
-                  {flaggedView === "clean"
-                    ? `Show Flagged (${flaggedCount})`
-                    : flaggedView === "only"
-                      ? `Flagged Only (${flaggedCount})`
-                      : `All incl. Flagged (${flaggedCount})`}
-                </button>
-                {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setBulkDeleteOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 font-medium transition-colors"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    Delete Flagged ({flaggedVisibleReplays.length})
-                  </button>
+
+            <div className="lg:col-span-8 rounded-lg border border-white/10 bg-[#101214] p-4 space-y-2.5 min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
+                  <FolderOpen className="w-4 h-4 text-prism shrink-0" />
+                  Scrim Sessions
+                </div>
+                {canManageMatches && (
+                  <form onSubmit={handleCreateScrim} className="flex flex-wrap items-center gap-1.5 text-xs w-full sm:w-auto">
+                    <input
+                      type="text"
+                      aria-label="New scrim title"
+                      placeholder="Scrim title"
+                      value={newScrimName}
+                      onChange={(e) => setNewScrimName(e.target.value)}
+                      className="flex-1 sm:flex-none min-w-[110px] sm:w-32 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#08090a] px-2.5 text-slate-200"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Scrim opponent"
+                      placeholder="Opponent"
+                      value={newScrimOpponent}
+                      onChange={(e) => setNewScrimOpponent(e.target.value)}
+                      className="flex-1 sm:flex-none min-w-[96px] sm:w-24 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#08090a] px-2.5 text-slate-200"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Tag"
+                      aria-label="Scrim team tag"
+                      value={newScrimTeamTag}
+                      onChange={(e) => setNewScrimTeamTag(e.target.value)}
+                      className="w-20 min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#08090a] px-2.5 text-slate-200"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction === "scrim" || !newScrimName.trim()}
+                      className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[32px] px-3 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/60 disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-prism" />
+                      Add
+                    </button>
+                  </form>
                 )}
               </div>
-            )}
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  ["", "All Modes"],
-                  ["hardpoint", "Hardpoint"],
-                  ["snd", "S&D"],
-                  ["control", "Control"],
-                ] as const
-              ).map(([m, label]) => (
+
+              <div className="flex flex-wrap gap-1.5 text-xs min-w-0">
                 <button
-                  key={label}
                   type="button"
-                  onClick={() => setDraftFilters((prev) => ({ ...prev, mode: m }))}
-                  className={`px-2.5 py-1 rounded border transition-colors ${
-                    draftFilters.mode === m
+                  onClick={() => updateFilterImmediate({ scrimId: "" })}
+                  className={`min-h-[44px] sm:min-h-[30px] px-3 rounded border transition-colors ${
+                    appliedFilters.scrimId === ""
                       ? "bg-white/10 border-white/25 text-white font-medium"
                       : "bg-[#08090a] border-white/10 text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {label}
+                  All Scrims
                 </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={tableSearch}
-                onChange={(e) => setTableSearch(e.target.value)}
-                placeholder="Search map, player, scrim..."
-                aria-label="Search matches"
-                className="w-48 pl-7 pr-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
-              />
-            </div>
-            {!initialLoading && isRefreshing && <UpdatingBadge />}
-            {isFiltersDirty && (
-              <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200 font-medium">
-                Pending changes
-              </span>
-            )}
-            {isFiltersDirty && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="px-2 py-1 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
-              >
-                Reset
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleApplyFilters}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded font-semibold transition-colors ${
-                isFiltersDirty
-                  ? "bg-prism text-prism-ink hover:bg-prism-soft"
-                  : "border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
-              }`}
-            >
-              Apply Filters
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile card list (< 640px) */}
-        <div className={`sm:hidden divide-y divide-white/[0.06] ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>
-          <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[#08090a]/70 text-xs">
-            <PrismSelect
-              aria-label="Sort matches on mobile"
-              sheetTitle="Sort matches"
-              value={tableSort.key}
-              onChange={(e) =>
-                setTableSort((prev) => ({
-                  key: e.target.value as typeof prev.key,
-                  dir: prev.dir,
-                }))
-              }
-              className="rounded border border-white/10 bg-[#101214] px-2 py-1 text-[11px] text-[#f4f5f7]"
-            >
-              <option value="date">Sort: Date</option>
-              <option value="map">Sort: Map</option>
-              <option value="mode">Sort: Mode</option>
-              <option value="result">Sort: Result</option>
-              <option value="duration">Sort: Duration</option>
-            </PrismSelect>
-            <button
-              type="button"
-              onClick={() =>
-                setTableSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
-              }
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 bg-[#101214] text-[11px] text-[#a0a6b2]"
-            >
-              {tableSort.dir === "desc" ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />}
-              {tableSort.dir === "desc" ? "Desc" : "Asc"}
-            </button>
-          </div>
-          {initialLoading ? (
-            <div className="p-3 space-y-2.5">
-              <SkeletonBlock className="h-24 w-full" />
-              <SkeletonBlock className="h-24 w-full" />
-              <SkeletonBlock className="h-24 w-full" />
-            </div>
-          ) : visibleReplays.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-400">
-              {replays.length === 0 ? (
-                <>
-                  No replays yet. Tap <span className="text-slate-200 font-medium">Import Replays</span> above for upload steps.
-                </>
-              ) : (
-                <>No matches match &ldquo;{tableSearch}&rdquo;.</>
-              )}
-            </div>
-          ) : (
-            visibleReplays.map((r) => {
-              const { usScore, oppScore } = resolveFocusScores(r);
-              const won = usScore > oppScore;
-              const lost = oppScore > usScore;
-              const resolvedMapName = getTacticalMapById(r.mapId)?.displayName ?? r.mapName;
-              const scrimName = scrims.find((s) => s.id === r.scrimId)?.name ?? null;
-              const playedLabel = r.recordedAt
-                ? new Date(r.recordedAt).toLocaleString(undefined, {
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "Match";
-              return (
-                <div key={r.id} className="p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-medium text-sm text-[#f4f5f7]">{resolvedMapName}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-[#a0a6b2]">
-                          {r.region}
-                        </span>
-                        {(r.qualityFlags ?? []).map((f) => (
-                          <span
-                            key={f}
-                            className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[9px] text-amber-200"
-                          >
-                            {FLAG_BADGE_LABELS[f] ?? f}
-                          </span>
-                        ))}
-                        {r.flagOverride === "keep" && (
-                          <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[9px] text-prism-hi">
-                            KEPT
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-[#a0a6b2] mt-0.5 font-mono tabular-nums">
-                        {formatModeLabel(r.mode)} · {formatDurationCompact(r.durationMs)} · {playedLabel}
-                      </div>
-                      <div className="text-[11px] text-[#6c7382] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                        <span>
-                          {r.killsCount} kills{scrimName ? ` · Scrim: ${scrimName}` : ""}
-                        </span>
-                        {r.uploadedByName && (
-                          <span className="px-1.5 py-0 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#a0a6b2]">
-                            by {r.uploadedByName}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 inline-flex items-center px-2 py-0.5 rounded font-mono text-[11px] font-semibold tabular-nums ${
-                        won
-                          ? "bg-prism/15 text-prism-soft"
-                          : lost
-                            ? "bg-rose-500/15 text-rose-300"
-                            : "bg-white/10 text-slate-300"
+                {scrims.map((s) => {
+                  const draws = (s as ScrimRecord & { draws?: number }).draws ?? 0;
+                  const active = appliedFilters.scrimId === s.id;
+                  const isDeleting = busyScrimId === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`inline-flex items-stretch max-w-full min-w-0 rounded border overflow-hidden ${
+                        active
+                          ? "bg-prism/15 border-prism/50 text-prism-hi"
+                          : "bg-[#08090a] border-white/10 text-slate-300"
                       }`}
                     >
-                      {won ? "WIN" : lost ? "LOSS" : "DRAW"} {usScore}–{oppScore}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateFilterImmediate({
+                            scrimId: active ? "" : s.id,
+                          })
+                        }
+                        className="min-w-0 min-h-[44px] sm:min-h-[30px] px-2.5 py-1 text-left break-words"
+                      >
+                        <span className="break-words">{s.name}</span>
+                        {s.teamTag ? <span className="text-[#949ca8]"> [{s.teamTag}]</span> : null}
+                        {s.opponent ? <span className="text-[#a0a6b2]"> · vs {s.opponent}</span> : null}
+                        <span className="ml-1.5 font-mono text-[10px] text-[#949ca8] whitespace-nowrap">
+                          ({s.wins ?? 0}-{s.losses ?? 0}{draws > 0 ? `-${draws}` : ""})
+                        </span>
+                      </button>
+                      {canManageMatches && (
+                        <div className="flex items-stretch shrink-0 border-l border-white/10">
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => openEditScrim(s)}
+                            aria-label={`Edit scrim ${s.name}`}
+                            title="Edit scrim session"
+                            className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center text-slate-400 hover:text-prism-soft hover:bg-white/[0.04] disabled:opacity-40"
+                          >
+                            <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDeleteScrim(s)}
+                            aria-label={`Delete scrim ${s.name}`}
+                            title="Delete scrim session"
+                            className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center border-l border-white/10 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-white/10 bg-[#101214] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-3.5 sm:px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <PrismSelect
+                    aria-label="Filter matches by team"
+                    value={appliedFilters.teamTag}
+                    onChange={(e) => updateFilterImmediate({ teamTag: e.target.value })}
+                    className="min-h-[44px] sm:min-h-[32px] rounded border border-white/10 bg-[#08090a] px-2 text-slate-200"
+                  >
+                    <option value="">All Teams</option>
+                    {(rosters ?? []).length > 0 && (
+                      <optgroup label="Combined Rosters">
+                        {rosters.map((r) => (
+                          <option key={r.id} value={`roster:${r.id}`}>
+                            {r.name} ({r.memberIds.length})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {(teams ?? []).length > 0 && (
+                      <optgroup label="Tags">
+                        {teams.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </PrismSelect>
+                  <button
+                    type="button"
+                    onClick={() => setRosterModalOpen(true)}
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 rounded border border-prism/35 bg-prism/10 text-prism-hi hover:bg-prism/20 text-[11px] font-medium whitespace-nowrap"
+                    title="Set your IGN and combine teammates/subs into a roster"
+                  >
+                    {perspective.playerId || rosters.length > 0 ? "Team / IGN" : "+ Set My IGN"}
+                  </button>
+                </div>
+
+                <span className="text-[11px] text-[#949ca8] px-1 whitespace-nowrap">
+                  Custom rooms only
+                </span>
+
+                {(flaggedCount > 0 || flaggedView !== "clean") && (
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onOpenReplay(r.id)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded bg-prism text-slate-950 font-semibold text-xs hover:bg-prism"
+                      onClick={() =>
+                        setFlaggedView((prev) =>
+                          prev === "clean" ? "only" : prev === "only" ? "include" : "clean",
+                        )
+                      }
+                      className={`min-h-[44px] sm:min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded border font-medium transition-colors ${
+                        flaggedView !== "clean"
+                          ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                          : "border-white/10 bg-[#08090a] text-slate-400 hover:text-amber-200"
+                      }`}
+                      title="Cycle between Clean Scrims Only, Flagged Only, and All Including Flagged"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      Watch
+                      <Flag className="w-3 h-3" />
+                      {flaggedView === "clean"
+                        ? `Show Flagged (${flaggedCount})`
+                        : flaggedView === "only"
+                          ? `Flagged Only (${flaggedCount})`
+                          : `All incl. Flagged (${flaggedCount})`}
                     </button>
-                    {canManageMatches && r.isFlagged && (
+                    {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => void handleQuickFlagOverride(r, "keep")}
-                        className="px-2.5 py-2 rounded border border-prism/40 bg-prism/15 text-prism-hi text-xs inline-flex items-center gap-1"
-                        title="Keep as valid scrim"
-                        aria-label={`Keep ${resolvedMapName} as scrim`}
+                        onClick={() => setBulkDeleteOpen(true)}
+                        className="min-h-[44px] sm:min-h-[32px] inline-flex items-center gap-1 px-2.5 rounded border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 font-medium transition-colors"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        Keep
+                        <Trash2 className="w-3 h-3" />
+                        Delete Flagged ({flaggedVisibleReplays.length})
                       </button>
-                    )}
-                    {onOpenAnalysis && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAnalysis(r.id)}
-                        className="px-3 py-2 rounded border border-white/10 bg-[#08090a] text-slate-200 text-xs"
-                        aria-label={`Analyze ${resolvedMapName}`}
-                      >
-                        <BarChart2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {canManageMatches && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditMatch(r)}
-                          className="px-3 py-2 rounded border border-white/10 bg-[#08090a] text-slate-300"
-                          aria-label={`Edit match ${resolvedMapName}`}
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteReplayConfirm(r)}
-                          className="px-3 py-2 rounded border border-white/10 bg-[#08090a] text-slate-400 hover:text-rose-400"
-                          aria-label={`Delete replay ${r.filename}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
                     )}
                   </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+                )}
 
-        {/* Tablet & Desktop table (>= 640px) */}
-        <div className={`hidden sm:block overflow-x-auto transition-opacity ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-white/10 bg-[#08090a] text-slate-400">
-              <tr>
-                <SortableHeader
-                  label="Map & Replay"
-                  sortKey="map"
-                  sort={tableSort}
-                  onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
-                  align="left"
-                  className="px-4"
-                />
-                <SortableHeader
-                  label="Date"
-                  sortKey="date"
-                  sort={tableSort}
-                  onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "desc"))}
-                  align="left"
-                />
-                <SortableHeader
-                  label="Mode"
-                  sortKey="mode"
-                  sort={tableSort}
-                  onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
-                  align="left"
-                />
-                <SortableHeader
-                  label="Result"
-                  sortKey="result"
-                  sort={tableSort}
-                  onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "desc"))}
-                  align="left"
-                />
-                <SortableHeader
-                  label="Duration"
-                  sortKey="duration"
-                  sort={tableSort}
-                  onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
-                  align="left"
-                />
-                <th className="px-4 py-2.5 font-medium text-[#a0a6b2]">Scrim</th>
-                <th className="px-4 py-2.5 text-right font-medium text-[#a0a6b2]">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      ["", "All Modes"],
+                      ["hardpoint", "Hardpoint"],
+                      ["snd", "S&D"],
+                      ["control", "Control"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => updateFilterImmediate({ mode: m })}
+                      className={`min-h-[44px] sm:min-h-[32px] px-2.5 rounded border transition-colors ${
+                        appliedFilters.mode === m
+                          ? "bg-white/10 border-white/25 text-white font-medium"
+                          : "bg-[#08090a] border-white/10 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+                <div className="relative flex-1 sm:flex-none sm:w-52">
+                  <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={tableSearch}
+                    onChange={(e) => setTableSearch(e.target.value)}
+                    placeholder="Search map, player, scrim..."
+                    aria-label="Search matches"
+                    className="w-full min-h-[44px] sm:min-h-[32px] pl-8 pr-2.5 rounded border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                  />
+                </div>
+                {!initialLoading && isRefreshing && <UpdatingBadge />}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="min-h-[44px] sm:min-h-[32px] px-2.5 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Mobile & Tablet card list (< 1024px) — eliminates clipped Actions column at 768x1024 */}
+            <div className={`lg:hidden ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>
+              <div className="px-3.5 py-2 flex items-center justify-between gap-2 bg-[#08090a]/70 border-b border-white/[0.06] text-xs">
+                <PrismSelect
+                  aria-label="Sort matches on mobile"
+                  sheetTitle="Sort matches"
+                  value={tableSort.key}
+                  onChange={(e) =>
+                    setTableSort((prev) => ({
+                      key: e.target.value as typeof prev.key,
+                      dir: prev.dir,
+                    }))
+                  }
+                  className="min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-[#101214] px-2.5 text-[11px] text-[#f4f5f7]"
+                >
+                  <option value="date">Sort: Date</option>
+                  <option value="map">Sort: Map</option>
+                  <option value="mode">Sort: Mode</option>
+                  <option value="result">Sort: Result</option>
+                  <option value="duration">Sort: Duration</option>
+                </PrismSelect>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTableSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
+                  }
+                  className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 bg-[#101214] text-[11px] text-[#a0a6b2]"
+                >
+                  {tableSort.dir === "desc" ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />}
+                  {tableSort.dir === "desc" ? "Desc" : "Asc"}
+                </button>
+              </div>
               {initialLoading ? (
-                <TableSkeletonRows rows={6} cols={7} />
+                <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <SkeletonBlock className="h-28 w-full" />
+                  <SkeletonBlock className="h-28 w-full" />
+                  <SkeletonBlock className="h-28 w-full" />
+                </div>
               ) : visibleReplays.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
-                    {replays.length === 0 ? (
-                      <>
-                        No replays loaded yet. Tap <span className="text-slate-200 font-medium">Import Replays</span> to choose <code className="font-mono">.bin</code> files (or drag them on desktop).
-                      </>
-                    ) : (
-                      <>No matches match &ldquo;{tableSearch}&rdquo;.</>
-                    )}
-                  </td>
-                </tr>
+                <div className="px-4 py-8 text-center text-xs text-[#a0a6b2]">
+                  {tableSearch.trim()
+                    ? `No matches match “${tableSearch.trim()}”.`
+                    : hasActiveFilters
+                      ? "No matches found for the current filters."
+                      : loadError
+                        ? "Could not load matches while offline."
+                        : "No replays yet. Tap Import Replays above to upload .bin files."}
+                </div>
               ) : (
-                visibleReplays.map((r) => {
-                  const { usScore, oppScore } = resolveFocusScores(r);
-                  const won = usScore > oppScore;
-                  const lost = oppScore > usScore;
-                  const resolvedMapName = getTacticalMapById(r.mapId)?.displayName ?? r.mapName;
-                  const playedLabel = r.recordedAt
-                    ? new Date(r.recordedAt).toLocaleString(undefined, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })
-                    : "Match";
-                  return (
-                    <tr key={r.id} className="hover:bg-white/[0.02] transition-colors">
-                      <td className="px-4 py-3" title={r.filename}>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-slate-100">{resolvedMapName}</span>
-                          <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-[#a0a6b2]">
-                            {r.region}
-                          </span>
-                          {(r.qualityFlags ?? []).map((f) => (
-                            <span
-                              key={f}
-                              className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[9px] text-amber-200"
-                            >
-                              {FLAG_BADGE_LABELS[f] ?? f}
-                            </span>
-                          ))}
-                          {r.flagOverride === "keep" && (
-                            <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[9px] text-prism-hi">
-                              KEPT
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
-                          <span className="truncate max-w-[200px]">
-                            Custom Room · {r.killsCount} kills
-                          </span>
-                          {r.uploadedByName && (
-                            <span className="px-1.5 py-0 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#a0a6b2]">
-                              by {r.uploadedByName}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-3 font-mono tabular-nums text-[11px] text-[#a0a6b2] whitespace-nowrap">
-                        {playedLabel}
-                      </td>
-                      <td className="px-4 py-3 text-slate-300">{formatModeLabel(r.mode)}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold ${
-                            won
-                              ? "bg-prism/15 text-prism-soft"
-                              : lost
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-white/10 text-slate-300"
-                          }`}
-                        >
-                          {won ? "WIN" : lost ? "LOSS" : "DRAW"} {usScore}–{oppScore}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums text-slate-400">
-                        {formatDurationCompact(r.durationMs)}
-                      </td>
-                      <td className="px-4 py-3">
-                        {canManageMatches ? (
-                          <PrismSelect
-                            aria-label={`Assign scrim for ${r.filename}`}
-                            value={r.scrimId ?? ""}
-                            disabled={scrims.length === 0}
-                            title={
-                              scrims.length === 0
-                                ? "Create a scrim session above to group matches"
-                                : "Assign match to a scrim session"
-                            }
-                            onChange={(e) =>
-                              patchReplay(r.id, { scrimId: e.target.value || null }).then(() => {
-                                invalidateClientCache("all");
-                                return refreshAll();
-                              })
-                            }
-                            className="rounded border border-white/10 bg-[#08090a] px-2 py-1 text-xs text-slate-300 disabled:opacity-50"
+                <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:gap-3 md:p-3 divide-white/[0.06]">
+                  {visibleReplays.map((r) => {
+                    const { usScore, oppScore } = resolveFocusScores(r);
+                    const won = usScore > oppScore;
+                    const lost = oppScore > usScore;
+                    const resolvedMapName = resolveDisplayMapName(r);
+                    const scrimName = scrims.find((s) => s.id === r.scrimId)?.name ?? null;
+                    const playedLabel = r.recordedAt
+                      ? new Date(r.recordedAt).toLocaleString(undefined, {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : "Match";
+                    const rowBusy = busyMatchId === r.id;
+                    return (
+                      <div
+                        key={r.id}
+                        className="p-3.5 space-y-2.5 min-w-0 md:rounded-lg md:border md:border-white/[0.08] md:bg-[#0c0e11]"
+                      >
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-medium text-sm text-[#f4f5f7] break-words">{resolvedMapName}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-[#a0a6b2]">
+                                {r.region}
+                              </span>
+                              {(r.qualityFlags ?? []).map((f) => (
+                                <span
+                                  key={f}
+                                  className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[9px] text-amber-200"
+                                >
+                                  {FLAG_BADGE_LABELS[f] ?? f}
+                                </span>
+                              ))}
+                              {r.flagOverride === "keep" && (
+                                <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[9px] text-prism-hi">
+                                  KEPT
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#a0a6b2] mt-0.5 font-mono tabular-nums break-words">
+                              {formatModeLabel(r.mode)} · {formatDurationCompact(r.durationMs)} · {playedLabel}
+                            </div>
+                            <div className="text-[11px] text-[#949ca8] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span className="break-words">
+                                {r.killsCount} kills{scrimName ? ` · Scrim: ${scrimName}` : ""}
+                              </span>
+                              {r.uploadedByName && (
+                                <span className="px-1.5 py-0 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#a0a6b2]">
+                                  by {r.uploadedByName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 whitespace-nowrap inline-flex items-center px-2 py-0.5 rounded font-mono text-[11px] font-semibold tabular-nums ${
+                              won
+                                ? "bg-prism/15 text-prism-soft"
+                                : lost
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-white/10 text-slate-300"
+                            }`}
                           >
-                            <option value="">{scrims.length === 0 ? "No scrims yet" : "No scrim"}</option>
-                            {scrims.map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </PrismSelect>
-                        ) : (
-                          <span className="text-xs text-[#6c7382]">
-                            {scrims.find((s) => s.id === r.scrimId)?.name ?? "—"}
+                            {won ? "WIN" : lost ? "LOSS" : "DRAW"} {usScore}–{oppScore}
                           </span>
+                        </div>
+
+                        {canManageMatches && scrims.length > 0 && (
+                          <div className="min-w-0">
+                            <PrismSelect
+                              aria-label={`Assign scrim for ${resolvedMapName}`}
+                              value={r.scrimId ?? ""}
+                              disabled={rowBusy}
+                              onChange={(e) => void handleInlineScrimAssign(r, e.target.value)}
+                              className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200 disabled:opacity-50"
+                            >
+                              <option value="">No scrim assigned</option>
+                              {scrims.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </PrismSelect>
+                          </div>
                         )}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
+
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => onOpenReplay(r.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-prism text-slate-950 font-semibold text-xs hover:bg-prism"
+                            className="flex-1 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded bg-prism hover:bg-prism-soft text-slate-950 font-semibold text-xs"
                           >
-                            <Play className="w-3 h-3" />
+                            <Play className="w-3.5 h-3.5" />
                             Watch
                           </button>
+                          {canManageMatches && r.isFlagged && (
+                            <button
+                              type="button"
+                              disabled={busyFlagId === r.id}
+                              onClick={() => void handleQuickFlagOverride(r, "keep")}
+                              className="min-h-[44px] sm:min-h-[36px] px-3 rounded border border-prism/40 bg-prism/15 text-prism-hi text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                              title="Keep as valid scrim"
+                              aria-label={`Keep ${resolvedMapName} as scrim`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Keep
+                            </button>
+                          )}
                           {onOpenAnalysis && (
                             <button
                               type="button"
                               onClick={() => onOpenAnalysis(r.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white text-xs"
-                              title="Match Analysis & Debrief"
+                              className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded border border-white/10 bg-[#08090a] text-slate-200 text-xs"
+                              aria-label={`Analyze ${resolvedMapName}`}
                             >
                               <BarChart2 className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {canManageMatches && (
                             <>
-                              {r.isFlagged && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleQuickFlagOverride(r, "keep")}
-                                  aria-label={`Keep ${r.filename} as scrim`}
-                                  title="Keep as valid scrim"
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 text-[11px] font-medium"
-                                >
-                                  <Check className="w-3 h-3" />
-                                  Keep
-                                </button>
-                              )}
                               <button
                                 type="button"
+                                disabled={rowBusy}
                                 onClick={() => openEditMatch(r)}
-                                aria-label={`Edit match ${r.filename}`}
-                                title="Edit match metadata"
-                                className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-400 hover:text-prism-soft"
+                                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded border border-white/10 bg-[#08090a] text-slate-300 disabled:opacity-50"
+                                aria-label={`Edit match ${resolvedMapName}`}
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
+                                disabled={rowBusy}
                                 onClick={() => void handleDeleteReplayConfirm(r)}
+                                className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded border border-white/10 bg-[#08090a] text-slate-400 hover:text-rose-400 disabled:opacity-50"
                                 aria-label={`Delete replay ${r.filename}`}
-                                title="Delete match"
-                                className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-500 hover:text-rose-400"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </>
                           )}
                         </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Desktop table (>= 1024px) */}
+            <div className={`hidden lg:block overflow-x-auto transition-opacity ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-white/10 bg-[#08090a] text-slate-400">
+                  <tr>
+                    <SortableHeader
+                      label="Map & Replay"
+                      sortKey="map"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
+                      align="left"
+                      className="px-4"
+                    />
+                    <SortableHeader
+                      label="Date"
+                      sortKey="date"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "desc"))}
+                      align="left"
+                    />
+                    <SortableHeader
+                      label="Mode"
+                      sortKey="mode"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
+                      align="left"
+                    />
+                    <SortableHeader
+                      label="Result"
+                      sortKey="result"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "desc"))}
+                      align="left"
+                    />
+                    <SortableHeader
+                      label="Duration"
+                      sortKey="duration"
+                      sort={tableSort}
+                      onSort={(k) => setTableSort((prev) => toggleSort(prev, k, "asc"))}
+                      align="left"
+                    />
+                    <th className="px-3 py-2.5 font-medium text-[#a0a6b2]">Scrim</th>
+                    <th className="px-4 py-2.5 text-right font-medium text-[#a0a6b2]">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {initialLoading ? (
+                    <TableSkeletonRows rows={6} cols={7} />
+                  ) : visibleReplays.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-[#a0a6b2]">
+                        {tableSearch.trim()
+                          ? `No matches match “${tableSearch.trim()}”.`
+                          : hasActiveFilters
+                            ? "No matches found for the current filters."
+                            : loadError
+                              ? "Could not load matches while offline."
+                              : (
+                                <>
+                                  No replays loaded yet. Click <span className="text-slate-200 font-medium">Import Replays</span> to choose <code className="font-mono">.bin</code> files (or drag them onto this page).
+                                </>
+                              )}
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      </>
+                  ) : (
+                    visibleReplays.map((r) => {
+                      const { usScore, oppScore } = resolveFocusScores(r);
+                      const won = usScore > oppScore;
+                      const lost = oppScore > usScore;
+                      const resolvedMapName = resolveDisplayMapName(r);
+                      const playedLabel = r.recordedAt
+                        ? new Date(r.recordedAt).toLocaleString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "Match";
+                      const rowBusy = busyMatchId === r.id;
+                      return (
+                        <tr key={r.id} className="hover:bg-white/[0.02] transition-colors">
+                          <td className="px-4 py-3" title={r.filename}>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-slate-100">{resolvedMapName}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px] text-[#a0a6b2]">
+                                {r.region}
+                              </span>
+                              {(r.qualityFlags ?? []).map((f) => (
+                                <span
+                                  key={f}
+                                  className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 font-mono text-[9px] text-amber-200"
+                                >
+                                  {FLAG_BADGE_LABELS[f] ?? f}
+                                </span>
+                              ))}
+                              {r.flagOverride === "keep" && (
+                                <span className="px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[9px] text-prism-hi">
+                                  KEPT
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#a0a6b2] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                              <span className="truncate max-w-[200px]">
+                                Custom Room · {r.killsCount} kills
+                              </span>
+                              {r.uploadedByName && (
+                                <span className="px-1.5 py-0 rounded bg-white/[0.04] border border-white/[0.08] text-[10px] text-[#a0a6b2]">
+                                  by {r.uploadedByName}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 font-mono tabular-nums text-[11px] text-[#a0a6b2] whitespace-nowrap">
+                            {playedLabel}
+                          </td>
+                          <td className="px-3 py-3 text-slate-300 whitespace-nowrap">{formatModeLabel(r.mode)}</td>
+                          <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-semibold whitespace-nowrap ${
+                                won
+                                  ? "bg-prism/15 text-prism-soft"
+                                  : lost
+                                    ? "bg-rose-500/15 text-rose-300"
+                                    : "bg-white/10 text-slate-300"
+                              }`}
+                            >
+                              {won ? "WIN" : lost ? "LOSS" : "DRAW"} {usScore}–{oppScore}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 font-mono tabular-nums text-[#a0a6b2] whitespace-nowrap">
+                            {formatDurationCompact(r.durationMs)}
+                          </td>
+                          <td className="px-3 py-3">
+                            {canManageMatches ? (
+                              <PrismSelect
+                                aria-label={`Assign scrim for ${r.filename}`}
+                                value={r.scrimId ?? ""}
+                                disabled={scrims.length === 0 || rowBusy}
+                                title={
+                                  scrims.length === 0
+                                    ? "Create a scrim session above to group matches"
+                                    : "Assign match to a scrim session"
+                                }
+                                onChange={(e) => void handleInlineScrimAssign(r, e.target.value)}
+                                className="max-w-[180px] rounded border border-white/10 bg-[#08090a] px-2 py-1 text-xs text-slate-300 disabled:opacity-50"
+                              >
+                                <option value="">{scrims.length === 0 ? "No scrims yet" : "No scrim"}</option>
+                                {scrims.map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name}
+                                  </option>
+                                ))}
+                              </PrismSelect>
+                            ) : (
+                              <span className="text-xs text-[#949ca8]">
+                                {scrims.find((s) => s.id === r.scrimId)?.name ?? "—"}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenReplay(r.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-prism hover:bg-prism-soft text-slate-950 font-semibold text-xs"
+                              >
+                                <Play className="w-3 h-3" />
+                                Watch
+                              </button>
+                              {onOpenAnalysis && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenAnalysis(r.id)}
+                                  aria-label={`Analyze ${resolvedMapName}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white text-xs"
+                                  title="Match Analysis & Debrief"
+                                >
+                                  <BarChart2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {canManageMatches && (
+                                <>
+                                  {r.isFlagged && (
+                                    <button
+                                      type="button"
+                                      disabled={busyFlagId === r.id}
+                                      onClick={() => void handleQuickFlagOverride(r, "keep")}
+                                      aria-label={`Keep ${r.filename} as scrim`}
+                                      title="Keep as valid scrim"
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 text-[11px] font-medium disabled:opacity-50"
+                                    >
+                                      <Check className="w-3 h-3" />
+                                      Keep
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => openEditMatch(r)}
+                                    aria-label={`Edit match ${r.filename}`}
+                                    title="Edit match metadata"
+                                    className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-400 hover:text-prism-soft disabled:opacity-50"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={rowBusy}
+                                    onClick={() => void handleDeleteReplayConfirm(r)}
+                                    aria-label={`Delete replay ${r.filename}`}
+                                    title="Delete match"
+                                    className="p-1.5 rounded border border-white/10 bg-[#08090a] text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
 
       {editingScrim && (
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="prism-edit-scrim-title"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !savingEdit) setEditingScrim(null);
+            if (e.target === e.currentTarget && !savingEdit) {
+              setEditingScrim(null);
+              setModalError(null);
+            }
           }}
         >
           <form
             onSubmit={handleSaveScrimEdit}
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-xl border-t border-x md:border border-white/10 bg-[#101214] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5 space-y-4 shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#f4f5f7]">Edit scrim session</h2>
-              <button type="button" onClick={() => setEditingScrim(null)} className="text-[#6c7382] hover:text-[#f4f5f7]">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="prism-edit-scrim-title" className="text-sm font-semibold text-[#f4f5f7]">
+                Edit scrim session
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                aria-label="Close edit scrim dialog"
+                onClick={() => {
+                  setEditingScrim(null);
+                  setModalError(null);
+                }}
+                className="min-w-[44px] min-h-[44px] -mr-2 -my-2 inline-flex items-center justify-center text-[#949ca8] hover:text-[#f4f5f7] disabled:opacity-50"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2163,7 +2538,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   required
                   value={scrimDraft.name}
                   onChange={(e) => setScrimDraft((d) => ({ ...d, name: e.target.value }))}
-                  className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                  className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                 />
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2173,7 +2548,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     type="text"
                     value={scrimDraft.opponent}
                     onChange={(e) => setScrimDraft((d) => ({ ...d, opponent: e.target.value }))}
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -2182,7 +2557,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     type="text"
                     value={scrimDraft.teamTag}
                     onChange={(e) => setScrimDraft((d) => ({ ...d, teamTag: e.target.value }))}
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                   />
                 </label>
               </div>
@@ -2190,24 +2565,34 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <span className="text-[#a0a6b2]">Notes</span>
                 <textarea
                   rows={3}
+                  maxLength={4000}
                   value={scrimDraft.notes}
                   onChange={(e) => setScrimDraft((d) => ({ ...d, notes: e.target.value }))}
                   className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
                 />
               </label>
             </div>
+            {modalError && (
+              <div role="alert" className="rounded border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {modalError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setEditingScrim(null)}
-                className="px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7]"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditingScrim(null);
+                  setModalError(null);
+                }}
+                className="min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !scrimDraft.name.trim()}
-                className="px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[34px] px-4 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
@@ -2220,18 +2605,33 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="prism-edit-match-title"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !savingEdit) setEditingMatch(null);
+            if (e.target === e.currentTarget && !savingEdit) {
+              setEditingMatch(null);
+              setModalError(null);
+            }
           }}
         >
           <form
             onSubmit={handleSaveMatchEdit}
             className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-xl border-t border-x md:border border-white/10 bg-[#101214] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5 space-y-4 shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#f4f5f7]">Edit match metadata</h2>
-              <button type="button" onClick={() => setEditingMatch(null)} className="text-[#6c7382] hover:text-[#f4f5f7]">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="prism-edit-match-title" className="text-sm font-semibold text-[#f4f5f7]">
+                Edit match metadata
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                aria-label="Close edit match dialog"
+                onClick={() => {
+                  setEditingMatch(null);
+                  setModalError(null);
+                }}
+                className="min-w-[44px] min-h-[44px] -mr-2 -my-2 inline-flex items-center justify-center text-[#949ca8] hover:text-[#f4f5f7] disabled:opacity-50"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2241,7 +2641,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <PrismSelect
                   value={matchDraft.scrimId}
                   onChange={(e) => setMatchDraft((d) => ({ ...d, scrimId: e.target.value }))}
-                  className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                  className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                 >
                   <option value="">No scrim</option>
                   {scrims.map((s) => (
@@ -2258,7 +2658,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     type="text"
                     value={matchDraft.mapName}
                     onChange={(e) => setMatchDraft((d) => ({ ...d, mapName: e.target.value }))}
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -2267,7 +2667,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     type="text"
                     value={matchDraft.teamTag}
                     onChange={(e) => setMatchDraft((d) => ({ ...d, teamTag: e.target.value }))}
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                   />
                 </label>
               </div>
@@ -2282,7 +2682,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       flagOverride: e.target.value as "" | ReplayFlagOverride,
                     }))
                   }
-                  className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                  className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
                 >
                   <option value="">
                     Auto {(editingMatch.qualityFlags ?? []).length > 0 ? `(flagged: ${(editingMatch.qualityFlags ?? []).map(formatQualityReasonLabel).join(", ")})` : "(clean scrim)"}
@@ -2295,27 +2695,37 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <span className="text-[#a0a6b2]">Match notes</span>
                 <textarea
                   rows={3}
+                  maxLength={4000}
                   value={matchDraft.notes}
                   onChange={(e) => setMatchDraft((d) => ({ ...d, notes: e.target.value }))}
                   className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
                 />
               </label>
-              <p className="text-[11px] text-[#6c7382]">
+              <p className="text-[11px] text-[#949ca8]">
                 Scores, kills, and parsed replay stats stay read-only to preserve stat integrity.
               </p>
             </div>
+            {modalError && (
+              <div role="alert" className="rounded border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {modalError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 text-xs">
               <button
                 type="button"
-                onClick={() => setEditingMatch(null)}
-                className="px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7]"
+                disabled={savingEdit}
+                onClick={() => {
+                  setEditingMatch(null);
+                  setModalError(null);
+                }}
+                className="min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[34px] px-4 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
@@ -2328,21 +2738,23 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="prism-bulk-delete-title"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget && !bulkDeleting) setBulkDeleteOpen(false);
           }}
         >
           <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-xl border-t border-x md:border border-rose-500/30 bg-[#101214] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5 space-y-4 shadow-2xl text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#f4f5f7]">
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="prism-bulk-delete-title" className="text-sm font-semibold text-[#f4f5f7]">
                 Delete {flaggedVisibleReplays.length} flagged replay(s)?
               </h2>
               <button
                 type="button"
                 disabled={bulkDeleting}
+                aria-label="Close bulk delete dialog"
                 onClick={() => setBulkDeleteOpen(false)}
-                className="text-[#6c7382] hover:text-[#f4f5f7]"
+                className="min-w-[44px] min-h-[44px] -mr-2 -my-2 inline-flex items-center justify-center text-[#949ca8] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2354,7 +2766,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
               {flaggedVisibleReplays.map((r) => (
                 <div key={r.id} className="px-3 py-1.5 flex items-center justify-between gap-2">
                   <span className="text-[#f4f5f7] truncate">
-                    {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} · {formatModeLabel(r.mode)}
+                    {resolveDisplayMapName(r)} · {formatModeLabel(r.mode)}
                   </span>
                   <span className="font-mono text-[10px] text-amber-200 shrink-0">
                     {(r.qualityFlags ?? []).map((f) => FLAG_BADGE_LABELS[f] ?? f).join(", ") || "MANUAL FLAG"}
@@ -2367,7 +2779,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 type="button"
                 disabled={bulkDeleting}
                 onClick={() => setBulkDeleteOpen(false)}
-                className="px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2375,7 +2787,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 type="button"
                 disabled={bulkDeleting}
                 onClick={() => void handleBulkDeleteFlagged()}
-                className="px-3.5 py-1.5 rounded bg-rose-500 hover:bg-rose-400 text-white font-semibold disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[34px] px-4 rounded bg-rose-500 hover:bg-rose-400 text-white font-semibold disabled:opacity-50"
               >
                 {bulkDeleting ? "Deleting..." : `Delete ${flaggedVisibleReplays.length} flagged`}
               </button>
@@ -2401,6 +2813,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         open={rosterModalOpen}
         rosters={rosters}
         perspective={perspective}
+        canManageRosters={canManageMatches}
         onClose={() => setRosterModalOpen(false)}
         onSaved={() => {
           invalidateClientCache("all");

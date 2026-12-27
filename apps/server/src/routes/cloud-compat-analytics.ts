@@ -1,14 +1,26 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import {
+  analyzeControl,
+  analyzeCoaching,
+  analyzeGunfights,
+  analyzeHardpoint,
   analyzeHardpointSpawns,
+  analyzeMapControl,
+  analyzeMatchDebrief,
+  analyzeMatchRating,
   analyzePlayerProfile,
   analyzeSessionDebrief,
+  analyzeSnD,
+  analyzeSpawnRelay,
+  analyzeUtility,
   buildHeatmap,
   formatDebriefMarkdown,
+  resolveFocusTeamForReplay,
   type ObjectiveMetricKey,
   type ReplayInputEntry,
 } from "@codm/analytics";
+import { getEquivalentMapIds } from "@codm/maps";
 import type { GameMode, MatchReplayV1, ReplayEvent, TeamId } from "@codm/replay-parser";
 import { decodeCrepV1 } from "@codm/replay-parser/crep";
 import zlib from "node:zlib";
@@ -42,6 +54,8 @@ import {
 } from "../services/supabase.js";
 
 const uuidSchema = z.string().uuid();
+const MAX_CREP_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
+const MAX_CREP_RECOMPUTE_BATCH = 20;
 
 interface TeamCtx {
   user: AuthenticatedUser;
@@ -60,7 +74,11 @@ async function resolveTeamCtx(
   if (!user) return { status: 401, error: "Authentication required" };
 
   const admin = getAdminSupabaseClient();
-  let teamId = uuidSchema.safeParse(teamIdHeader).success ? String(teamIdHeader) : "";
+  const rawHeader = typeof teamIdHeader === "string" ? teamIdHeader.trim() : "";
+  if (rawHeader && !uuidSchema.safeParse(rawHeader).success) {
+    return { status: 400, error: "Invalid x-team-id header (must be a UUID)" };
+  }
+  let teamId = rawHeader;
 
   if (!teamId) {
     const { data: firstMembership } = await admin
@@ -90,6 +108,46 @@ async function resolveTeamCtx(
   }
   const role = (membership?.role as "captain" | "coach" | "player" | undefined) ?? "admin";
   return { user, teamId, role };
+}
+
+async function decodeCrepFromStorage(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  path: string | undefined | null,
+): Promise<MatchReplayV1 | null> {
+  if (!path) return null;
+  const { data: blob, error } = await admin.storage.from("replays-crep").download(path);
+  if (error || !blob) return null;
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  return decodeCrepV1(
+    buf,
+    (c) => new Uint8Array(zlib.gunzipSync(c, { maxOutputLength: MAX_CREP_DECOMPRESSED_BYTES })),
+  );
+}
+
+async function loadReplaysFromCrepBatch(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  rows: CloudMatchRow[],
+  limit = MAX_CREP_RECOMPUTE_BATCH,
+): Promise<Map<string, MatchReplayV1>> {
+  const out = new Map<string, MatchReplayV1>();
+  const targets = rows.filter((r) => Boolean(r.crep_storage_path)).slice(0, limit);
+  const chunks = chunkArray(targets, 5);
+  for (const chunk of chunks) {
+    const decoded = await Promise.all(
+      chunk.map(async (r) => {
+        try {
+          const replay = await decodeCrepFromStorage(admin, r.crep_storage_path);
+          return replay ? ([r.id, replay] as const) : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const pair of decoded) {
+      if (pair) out.set(pair[0], pair[1]);
+    }
+  }
+  return out;
 }
 
 const objectiveMetricEnum = [
@@ -285,11 +343,41 @@ async function fetchAnalyticsByIds(
 
 async function fetchScrimMap(teamId: string): Promise<Map<string, CloudScrimRow>> {
   const admin = getAdminSupabaseClient();
-  const { data } = await admin
-    .from("scrims")
-    .select("id, name, opponent, team_tag, played_at, notes, created_at")
-    .eq("team_id", teamId);
-  return new Map(((data ?? []) as CloudScrimRow[]).map((s) => [s.id, s]));
+  const rows = await fetchAllRows<CloudScrimRow>((from, to) =>
+    admin
+      .from("scrims")
+      .select("id, name, opponent, team_tag, played_at, notes, created_at")
+      .eq("team_id", teamId)
+      .order("created_at", { ascending: false })
+      .range(from, to),
+  );
+  return new Map(rows.map((s) => [s.id, s]));
+}
+
+async function resolveTargetUserIdForPlayer(
+  admin: ReturnType<typeof getAdminSupabaseClient>,
+  teamId: string,
+  codmPlayerUid: string | undefined,
+  fallbackUserId: string,
+): Promise<{ userId: string; isTargetPlayer: boolean }> {
+  if (!codmPlayerUid) return { userId: fallbackUserId, isTargetPlayer: false };
+  const { data: profile, error: profErr } = await admin
+    .from("profiles")
+    .select("id")
+    .eq("codm_player_uid", codmPlayerUid)
+    .maybeSingle();
+  if (profErr || !profile?.id) return { userId: fallbackUserId, isTargetPlayer: false };
+  const candidateId = String(profile.id);
+  if (candidateId === fallbackUserId) return { userId: fallbackUserId, isTargetPlayer: true };
+  // Only expose another user's objectives/mental logs if they belong to the same team workspace
+  const { data: member } = await admin
+    .from("team_members")
+    .select("user_id")
+    .eq("team_id", teamId)
+    .eq("user_id", candidateId)
+    .maybeSingle();
+  if (!member) return { userId: fallbackUserId, isTargetPlayer: false };
+  return { userId: candidateId, isTargetPlayer: true };
 }
 
 export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) => {
@@ -319,32 +407,40 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
 
     const includeTraining = Boolean(q.includeTraining || q.mode === "training");
     const includeBots = q.includeBots ?? includeTraining;
+    const eqMapIds = q.mapId !== undefined ? getEquivalentMapIds(q.mapId) : null;
     const admin = getAdminSupabaseClient();
 
-    let matchQuery = admin
-      .from("matches")
-      .select(OVERVIEW_SNAP_COLS)
-      .eq("team_id", ctx.teamId)
-      .order("recorded_at", { ascending: false });
-    if (q.mode) matchQuery = matchQuery.eq("mode", q.mode);
-    if (q.mapId !== undefined) matchQuery = matchQuery.eq("map_id", q.mapId);
-    if (q.roomType && q.roomType !== "all") matchQuery = matchQuery.eq("room_type", q.roomType);
-    if (q.scrimId) matchQuery = matchQuery.eq("scrim_id", q.scrimId);
-    if (!includeTraining && !q.mode && q.roomType !== "training") {
-      matchQuery = matchQuery.neq("mode", "training");
-    }
-
-    const [matchRes, roomRes, scrimMap, focusCtx, aliasMap] = await Promise.all([
-      matchQuery,
-      admin.from("matches").select("room_type, mode").eq("team_id", ctx.teamId).eq("is_flagged_effective", false),
+    const [rawMatchRows, rawRoomRows, scrimMap, focusCtx, aliasMap] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) => {
+        let matchQuery = admin
+          .from("matches")
+          .select(OVERVIEW_SNAP_COLS)
+          .eq("team_id", ctx.teamId)
+          .order("recorded_at", { ascending: false });
+        if (q.mode) matchQuery = matchQuery.eq("mode", q.mode);
+        if (eqMapIds && eqMapIds.length > 0) matchQuery = matchQuery.in("map_id", eqMapIds);
+        if (q.roomType && q.roomType !== "all") matchQuery = matchQuery.eq("room_type", q.roomType);
+        if (q.scrimId) matchQuery = matchQuery.eq("scrim_id", q.scrimId);
+        if (!includeTraining && !q.mode && q.roomType !== "training") {
+          matchQuery = matchQuery.neq("mode", "training");
+        }
+        return matchQuery.range(from, to);
+      }),
+      fetchAllRows<Record<string, unknown>>((from, to) =>
+        admin
+          .from("matches")
+          .select("room_type, mode")
+          .eq("team_id", ctx.teamId)
+          .eq("is_flagged_effective", false)
+          .range(from, to),
+      ),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, { teamTag: q.teamTag }),
       loadTeamAliasMap(admin, ctx.teamId),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
-    const allRows = ((matchRes.data ?? []) as unknown as Record<string, unknown>[]).map(hydrateOverviewRow);
-    const roomCounts = computeRoomCounts((roomRes.data ?? []) as unknown as CloudMatchRow[]);
+    const allRows = rawMatchRows.map(hydrateOverviewRow);
+    const roomCounts = computeRoomCounts(rawRoomRows as unknown as CloudMatchRow[]);
     const filtered = filterCloudMatchRows(
       allRows,
       {
@@ -354,15 +450,38 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
         scrimId: q.scrimId,
         teamTag: q.teamTag,
         opponent: q.opponent,
-        fromMs: parseTimestampFilter(q.from),
-        toMs: parseTimestampFilter(q.to),
+        fromMs: parseTimestampFilter(q.from, "from"),
+        toMs: parseTimestampFilter(q.to, "to"),
         includeTraining,
         requireHuman: !includeBots,
       },
       { scrimMap, rosters: focusCtx.rosters },
     );
 
-    const overview = buildOverviewFromSnapshots(filtered, roomCounts, {
+    // When includeBots is requested, recompute bot-inclusive snapshots from .crep for bounded batches
+    let rowsForOverview = filtered;
+    if (includeBots && filtered.length > 0) {
+      const decodedMap = await loadReplaysFromCrepBatch(admin, filtered);
+      rowsForOverview = filtered.map((row) => {
+        const replay = decodedMap.get(row.id);
+        if (!replay) return row;
+        const summary = normalizeCloudSummary(row);
+        const ft = resolveSummaryFocusTeam(summary, focusCtx.focusPlayerIds, focusCtx.focusClanTag);
+        return {
+          ...row,
+          analytics_json: {
+            gunfights: analyzeGunfights(replay, { includeBots: true }),
+            rating: analyzeMatchRating(replay, { includeBots: true }),
+            mapControl: analyzeMapControl(replay, { focusTeam: ft, includeBots: true }),
+            hardpoint: replay.meta.mode === "hardpoint" ? analyzeHardpoint(replay, { includeBots: true }) : null,
+            control: replay.meta.mode === "control" ? analyzeControl(replay, { includeBots: true }) : null,
+            objectiveTicksByPlayer: Object.fromEntries(replay.players.map((p) => [p.id, p.stats.objectiveTicks])),
+          } as unknown as CachedReplayAnalyticsV1,
+        };
+      });
+    }
+
+    const overview = buildOverviewFromSnapshots(rowsForOverview, roomCounts, {
       includeTraining,
       includeBots,
       roomType: q.roomType ?? "all",
@@ -395,28 +514,30 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       })
       .parse(request.query);
 
+    const eqMapIds = q.mapId !== undefined ? getEquivalentMapIds(q.mapId) : null;
     const admin = getAdminSupabaseClient();
-    let uQuery = admin
-      .from("matches")
-      .select(UTILITY_SNAP_COLS)
-      .eq("team_id", ctx.teamId)
-      .neq("mode", "training")
-      .order("recorded_at", { ascending: false });
-    if (q.mode) uQuery = uQuery.eq("mode", q.mode);
-    if (q.mapId !== undefined) uQuery = uQuery.eq("map_id", q.mapId);
-    if (q.roomType && q.roomType !== "all") uQuery = uQuery.eq("room_type", q.roomType);
-    if (q.scrimId) uQuery = uQuery.eq("scrim_id", q.scrimId);
 
-    const [matchRes, scrimMap, focusCtx, aliasMap] = await Promise.all([
-      uQuery,
+    const [rawMatchRows, scrimMap, focusCtx, aliasMap] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) => {
+        let uQuery = admin
+          .from("matches")
+          .select(UTILITY_SNAP_COLS)
+          .eq("team_id", ctx.teamId)
+          .neq("mode", "training")
+          .order("recorded_at", { ascending: false });
+        if (q.mode) uQuery = uQuery.eq("mode", q.mode);
+        if (eqMapIds && eqMapIds.length > 0) uQuery = uQuery.in("map_id", eqMapIds);
+        if (q.roomType && q.roomType !== "all") uQuery = uQuery.eq("room_type", q.roomType);
+        if (q.scrimId) uQuery = uQuery.eq("scrim_id", q.scrimId);
+        return uQuery.range(from, to);
+      }),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, { teamTag: q.teamTag }),
       loadTeamAliasMap(admin, ctx.teamId),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
     const filtered = filterCloudMatchRows(
-      ((matchRes.data ?? []) as unknown as Record<string, unknown>[]).map(hydrateUtilityRow),
+      rawMatchRows.map(hydrateUtilityRow),
       {
         mapId: q.mapId,
         mode: q.mode,
@@ -424,19 +545,26 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
         scrimId: q.scrimId,
         teamTag: q.teamTag,
         opponent: q.opponent,
-        fromMs: parseTimestampFilter(q.from),
-        toMs: parseTimestampFilter(q.to),
+        fromMs: parseTimestampFilter(q.from, "from"),
+        toMs: parseTimestampFilter(q.to, "to"),
         includeTraining: false,
       },
       { scrimMap, rosters: focusCtx.rosters },
     );
 
+    const decodedMap = q.includeBots ? await loadReplaysFromCrepBatch(admin, filtered) : new Map<string, MatchReplayV1>();
     const items = filtered
-      .filter((r) => r.analytics_json?.utility)
-      .map((r) => ({
-        mode: r.mode as GameMode,
-        utility: r.analytics_json!.utility,
-      }));
+      .map((r) => {
+        const replay = decodedMap.get(r.id);
+        if (q.includeBots && replay) {
+          return { mode: r.mode as GameMode, utility: analyzeUtility(replay, { includeBots: true }) };
+        }
+        if (r.analytics_json?.utility) {
+          return { mode: r.mode as GameMode, utility: r.analytics_json.utility };
+        }
+        return null;
+      })
+      .filter((x): x is { mode: GameMode; utility: NonNullable<CachedReplayAnalyticsV1["utility"]> } => x !== null);
 
     const utilMeta = aggregateCachedUtilityMeta(items);
     return {
@@ -472,61 +600,79 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       .parse(request.query);
 
     const admin = getAdminSupabaseClient();
-    let msQuery = admin
-      .from("matches")
-      .select(MY_STATS_SNAP_COLS)
-      .eq("team_id", ctx.teamId)
-      .neq("mode", "training")
-      .order("recorded_at", { ascending: false });
-    if (q.roomType && q.roomType !== "all") msQuery = msQuery.eq("room_type", q.roomType);
-
-    const [matchRes, scrimMap, focusCtx, objRes, mentalRes, aliasMap] = await Promise.all([
-      msQuery,
+    const [rawMatchRows, scrimMap, focusCtx, aliasMap] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) => {
+        let msQuery = admin
+          .from("matches")
+          .select(MY_STATS_SNAP_COLS)
+          .eq("team_id", ctx.teamId)
+          .neq("mode", "training")
+          .order("recorded_at", { ascending: false });
+        if (q.roomType && q.roomType !== "all") msQuery = msQuery.eq("room_type", q.roomType);
+        return msQuery.range(from, to);
+      }),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, {
         teamTag: q.teamTag,
         rosterId: q.rosterId,
         focusPlayerId: q.playerId,
       }),
+      loadTeamAliasMap(admin, ctx.teamId),
+    ]);
+
+    const resolvedPlayerId = q.playerId ?? focusCtx.perspectivePlayerId ?? undefined;
+    const targetOwner = await resolveTargetUserIdForPlayer(
+      admin,
+      ctx.teamId,
+      resolvedPlayerId,
+      ctx.user.userId,
+    );
+
+    const [objRes, mentalRes] = await Promise.all([
       admin
         .from("objectives")
         .select("id, title, metric_key, target_value, comparator, active, created_at")
         .eq("team_id", ctx.teamId)
-        .eq("user_id", ctx.user.userId),
+        .eq("user_id", targetOwner.userId),
       admin
         .from("mental_logs")
         .select("logged_date, energy, sleep, stress, mood")
         .eq("team_id", ctx.teamId)
-        .eq("user_id", ctx.user.userId),
-      loadTeamAliasMap(admin, ctx.teamId),
+        .eq("user_id", targetOwner.userId),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
+    if (objRes.error) {
+      console.warn(`[cloud-compat-analytics] objectives error: ${objRes.error.message}`);
+    }
+    if (mentalRes.error) {
+      console.warn(`[cloud-compat-analytics] mental_logs error: ${mentalRes.error.message}`);
+    }
 
-    const resolvedPlayerId = q.playerId ?? focusCtx.perspectivePlayerId ?? undefined;
     const filtered = filterCloudMatchRows(
-      ((matchRes.data ?? []) as unknown as Record<string, unknown>[]).map(hydrateMyStatsRow),
+      rawMatchRows.map(hydrateMyStatsRow),
       {
         roomType: q.roomType,
         teamTag: q.teamTag,
         rosterId: q.rosterId,
         focusPlayerId: resolvedPlayerId,
         includeTraining: false,
-        requireHuman: true,
+        requireHuman: !q.includeBots,
       },
       { scrimMap, rosters: focusCtx.rosters },
     );
 
+    const decodedMap = q.includeBots ? await loadReplaysFromCrepBatch(admin, filtered) : new Map<string, MatchReplayV1>();
     const entries: ReplayInputEntry[] = filtered.map((row) => {
       const s = applyAliasesToSummary(normalizeCloudSummary(row), aliasMap);
       const scrim = s.scrimId ? scrimMap.get(s.scrimId) : undefined;
       const ft = resolveSummaryFocusTeam(s, focusCtx.focusPlayerIds, focusCtx.focusClanTag);
+      const decoded = decodedMap.get(row.id);
       return {
         replayId: row.id,
         recordedAt: s.recordedAt > 0 ? s.recordedAt : s.createdAt,
         opponent: scrim?.opponent ?? inferOpponentLabel(s.players, ft),
         roomType: s.roomType ?? "custom",
-        replay: summaryToShellReplay(s, ft),
-        precomputed: toPrecomputed(row.analytics_json),
+        replay: decoded ?? summaryToShellReplay(s, ft),
+        precomputed: q.includeBots && decoded ? undefined : toPrecomputed(row.analytics_json),
       };
     });
 
@@ -552,8 +698,8 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       mapId: q.mapId,
       mode: q.mode,
       lastN: q.lastN,
-      fromMs: parseTimestampFilter(q.from),
-      toMs: parseTimestampFilter(q.to),
+      fromMs: parseTimestampFilter(q.from, "from"),
+      toMs: parseTimestampFilter(q.to, "to"),
       includeBots: q.includeBots,
       objectives,
       mentalLogs,
@@ -568,7 +714,7 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
     const body = z
       .object({
-        replayIds: z.array(z.string().min(1)).optional(),
+        replayIds: z.array(z.string().min(1)).max(200).optional(),
         kind: z.enum(["deaths", "kills", "positions"]),
         playerIds: z.array(z.string().min(1)).optional(),
         team: z.union([z.literal(0), z.literal(1)]).optional(),
@@ -582,47 +728,54 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       .parse(request.body ?? {});
 
     const admin = getAdminSupabaseClient();
-    let mQuery = admin.from("matches").select(MATCH_META_COLS).eq("team_id", ctx.teamId);
+    let rows: CloudMatchRow[] = [];
     if (body.replayIds && body.replayIds.length > 0) {
-      mQuery = mQuery.in("id", body.replayIds);
+      const idChunks = chunkArray(body.replayIds, 30);
+      const resArr = await Promise.all(
+        idChunks.map((c) =>
+          admin.from("matches").select(MATCH_META_COLS).eq("team_id", ctx.teamId).in("id", c),
+        ),
+      );
+      for (const r of resArr) {
+        if (r.error) return reply.code(500).send({ error: r.error.message });
+        rows.push(...((r.data ?? []) as CloudMatchRow[]));
+      }
     } else {
-      mQuery = mQuery.eq("is_flagged_effective", false);
+      rows = await fetchAllRows<CloudMatchRow>((from, to) =>
+        admin
+          .from("matches")
+          .select(MATCH_META_COLS)
+          .eq("team_id", ctx.teamId)
+          .eq("is_flagged_effective", false)
+          .range(from, to),
+      );
     }
-    const { data: matchData, error: mErr } = await mQuery;
-    if (mErr) return reply.code(500).send({ error: mErr.message });
-    let rows = (matchData ?? []) as CloudMatchRow[];
-    if (body.excludeTraining !== false && rows.some((r) => r.mode !== "training")) {
+
+    if (body.excludeTraining !== false) {
       rows = rows.filter((r) => r.mode !== "training");
     }
     if (rows.length === 0) {
       return { kind: body.kind, totalPoints: 0, clusteredPoints: 0, noisePoints: 0, clusters: [] };
     }
 
-    // Fast path for exact position heatmaps when 1–3 matches are selected: decode .crep directly
-    if (body.kind === "positions" && rows.length <= 3) {
-      const replays: MatchReplayV1[] = [];
-      for (const r of rows) {
-        if (!r.crep_storage_path) continue;
-        const { data: blob } = await admin.storage.from("replays-crep").download(r.crep_storage_path);
-        if (!blob) continue;
-        const buf = new Uint8Array(await blob.arrayBuffer());
-        replays.push(decodeCrepV1(buf, (c) => new Uint8Array(zlib.gunzipSync(c))));
-      }
-      if (replays.length > 0) {
-        return buildHeatmap(replays, {
-          kind: body.kind,
-          playerIds: body.playerIds,
-          team: body.team,
-          roundLabels: body.roundLabels,
-          excludeTraining: body.excludeTraining ?? true,
-          excludeBots: body.excludeBots,
-          epsM: body.epsM ?? body.cellSizeM,
-          minPoints: body.minPoints,
-        });
-      }
+    // Prefer exact .crep decode (preserves position ticks AND killer-origin vectors) up to MAX_CREP_RECOMPUTE_BATCH
+    const decodedMap = await loadReplaysFromCrepBatch(admin, rows, MAX_CREP_RECOMPUTE_BATCH);
+    if (decodedMap.size > 0 && decodedMap.size === rows.length) {
+      return buildHeatmap(Array.from(decodedMap.values()), {
+        kind: body.kind,
+        playerIds: body.playerIds,
+        team: body.team,
+        roundLabels: body.roundLabels,
+        excludeTraining: body.excludeTraining ?? true,
+        excludeBots: body.excludeBots,
+        epsM: body.epsM ?? body.cellSizeM,
+        minPoints: body.minPoints,
+      });
     }
 
-    const ids = rows.map((r) => r.id);
+    // For replays that could not be decoded from .crep, fall back to match_events rows
+    const fallbackRows = rows.filter((r) => !decodedMap.has(r.id));
+    const ids = fallbackRows.map((r) => r.id);
     const eventTypes = body.kind === "positions" ? ["spawn", "kill", "utility_use"] : ["kill"];
     const idChunks = chunkArray(ids, 20);
     const [evChunks, roundChunks] = await Promise.all([
@@ -700,10 +853,7 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       }
     }
 
-    const roundsByMatch = new Map<
-      string,
-      Array<{ label: string; startMs: number; endMs: number }>
-    >();
+    const roundsByMatch = new Map<string, Array<{ label: string; startMs: number; endMs: number }>>();
     for (const chunk of roundChunks) {
       for (const rd of chunk) {
         const list = roundsByMatch.get(rd.match_id) ?? [];
@@ -712,7 +862,7 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       }
     }
 
-    const replays: MatchReplayV1[] = rows.map((row) => {
+    const fallbackReplays: MatchReplayV1[] = fallbackRows.map((row) => {
       const s = normalizeCloudSummary(row);
       const ft: TeamId = s.focusTeam === 1 ? 1 : 0;
       const shell = summaryToShellReplay(s, ft);
@@ -727,7 +877,7 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       return shell;
     });
 
-    return buildHeatmap(replays, {
+    return buildHeatmap([...decodedMap.values(), ...fallbackReplays], {
       kind: body.kind,
       playerIds: body.playerIds,
       team: body.team,
@@ -744,7 +894,7 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
     const body = z
       .object({
-        replayIds: z.array(z.string().min(1)).optional(),
+        replayIds: z.array(z.string().min(1)).max(200).optional(),
         mapId: z.coerce.number().int().optional(),
         hillIndex: z.coerce.number().int().min(1).max(6).optional(),
         timing: z.enum(["all", "first_15s", "mid", "last_15s"]).optional().default("all"),
@@ -759,28 +909,50 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       })
       .parse(request.body ?? {});
 
+    const eqMapIds = body.mapId !== undefined ? getEquivalentMapIds(body.mapId) : null;
     const admin = getAdminSupabaseClient();
-    let mQuery = admin.from("matches").select(MATCH_META_COLS).eq("team_id", ctx.teamId).eq("mode", "hardpoint");
-    if (body.replayIds && body.replayIds.length > 0) mQuery = mQuery.in("id", body.replayIds);
-    if (body.mapId !== undefined) mQuery = mQuery.eq("map_id", body.mapId);
 
-    const [matchRes, scrimMap, focusCtx] = await Promise.all([
-      mQuery,
+    const [rawMatchRows, scrimMap, focusCtx] = await Promise.all([
+      body.replayIds && body.replayIds.length > 0
+        ? (async () => {
+            const out: CloudMatchRow[] = [];
+            for (const c of chunkArray(body.replayIds!, 30)) {
+              let q = admin
+                .from("matches")
+                .select(MATCH_META_COLS)
+                .eq("team_id", ctx.teamId)
+                .eq("mode", "hardpoint")
+                .in("id", c);
+              if (eqMapIds && eqMapIds.length > 0) q = q.in("map_id", eqMapIds);
+              const { data, error } = await q;
+              if (error) throw new Error(error.message);
+              out.push(...((data ?? []) as CloudMatchRow[]));
+            }
+            return out;
+          })()
+        : fetchAllRows<CloudMatchRow>((from, to) => {
+            let q = admin
+              .from("matches")
+              .select(MATCH_META_COLS)
+              .eq("team_id", ctx.teamId)
+              .eq("mode", "hardpoint");
+            if (eqMapIds && eqMapIds.length > 0) q = q.in("map_id", eqMapIds);
+            return q.range(from, to);
+          }),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, { teamTag: body.teamTag }),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
     const rows = filterCloudMatchRows(
-      (matchRes.data ?? []) as CloudMatchRow[],
+      rawMatchRows,
       {
         mode: "hardpoint",
         mapId: body.mapId,
         teamTag: body.teamTag,
         opponent: body.opponent,
         scrimId: body.scrimId,
-        fromMs: parseTimestampFilter(body.from),
-        toMs: parseTimestampFilter(body.to),
+        fromMs: parseTimestampFilter(body.from, "from"),
+        toMs: parseTimestampFilter(body.to, "to"),
         roomType: body.roomType,
       },
       { scrimMap, rosters: focusCtx.rosters },
@@ -925,36 +1097,38 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       })
       .parse(request.query);
 
+    const eqMapIds = q.mapId !== undefined ? getEquivalentMapIds(q.mapId) : null;
     const admin = getAdminSupabaseClient();
-    let scQuery = admin
-      .from("matches")
-      .select(SCOUTING_SNAP_COLS)
-      .eq("team_id", ctx.teamId)
-      .neq("mode", "training")
-      .order("recorded_at", { ascending: false });
-    if (q.mode) scQuery = scQuery.eq("mode", q.mode);
-    if (q.mapId !== undefined) scQuery = scQuery.eq("map_id", q.mapId);
-    if (q.roomType && q.roomType !== "all") scQuery = scQuery.eq("room_type", q.roomType);
-    if (q.scrimId) scQuery = scQuery.eq("scrim_id", q.scrimId);
 
-    const [matchRes, scrimMap, focusCtx, aliasMap] = await Promise.all([
-      scQuery,
+    const [rawMatchRows, scrimMap, focusCtx, aliasMap] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) => {
+        let scQuery = admin
+          .from("matches")
+          .select(SCOUTING_SNAP_COLS)
+          .eq("team_id", ctx.teamId)
+          .neq("mode", "training")
+          .order("recorded_at", { ascending: false });
+        if (q.mode) scQuery = scQuery.eq("mode", q.mode);
+        if (eqMapIds && eqMapIds.length > 0) scQuery = scQuery.in("map_id", eqMapIds);
+        if (q.roomType && q.roomType !== "all") scQuery = scQuery.eq("room_type", q.roomType);
+        if (q.scrimId) scQuery = scQuery.eq("scrim_id", q.scrimId);
+        return scQuery.range(from, to);
+      }),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, { teamTag: q.teamTag }),
       loadTeamAliasMap(admin, ctx.teamId),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
     const filtered = filterCloudMatchRows(
-      ((matchRes.data ?? []) as unknown as Record<string, unknown>[]).map(hydrateScoutingRow),
+      rawMatchRows.map(hydrateScoutingRow),
       {
         includeTraining: false,
         mapId: q.mapId,
         mode: q.mode,
         scrimId: q.scrimId,
         opponent: q.opponent,
-        fromMs: parseTimestampFilter(q.from),
-        toMs: parseTimestampFilter(q.to),
+        fromMs: parseTimestampFilter(q.from, "from"),
+        toMs: parseTimestampFilter(q.to, "to"),
         teamTag: q.teamTag,
         roomType: q.roomType,
       },
@@ -1026,12 +1200,15 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       .parse(request.query);
 
     const admin = getAdminSupabaseClient();
-    const [matchRes, scrimMap, focusCtx] = await Promise.all([
-      admin
-        .from("matches")
-        .select(MATCH_META_COLS)
-        .eq("team_id", ctx.teamId)
-        .order("recorded_at", { ascending: false }),
+    const [rawMatchRows, scrimMap, focusCtx] = await Promise.all([
+      fetchAllRows<CloudMatchRow>((from, to) =>
+        admin
+          .from("matches")
+          .select(MATCH_META_COLS)
+          .eq("team_id", ctx.teamId)
+          .order("recorded_at", { ascending: false })
+          .range(from, to),
+      ),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, {
         teamTag: q.teamTag,
@@ -1039,10 +1216,9 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
         focusPlayerId: q.focusPlayerId,
       }),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
     const filtered = filterCloudMatchRows(
-      (matchRes.data ?? []) as CloudMatchRow[],
+      rawMatchRows,
       {
         roomType: q.roomType,
         teamTag: q.teamTag,
@@ -1109,12 +1285,15 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       .parse(request.query);
 
     const admin = getAdminSupabaseClient();
-    const [matchRes, scrimMap, focusCtx] = await Promise.all([
-      admin
-        .from("matches")
-        .select(MATCH_META_COLS)
-        .eq("team_id", ctx.teamId)
-        .order("recorded_at", { ascending: false }),
+    const [rawMatchRows, scrimMap, focusCtx] = await Promise.all([
+      fetchAllRows<CloudMatchRow>((from, to) =>
+        admin
+          .from("matches")
+          .select(MATCH_META_COLS)
+          .eq("team_id", ctx.teamId)
+          .order("recorded_at", { ascending: false })
+          .range(from, to),
+      ),
       fetchScrimMap(ctx.teamId),
       resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, {
         teamTag: q.teamTag,
@@ -1122,27 +1301,29 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
         focusPlayerId: q.focusPlayerId,
       }),
     ]);
-    if (matchRes.error) return reply.code(500).send({ error: matchRes.error.message });
 
     const filtered = filterCloudMatchRows(
-      (matchRes.data ?? []) as CloudMatchRow[],
+      rawMatchRows,
       {
         roomType: q.roomType,
         teamTag: q.teamTag,
         rosterId: q.rosterId,
         focusPlayerId: q.focusPlayerId,
         includeTraining: false,
-        requireHuman: true,
+        requireHuman: !q.includeBots,
       },
       { scrimMap, rosters: focusCtx.rosters },
     );
 
     const groups = buildDebriefGroups(filtered, scrimMap, focusCtx.focusPlayerIds, focusCtx.focusClanTag);
     const targetGroup = q.sessionKey
-      ? groups.find((g) => g.sessionKey === q.sessionKey) ?? groups[0] ?? null
+      ? groups.find((g) => g.sessionKey === q.sessionKey) ?? null
       : groups[0] ?? null;
 
     if (!targetGroup) {
+      if (q.sessionKey && groups.length > 0) {
+        return reply.code(404).send({ error: `Session "${q.sessionKey}" not found` });
+      }
       const emptyDebrief = analyzeSessionDebrief([], {
         focusPlayerId: q.focusPlayerId,
         focusTeam: q.focusTeam as TeamId | undefined,
@@ -1163,30 +1344,34 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
     const baselineCandidates = groups
       .filter((g) => g.sessionKey !== targetGroup.sessionKey)
       .flatMap((g) => g.items)
-      .filter((item) => item.recordedAt <= minSessionTs)
+      .filter((item) => item.recordedAt < minSessionTs)
       .sort((a, b) => b.recordedAt - a.recordedAt)
       .slice(0, 15);
 
-    const neededIds = Array.from(
-      new Set([...targetGroup.items.map((i) => i.replayId), ...baselineCandidates.map((i) => i.replayId)]),
-    );
+    const neededRows = [...targetGroup.items.map((i) => i.row), ...baselineCandidates.map((i) => i.row)];
+    const neededIds = Array.from(new Set(neededRows.map((r) => r.id)));
 
-    // Fetch analytics_json ONLY for target + baseline matches (much faster than fetching all 44!)
-    const [analyticsById, reviewsRes, aliasMap] = await Promise.all([
+    const [analyticsById, reviewsRes, aliasMap, decodedMap] = await Promise.all([
       fetchAnalyticsByIds(ctx.teamId, neededIds),
       admin.from("session_reviews").select("*").eq("team_id", ctx.teamId).eq("session_key", targetGroup.sessionKey),
       loadTeamAliasMap(admin, ctx.teamId),
+      q.includeBots ? loadReplaysFromCrepBatch(admin, neededRows, MAX_CREP_RECOMPUTE_BATCH) : Promise.resolve(new Map<string, MatchReplayV1>()),
     ]);
+    if (reviewsRes.error) {
+      console.warn(`[cloud-compat-analytics] session_reviews error: ${reviewsRes.error.message}`);
+    }
 
     const toEntry = (item: (typeof targetGroup.items)[number]): ReplayInputEntry => {
       const s = applyAliasesToSummary(normalizeCloudSummary(item.row), aliasMap);
+      const decoded = decodedMap.get(item.replayId);
+      const snap = analyticsById.get(item.replayId);
       return {
         replayId: item.replayId,
         recordedAt: item.recordedAt,
         opponent: item.opponent,
         roomType: item.roomType,
-        replay: summaryToShellReplay(s, item.focusTeam),
-        precomputed: !q.includeBots ? toPrecomputed(analyticsById.get(item.replayId)) : undefined,
+        replay: decoded ?? summaryToShellReplay(s, item.focusTeam),
+        precomputed: q.includeBots && decoded ? undefined : toPrecomputed(snap),
       };
     };
 
@@ -1244,73 +1429,200 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
   fastify.get<{ Params: { id: string } }>("/api/analytics/debrief/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
-    const q = z.object({ format: z.string().optional() }).parse(request.query);
+    const q = z
+      .object({
+        focusTeam: z.coerce.number().int().min(0).max(1).optional(),
+        focusSide: z.enum(["us", "opponent"]).optional(),
+        teamTag: z.string().trim().min(1).optional(),
+        rosterId: z.string().trim().min(1).optional(),
+        includeBots: z
+          .enum(["true", "false", "1", "0"])
+          .optional()
+          .transform((v) => (v === undefined ? undefined : v === "true" || v === "1")),
+        format: z.enum(["json", "markdown"]).optional().default("json"),
+      })
+      .parse(request.query);
+
     const admin = getAdminSupabaseClient();
-    const { data } = await admin
+    const { data, error } = await admin
       .from("matches")
-      .select("id, analytics_json")
+      .select("id, map_id, mode, team_tag, focus_team, crep_storage_path, analytics_json")
       .eq("id", request.params.id)
       .eq("team_id", ctx.teamId)
       .maybeSingle();
-    if (!data?.analytics_json) return reply.code(404).send({ error: "Replay debrief not found" });
-    const snap = data.analytics_json as CachedReplayAnalyticsV1;
-    if (q.format === "markdown") {
-      return reply.type("text/markdown; charset=utf-8").send(formatDebriefMarkdown(snap.debrief));
+    if (error) return reply.code(500).send({ error: error.message });
+    if (!data) return reply.code(404).send({ error: "Replay debrief not found" });
+
+    const snap = data.analytics_json as CachedReplayAnalyticsV1 | null;
+    const needsRecompute =
+      !snap?.debrief ||
+      q.focusTeam !== undefined ||
+      Boolean(q.focusSide) ||
+      Boolean(q.teamTag) ||
+      Boolean(q.rosterId) ||
+      (q.includeBots !== undefined && q.includeBots !== Boolean(snap.includeBots));
+
+    let debrief = snap?.debrief ?? null;
+    if (needsRecompute) {
+      const replay = await decodeCrepFromStorage(admin, data.crep_storage_path as string | undefined);
+      if (replay) {
+        const focusCtx = await resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, {
+          teamTag: q.teamTag ?? (data.team_tag as string | undefined) ?? undefined,
+          rosterId: q.rosterId,
+        });
+        const resolvedFocus = resolveFocusTeamForReplay(replay, {
+          focusTeam: q.focusTeam as TeamId | undefined,
+          focusSide: q.focusSide,
+          focusPlayerIds: focusCtx.focusPlayerIds,
+          focusClanTag: focusCtx.focusClanTag,
+        });
+        debrief = analyzeMatchDebrief(replay, {
+          replayId: String(data.id),
+          focusTeam: resolvedFocus,
+          focusSide: q.focusSide,
+          focusPlayerIds: focusCtx.focusPlayerIds,
+          focusClanTag: focusCtx.focusClanTag,
+          focusRosterName: focusCtx.focusRosterName,
+          includeBots: q.includeBots,
+        });
+      }
     }
-    return { id: data.id, debrief: snap.debrief };
+
+    if (!debrief) return reply.code(404).send({ error: "Replay debrief not found" });
+
+    if (q.format === "markdown") {
+      return reply
+        .header("Content-Type", "text/markdown; charset=utf-8")
+        .header("Content-Disposition", `attachment; filename="debrief-${data.map_id}-${data.mode}.md"`)
+        .send(formatDebriefMarkdown(debrief));
+    }
+    return { id: data.id, debrief };
   });
 
   fastify.get<{ Params: { id: string } }>("/api/analytics/replay/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const q = z
+      .object({
+        includeBots: z
+          .enum(["true", "false", "1", "0"])
+          .optional()
+          .transform((v) => (v === undefined ? undefined : v === "true" || v === "1")),
+      })
+      .parse(request.query);
+
     const admin = getAdminSupabaseClient();
-    const { data } = await admin
+    const { data, error } = await admin
       .from("matches")
-      .select("id, mode, room_type, analytics_json")
+      .select("id, mode, room_type, focus_team, crep_storage_path, analytics_json")
       .eq("id", request.params.id)
       .eq("team_id", ctx.teamId)
       .maybeSingle();
-    if (!data?.analytics_json) return reply.code(404).send({ error: "Replay analytics not found" });
-    const snap = data.analytics_json as CachedReplayAnalyticsV1;
+    if (error) return reply.code(500).send({ error: error.message });
+    if (!data) return reply.code(404).send({ error: "Replay analytics not found" });
+
+    const snap = data.analytics_json as CachedReplayAnalyticsV1 | null;
+    if (q.includeBots !== undefined && (!snap || q.includeBots !== Boolean(snap.includeBots))) {
+      const replay = await decodeCrepFromStorage(admin, data.crep_storage_path as string | undefined);
+      if (replay) {
+        const focusTeam: TeamId = data.focus_team === 1 ? 1 : 0;
+        const gunfights = analyzeGunfights(replay, { includeBots: q.includeBots });
+        const coaching = analyzeCoaching(replay, { includeBots: q.includeBots });
+        const mapControl = analyzeMapControl(replay, { focusTeam, includeBots: q.includeBots });
+        const spawnRelay =
+          replay.meta.mode === "hardpoint"
+            ? analyzeSpawnRelay(replay, { includeBots: q.includeBots })
+            : undefined;
+        const rating = analyzeMatchRating(replay, { includeBots: q.includeBots });
+        const utility = analyzeUtility(replay, { includeBots: q.includeBots });
+        const hardpoint =
+          replay.meta.mode === "hardpoint" ? analyzeHardpoint(replay, { includeBots: q.includeBots }) : undefined;
+        const snd = replay.meta.mode === "snd" ? analyzeSnD(replay, { includeBots: q.includeBots }) : undefined;
+        const control =
+          replay.meta.mode === "control" ? analyzeControl(replay, { includeBots: q.includeBots }) : undefined;
+        const modeAnalytics = hardpoint ?? snd ?? control ?? null;
+        return {
+          id: data.id,
+          mode: replay.meta.mode,
+          roomType: data.room_type,
+          gunfights,
+          coaching,
+          mapControl,
+          ...(spawnRelay ? { spawnRelay } : {}),
+          rating,
+          utility,
+          modeAnalytics,
+          ...(hardpoint ? { hardpoint } : {}),
+          ...(snd ? { snd } : {}),
+          ...(control ? { control } : {}),
+        };
+      }
+    }
+
+    if (!snap) return reply.code(404).send({ error: "Replay analytics not found" });
     return {
       id: data.id,
       mode: data.mode,
       roomType: data.room_type,
       gunfights: snap.gunfights,
-      coaching: snap.coaching,
+      ...(snap.coaching ? { coaching: snap.coaching } : {}),
       mapControl: snap.mapControl,
-      spawnRelay: snap.spawnRelay,
+      ...(snap.spawnRelay ? { spawnRelay: snap.spawnRelay } : {}),
       rating: snap.rating,
       utility: snap.utility,
       modeAnalytics: snap.hardpoint ?? snap.snd ?? snap.control ?? null,
+      ...(snap.hardpoint ? { hardpoint: snap.hardpoint } : {}),
+      ...(snap.snd ? { snd: snap.snd } : {}),
+      ...(snap.control ? { control: snap.control } : {}),
     };
   });
 
   fastify.get<{ Params: { id: string } }>("/api/analytics/utility/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const q = z
+      .object({
+        includeBots: z
+          .enum(["true", "false", "1", "0"])
+          .optional()
+          .transform((v) => (v === undefined ? undefined : v === "true" || v === "1")),
+      })
+      .parse(request.query);
+
     const admin = getAdminSupabaseClient();
-    const { data } = await admin
+    const { data, error } = await admin
       .from("matches")
-      .select("id, analytics_json")
+      .select("id, crep_storage_path, analytics_json")
       .eq("id", request.params.id)
       .eq("team_id", ctx.teamId)
       .maybeSingle();
-    if (!data?.analytics_json) return reply.code(404).send({ error: "Utility analytics not found" });
-    return { id: data.id, utility: (data.analytics_json as CachedReplayAnalyticsV1).utility };
+    if (error) return reply.code(500).send({ error: error.message });
+    if (!data) return reply.code(404).send({ error: "Utility analytics not found" });
+
+    const snap = data.analytics_json as CachedReplayAnalyticsV1 | null;
+    if (q.includeBots !== undefined && (!snap || q.includeBots !== Boolean(snap.includeBots))) {
+      const replay = await decodeCrepFromStorage(admin, data.crep_storage_path as string | undefined);
+      if (replay) {
+        return { id: data.id, utility: analyzeUtility(replay, { includeBots: q.includeBots }) };
+      }
+    }
+    if (!snap) return reply.code(404).send({ error: "Utility analytics not found" });
+    return { id: data.id, utility: snap.utility };
   });
 
-  // Cloud headless Chromium PDF/PNG is unavailable on Vercel -> signal browser print-to-PDF fallback
+  // Cloud headless Chromium PDF/PNG is unavailable on Vercel -> require auth, then signal fallback
   for (const ep of [
     "/api/analytics/debrief/pdf",
     "/api/analytics/debrief/png",
     "/api/analytics/debrief/png-chunks",
   ]) {
-    fastify.post(ep, async (_request, reply) =>
-      reply.code(501).send({
+    fastify.post(ep, async (request, reply) => {
+      const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
+      if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+      return reply.code(501).send({
         error: "Server PDF/PNG rendering is not available in serverless mode — use browser Print-to-PDF.",
         code: "PDF_BROWSER_NOT_FOUND",
-      }),
-    );
+      });
+    });
   }
 };

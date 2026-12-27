@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getTacticalMapById } from "@codm/maps";
 import {
   inspectReplayHeaderPrefix,
@@ -87,11 +87,29 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
   const [items, setItems] = useState<PreImportItem[]>([]);
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
+  const [confirming, setConfirming] = useState(false);
 
   const defaultTeamId = activeTeamId ?? teams[0]?.teamId ?? "";
+  // Stabilize teams prop by ID list so parent re-renders never wipe user checkboxes or re-parse .bin files.
+  const teamsRef = useRef(teams);
+  teamsRef.current = teams;
+  const teamIdsKey = useMemo(() => teams.map((t) => t.teamId).join("|"), [teams]);
+
+  useEffect(() => {
+    if (!open) return;
+    setConfirming(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !parsing) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, parsing, onClose]);
 
   useEffect(() => {
     if (!open || files.length === 0) return;
+    const stableTeams = teamsRef.current;
     let cancelled = false;
     setParsing(true);
     setItems([]);
@@ -100,12 +118,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
     setParseProgress({ done: 0, total: files.length, current: files[0]?.name ?? "" });
 
     (async () => {
-      // 1. Load saved roster UIDs (plus fallback historical team UIDs) for every team this account belongs to
+      // 1. Load saved roster UIDs (plus fallback repeat historical team UIDs)
       const knownUidsByTeam = new Map<string, Set<string>>();
-      for (const t of teams) knownUidsByTeam.set(t.teamId, new Set());
+      for (const t of stableTeams) knownUidsByTeam.set(t.teamId, new Set());
 
-      if (authEnabled && supabase && teams.length > 0) {
-        const teamIds = teams.map((t) => t.teamId);
+      if (authEnabled && supabase && stableTeams.length > 0) {
+        const teamIds = stableTeams.map((t) => t.teamId);
         try {
           const [rostersRes, mpRes] = await Promise.all([
             supabase.from("team_rosters").select("team_id, member_ids").in("team_id", teamIds),
@@ -126,7 +144,6 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
               }
             }
           }
-          // Count UID appearances per team as fallback when a team has no explicit roster yet
           const freqByTeam = new Map<string, Map<string, number>>();
           for (const row of mpRes.data ?? []) {
             const tid = String(row.team_id);
@@ -143,7 +160,6 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
           for (const [tid, freq] of freqByTeam.entries()) {
             const set = knownUidsByTeam.get(tid);
             if (!set) continue;
-            // Only keep repeat players (>= 2 appearances) so random opponents don't pollute team matching
             for (const [uid, count] of freq.entries()) {
               if (count >= 2) set.add(uid);
             }
@@ -155,14 +171,14 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
 
       if (cancelled) return;
 
-      // 2. Parse each .bin file locally in the browser (zero uploads until user confirms)
+      // 2. Parse each .bin file locally in the browser, yielding to the event loop between steps.
       const parsed: PreImportItem[] = [];
       for (let i = 0; i < files.length; i++) {
         if (cancelled) return;
         const file = files[i];
         setParseProgress({ done: i, total: files.length, current: file.name });
-        // Yield to UI thread so modal stays responsive on mobile
-        await new Promise((resolve) => window.setTimeout(resolve, 0));
+        await new Promise((resolve) => window.setTimeout(resolve, 16));
+        if (cancelled) return;
 
         try {
           const headSlice = new Uint8Array(await file.slice(0, Math.min(file.size, 131_072)).arrayBuffer());
@@ -197,6 +213,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
           }
 
           const fullBuf = new Uint8Array(await file.arrayBuffer());
+          if (cancelled) return;
           const replay = parseReplay(fullBuf, {
             region: defaultRegion === "auto" ? undefined : defaultRegion,
           });
@@ -210,13 +227,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
           const allPlayerIds = livePlayers.map((p) => String(p.id));
           const allIgnsLower = livePlayers.map((p) => p.ign.toLowerCase());
 
-          // Score each of the user's teams by matching roster UIDs on a SINGLE side (0 or 1)
           const teamMatchCounts: Record<string, number> = {};
           let bestTeamId: string | null = null;
           let bestCount = 0;
           let tied = false;
 
-          for (const t of teams) {
+          for (const t of stableTeams) {
             const set = knownUidsByTeam.get(t.teamId);
             if (!set || set.size === 0) {
               teamMatchCounts[t.teamId] = 0;
@@ -237,9 +253,9 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
 
           const confidentTeamId = !tied && bestCount >= 2 ? bestTeamId : null;
           const targetTeamId = confidentTeamId ?? defaultTeamId;
-          // Auto-select custom matches belonging to the active team OR when no other team confidently claimed it
+          // In multi-team accounts, leave untagged matches unchecked so captains explicitly confirm destination.
           const selected =
-            teams.length <= 1 || !confidentTeamId || confidentTeamId === activeTeamId;
+            stableTeams.length <= 1 || (confidentTeamId !== null && confidentTeamId === activeTeamId);
 
           const s0 = replay.meta.finalScore[0] ?? 0;
           const s1 = replay.meta.finalScore[1] ?? 0;
@@ -299,7 +315,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, files, teams, activeTeamId, defaultRegion, authEnabled]);
+  }, [open, files, teamIdsKey, activeTeamId, defaultRegion, authEnabled, defaultTeamId]);
 
   const teamLabel = (teamId: string): string => {
     const t = teams.find((x) => x.teamId === teamId);
@@ -327,6 +343,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
     });
   }, [items, search, filterMode]);
 
+  const customItemsCount = useMemo(() => items.filter((i) => i.status === "ok").length, [items]);
   const selectedItems = useMemo(() => items.filter((i) => i.selected && i.status === "ok"), [items]);
 
   const countsByTargetTeam = useMemo(() => {
@@ -359,18 +376,19 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
   };
 
   const qLower = search.trim().toLowerCase();
+  const displayStep = Math.min(parseProgress.done + 1, Math.max(1, parseProgress.total));
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="prism-preimport-title"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget && !parsing) onClose();
       }}
     >
-      <div className="w-full max-w-4xl max-h-[92dvh] rounded-xl border border-white/10 bg-[#101214] shadow-2xl flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[92dvh] rounded-t-[14px] sm:rounded-xl border-t border-x sm:border border-white/10 bg-[#101214] shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-0">
         {/* Header */}
         <div className="px-4 py-3 border-b border-white/[0.08] flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
@@ -378,10 +396,10 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
               <Users className="w-4 h-4 text-prism shrink-0" />
               Review &amp; Sort Replays Before Upload ({files.length} file{files.length === 1 ? "" : "s"})
             </h2>
-            <p className="text-[11px] text-slate-400 mt-0.5">
+            <p className="text-[11px] text-[#949ca8] mt-0.5">
               Parsed locally in your browser — nothing is uploaded until you click Upload Selected.
               {teams.length > 1
-                ? " Pick which team receives each match or filter by player IGN."
+                ? " Unmatched replays stay unchecked until you pick their destination team."
                 : " Uncheck any match you don’t want in this workspace."}
             </p>
           </div>
@@ -389,7 +407,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cancel import preview"
-            className="text-slate-400 hover:text-white p-1 shrink-0"
+            className="min-w-[44px] min-h-[44px] -mr-2 -mt-1 inline-flex items-center justify-center rounded-md text-[#949ca8] hover:text-white shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -400,32 +418,39 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
           <div className="p-8 flex flex-col items-center justify-center gap-3 text-center text-xs text-slate-300">
             <Loader2 className="w-6 h-6 text-prism animate-spin" />
             <div className="font-medium text-white">
-              Reading replays locally ({parseProgress.done + 1} / {parseProgress.total})
+              Reading replays locally ({displayStep} / {parseProgress.total})
             </div>
-            <div className="font-mono text-[11px] text-slate-500 max-w-sm truncate">
+            <div className="font-mono text-[11px] text-[#949ca8] max-w-sm truncate">
               {parseProgress.current}
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="mt-1 min-h-[44px] sm:min-h-[34px] px-4 rounded border border-white/10 text-slate-300 hover:text-white"
+            >
+              Cancel preview
+            </button>
           </div>
         ) : (
           <>
             {/* Filter & Search Toolbar */}
             <div className="px-4 py-2.5 border-b border-white/[0.08] bg-[#08090a] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter by player IGN, map, file..."
                     aria-label="Filter preview replays"
-                    className="w-52 sm:w-56 h-7 pl-7 pr-2 rounded border border-white/10 bg-[#101214] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-prism/60"
+                    className="w-full min-h-[44px] sm:min-h-[32px] pl-8 pr-2 rounded border border-white/10 bg-[#101214] text-xs text-slate-100 placeholder:text-[#6c7382] focus:outline-none focus:border-prism/60"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => setFilterMode("all")}
-                  className={`px-2 py-1 rounded border text-[11px] ${
+                  className={`min-h-[40px] sm:min-h-[28px] px-2.5 rounded border text-[11px] ${
                     filterMode === "all"
                       ? "bg-white/10 border-white/25 text-white font-medium"
                       : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -435,8 +460,19 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setFilterMode("custom")}
+                  className={`min-h-[40px] sm:min-h-[28px] px-2.5 rounded border text-[11px] ${
+                    filterMode === "custom"
+                      ? "bg-white/10 border-white/25 text-white font-medium"
+                      : "border-white/10 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Custom ({customItemsCount})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setFilterMode("selected")}
-                  className={`px-2 py-1 rounded border text-[11px] ${
+                  className={`min-h-[40px] sm:min-h-[28px] px-2.5 rounded border text-[11px] ${
                     filterMode === "selected"
                       ? "bg-prism/15 border-prism/40 text-prism-hi font-medium"
                       : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -452,7 +488,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                         key={t.teamId}
                         type="button"
                         onClick={() => setFilterMode(key)}
-                        className={`px-2 py-1 rounded border text-[11px] ${
+                        className={`min-h-[40px] sm:min-h-[28px] px-2.5 rounded border text-[11px] ${
                           filterMode === key
                             ? "bg-prism/15 border-prism/40 text-prism-hi font-medium"
                             : "border-white/10 text-slate-400 hover:text-slate-200"
@@ -468,14 +504,14 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setVisibleSelected(true)}
-                  className="px-2 py-1 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
+                  className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
                 >
                   Select visible
                 </button>
                 <button
                   type="button"
                   onClick={() => setVisibleSelected(false)}
-                  className="px-2 py-1 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
+                  className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
                 >
                   Unselect visible
                 </button>
@@ -485,8 +521,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
             {/* Scrollable Preview List */}
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
               {visibleItems.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  No selected files match your filter.
+                <div className="p-8 text-center text-xs text-[#949ca8]">
+                  {search.trim()
+                    ? `No replays match “${search.trim()}” for the current filter.`
+                    : filterMode === "selected"
+                      ? "No replays are currently selected."
+                      : "No replays match your current filter."}
                 </div>
               ) : (
                 visibleItems.map((item) => {
@@ -495,21 +535,22 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                     ? teams.find((t) => t.teamId === item.bestTeamId)
                     : null;
                   const bestCount = bestTeam ? item.teamMatchCounts[bestTeam.teamId] ?? 0 : 0;
+                  const needsTeamReview = isOk && teams.length > 1 && !bestTeam;
 
                   return (
                     <div
                       key={item.key}
                       className={`p-3 sm:p-3.5 transition-colors ${
-                        item.selected ? "bg-prism/[0.04]" : "opacity-75"
+                        item.selected ? "bg-prism/[0.04]" : "opacity-80"
                       }`}
                     >
-                      <div className="flex items-start gap-2.5">
+                      <div className="flex items-start gap-2">
                         <button
                           type="button"
                           disabled={!isOk}
                           onClick={() => toggleItem(item.key)}
                           aria-label={item.selected ? `Unselect ${item.file.name}` : `Select ${item.file.name}`}
-                          className="mt-0.5 shrink-0 text-slate-400 hover:text-prism disabled:opacity-30"
+                          className="min-w-[44px] min-h-[44px] -ml-2 -mt-2 inline-flex items-center justify-center shrink-0 text-slate-400 hover:text-prism disabled:opacity-30"
                         >
                           {item.selected ? (
                             <CheckSquare className="w-4 h-4 text-prism" />
@@ -538,6 +579,11 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                                     Match: {bestTeam.clanTag ? `[${bestTeam.clanTag}]` : bestTeam.name} ({bestCount}/5)
                                   </span>
                                 )}
+                                {needsTeamReview && (
+                                  <span className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-[10px] text-amber-200">
+                                    Needs team review
+                                  </span>
+                                )}
                                 {item.status === "non_custom" && (
                                   <span className="px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-200 inline-flex items-center gap-1">
                                     <AlertTriangle className="w-2.5 h-2.5" />
@@ -545,12 +591,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                                   </span>
                                 )}
                                 {item.status === "error" && (
-                                  <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-200">
+                                  <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-200 break-words max-w-full">
                                     Unreadable: {item.error}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                              <div className="text-[10px] font-mono text-[#949ca8] truncate mt-0.5">
                                 {formatShortDate(item.recordedAt)}
                                 {item.durationMs > 0 ? ` · ${formatDurationCompact(item.durationMs)}` : ""}
                                 {" · "}
@@ -560,12 +606,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
 
                             {isOk && teams.length > 1 && (
                               <label className="flex items-center gap-1.5 text-[11px] shrink-0">
-                                <span className="text-slate-500">Send to</span>
+                                <span className="text-[#949ca8]">Send to</span>
                                 <PrismSelect
                                   aria-label={`Target team for ${item.file.name}`}
                                   value={item.targetTeamId}
                                   onChange={(e) => setItemTargetTeam(item.key, e.target.value)}
-                                  className="h-7 rounded border border-white/10 bg-[#08090a] px-2 text-[11px] text-slate-100 focus:outline-none focus:border-prism/60"
+                                  className="min-h-[44px] sm:min-h-[30px] rounded border border-white/10 bg-[#08090a] px-2 text-[11px] text-slate-100 focus:outline-none focus:border-prism/60"
                                 >
                                   {teams.map((t) => (
                                     <option key={t.teamId} value={t.teamId}>
@@ -588,7 +634,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                                   key={label}
                                   className="rounded border border-white/[0.06] bg-[#08090a] px-2 py-1.5 flex flex-wrap items-center gap-1"
                                 >
-                                  <span className="text-[10px] font-mono text-slate-500 mr-1">{label}:</span>
+                                  <span className="text-[10px] font-mono text-[#949ca8] mr-1">{label}:</span>
                                   {list.map((p) => {
                                     const matchesSearch =
                                       qLower.length > 0 &&
@@ -642,19 +688,21 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3 py-1.5 rounded border border-white/10 text-slate-300 hover:text-white"
+                  className="min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 text-slate-300 hover:text-white"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  disabled={selectedItems.length === 0}
-                  onClick={() =>
+                  disabled={selectedItems.length === 0 || confirming}
+                  onClick={() => {
+                    if (confirming) return;
+                    setConfirming(true);
                     onConfirm(
                       selectedItems.map((i) => ({ file: i.file, targetTeamId: i.targetTeamId })),
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-prism hover:bg-prism-soft text-prism-ink font-semibold disabled:opacity-40"
+                    );
+                  }}
+                  className="min-h-[44px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-4 rounded bg-prism hover:bg-prism-soft text-prism-ink font-semibold disabled:opacity-40"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Upload Selected ({selectedItems.length})

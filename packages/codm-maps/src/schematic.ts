@@ -181,11 +181,12 @@ export function generateSchematicSvg(replay: MatchReplayV1): TacticalMapMeta {
   const parts: string[] = [];
 
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}" width="${VIEWBOX_SIZE}" height="${VIEWBOX_SIZE}" data-map-id="${replay.meta.mapId}" data-slug="${escapeXml(slug)}" data-source="dynamic_schematic">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}" width="${VIEWBOX_SIZE}" height="${VIEWBOX_SIZE}" data-map-id="${escapeXml(String(replay.meta.mapId))}" data-slug="${escapeXml(slug)}" data-source="dynamic_schematic">`,
   );
   parts.push(`  <defs>`);
+  const safeMapId = escapeXml(String(replay.meta.mapId));
   parts.push(
-    `    <pattern id="dyn-grid-${replay.meta.mapId}" width="50" height="50" patternUnits="userSpaceOnUse">`,
+    `    <pattern id="dyn-grid-${safeMapId}" width="50" height="50" patternUnits="userSpaceOnUse">`,
   );
   parts.push(
     `      <path d="M 50 0 L 0 0 0 50" fill="none" stroke="#182234" stroke-width="1"/>`,
@@ -194,7 +195,7 @@ export function generateSchematicSvg(replay: MatchReplayV1): TacticalMapMeta {
   parts.push(`  </defs>`);
   parts.push(`  <rect x="0" y="0" width="${VIEWBOX_SIZE}" height="${VIEWBOX_SIZE}" fill="#0a0f18"/>`);
   parts.push(
-    `  <rect x="0" y="0" width="${VIEWBOX_SIZE}" height="${VIEWBOX_SIZE}" fill="url(#dyn-grid-${replay.meta.mapId})"/>`,
+    `  <rect x="0" y="0" width="${VIEWBOX_SIZE}" height="${VIEWBOX_SIZE}" fill="url(#dyn-grid-${safeMapId})"/>`,
   );
 
   // Monochrome radar frame + architectural contours from traversed paths
@@ -338,7 +339,7 @@ export function generateSchematicSvg(replay: MatchReplayV1): TacticalMapMeta {
     `    <text x="24" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" fill="#e2e8f0">${escapeXml(displayName.toUpperCase())}</text>`,
   );
   parts.push(
-    `    <text x="24" y="50" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#64748b">ID ${replay.meta.mapId} · ${replay.meta.mode.toUpperCase()} · DYNAMIC TELEMETRY SCHEMATIC</text>`,
+    `    <text x="24" y="50" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#64748b">ID ${escapeXml(String(replay.meta.mapId))} · ${escapeXml(replay.meta.mode.toUpperCase())} · DYNAMIC TELEMETRY SCHEMATIC</text>`,
   );
   parts.push(`    <g transform="translate(952, 42)">`);
   parts.push(`      <circle cx="0" cy="0" r="18" fill="#0f1726" stroke="#334155" stroke-width="1.5"/>`);

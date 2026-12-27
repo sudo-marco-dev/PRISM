@@ -16,6 +16,17 @@ function isRateLimitError(err: unknown): boolean {
   return /rateLimitExceeded|RATE_LIMIT_EXCEEDED|Quota exceeded/i.test(msg);
 }
 
+const SAFE_DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
+const MAX_DRIVE_FILE_BYTES = 50 * 1024 * 1024;
+
+function assertSafeDriveId(rawId: string, label: string): string {
+  const trimmed = rawId.trim();
+  if (!SAFE_DRIVE_ID_RE.test(trimmed)) {
+    throw new Error(`Invalid Google Drive ${label}`);
+  }
+  return trimmed;
+}
+
 export class DefaultDriveRunner implements DriveRunner {
   private readonly gdriveBin: string;
 
@@ -45,8 +56,9 @@ export class DefaultDriveRunner implements DriveRunner {
   }
 
   async listBinFiles(folderId: string): Promise<DriveRemoteFile[]> {
+    const safeFolderId = assertSafeDriveId(folderId, "folderId");
     const stdout = await this.runWithRetry(
-      ["readonly", "ls", folderId, "--max", "200", "--json"],
+      ["readonly", "ls", "--max", "200", "--json", "--", safeFolderId],
       30_000,
     );
 
@@ -61,6 +73,7 @@ export class DefaultDriveRunner implements DriveRunner {
     for (const item of parsed) {
       if (!item.id || !item.name) continue;
       if (!item.name.toLowerCase().endsWith(".bin")) continue;
+      if (!SAFE_DRIVE_ID_RE.test(item.id.trim())) continue;
       const parsedSize =
         typeof item.size === "number"
           ? item.size
@@ -68,7 +81,7 @@ export class DefaultDriveRunner implements DriveRunner {
             ? Number(item.size)
             : undefined;
       files.push({
-        id: item.id,
+        id: item.id.trim(),
         name: item.name,
         mimeType: item.mimeType,
         sizeBytes: Number.isFinite(parsedSize) ? parsedSize : undefined,
@@ -78,17 +91,27 @@ export class DefaultDriveRunner implements DriveRunner {
   }
 
   async downloadFile(fileId: string): Promise<Uint8Array> {
+    const safeFileId = assertSafeDriveId(fileId, "fileId");
     // Pace consecutive downloads gently to respect Drive API per-minute quotas
     await sleep(500);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "codm-gdrive-dl-"));
-    const outPath = path.join(tmpDir, `${fileId}.bin`);
+    const resolvedTmp = path.resolve(tmpDir);
+    const outPath = path.resolve(resolvedTmp, `${safeFileId}.bin`);
+    if (!outPath.startsWith(resolvedTmp + path.sep)) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      throw new Error("Invalid Drive download target path");
+    }
     try {
       await this.runWithRetry(
-        ["readonly", "download", fileId, "--out", outPath],
+        ["readonly", "download", "--out", outPath, "--", safeFileId],
         90_000,
       );
       if (!fs.existsSync(outPath)) {
-        throw new Error(`gdrive download produced no file for id ${fileId}`);
+        throw new Error(`gdrive download produced no file for id ${safeFileId}`);
+      }
+      const stat = fs.statSync(outPath);
+      if (stat.size > MAX_DRIVE_FILE_BYTES) {
+        throw new Error(`gdrive file exceeds ${MAX_DRIVE_FILE_BYTES} byte limit`);
       }
       const buf = fs.readFileSync(outPath);
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);

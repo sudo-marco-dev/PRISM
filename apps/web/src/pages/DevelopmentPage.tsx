@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { OBJECTIVE_METRIC_DEFS } from "@codm/analytics";
 import { Activity, Brain, CheckCircle2, Plus, Target, Trash2 } from "lucide-react";
 import {
@@ -22,6 +22,9 @@ import {
 } from "../lib/api";
 import { PrismSelect } from "../components/PrismSelect";
 import { PrismDatePicker } from "../components/PrismDatePicker";
+import { usePrismDialog } from "../components/PrismDialog";
+
+const MIN_MATCHED_DAYS_FOR_CORRELATION = 5;
 
 const METRIC_LABELS: Record<ObjectiveMetricKey, string> = {
   untraded_isolated_pct: "Untraded Isolated Deaths (%)",
@@ -42,6 +45,7 @@ const METRIC_LABELS: Record<ObjectiveMetricKey, string> = {
 };
 
 export const DevelopmentPage: React.FC = () => {
+  const { confirm } = usePrismDialog();
   const [objectives, setObjectives] = useState<EvaluatedObjective[]>([]);
   const [mental, setMental] = useState<MentalDashboardResponse | null>(null);
 
@@ -52,7 +56,7 @@ export const DevelopmentPage: React.FC = () => {
   const [targetValue, setTargetValue] = useState<string>("30");
   const [scopeMode, setScopeMode] = useState<"all" | "hardpoint" | "snd" | "control">("all");
 
-  // Mental check-in state (local calendar YYYY-MM-DD to align with <input type="date">)
+  // Mental check-in state (local calendar YYYY-MM-DD for PrismDatePicker)
   const [loggedDate, setLoggedDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -62,12 +66,16 @@ export const DevelopmentPage: React.FC = () => {
   const [stress, setStress] = useState(4);
   const [mood, setMood] = useState(7);
   const [mentalNotes, setMentalNotes] = useState("");
+  const [showAllLogs, setShowAllLogs] = useState(false);
+
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submittingObj, setSubmittingObj] = useState(false);
   const [savingMental, setSavingMental] = useState(false);
+  const [busyObjectiveId, setBusyObjectiveId] = useState<string | null>(null);
+  const [busyMentalId, setBusyMentalId] = useState<string | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   useGlobalLoadingIndicator("development-fetch", initialLoading || isRefreshing);
@@ -100,15 +108,34 @@ export const DevelopmentPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
     return () => fetchAbortRef.current?.abort();
   }, [loadAll]);
 
+  const existingLogForDate = useMemo(
+    () => (mental?.logs ?? []).find((l) => l.loggedDate === loggedDate) ?? null,
+    [mental, loggedDate],
+  );
+
+  const matchedDaysCount = useMemo(
+    () => (mental?.correlationSeries ?? []).filter((r) => r.avgMatchRating !== null).length,
+    [mental],
+  );
+
   const handleAddObjective = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numTarget = Number(targetValue);
-    if (!objTitle.trim() || !Number.isFinite(numTarget)) return;
+    const trimmedTarget = targetValue.trim();
+    const numTarget = Number(trimmedTarget);
+    if (!objTitle.trim()) {
+      setLoadError("Enter an objective title.");
+      return;
+    }
+    if (trimmedTarget === "" || !Number.isFinite(numTarget)) {
+      setLoadError("Enter a valid numeric target value.");
+      return;
+    }
     setSubmittingObj(true);
+    setLoadError(null);
     try {
       await createObjective({
         title: objTitle.trim(),
@@ -127,9 +154,55 @@ export const DevelopmentPage: React.FC = () => {
     }
   };
 
+  const handleToggleObjective = async (obj: EvaluatedObjective) => {
+    if (busyObjectiveId) return;
+    setBusyObjectiveId(obj.id);
+    setLoadError(null);
+    try {
+      await updateObjective(obj.id, { active: !obj.active });
+      setStatusMsg(obj.active ? `Paused "${obj.title}".` : `Resumed "${obj.title}".`);
+      await loadAll();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to update objective");
+    } finally {
+      setBusyObjectiveId((cur) => (cur === obj.id ? null : cur));
+    }
+  };
+
+  const handleDeleteObjective = async (obj: EvaluatedObjective) => {
+    if (busyObjectiveId) return;
+    const ok = await confirm({
+      title: "Delete objective",
+      message: `Delete personal objective "${obj.title}"?`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setBusyObjectiveId(obj.id);
+    setLoadError(null);
+    try {
+      await deleteObjective(obj.id);
+      setStatusMsg(`Deleted objective "${obj.title}".`);
+      await loadAll();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to delete objective");
+    } finally {
+      setBusyObjectiveId((cur) => (cur === obj.id ? null : cur));
+    }
+  };
+
   const handleSaveMental = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (existingLogForDate) {
+      const ok = await confirm({
+        title: "Overwrite existing check-in?",
+        message: `You already logged a mental check-in for ${loggedDate}. Replace it with these values?`,
+        confirmLabel: "Replace",
+      });
+      if (!ok) return;
+    }
     setSavingMental(true);
+    setLoadError(null);
     try {
       await saveMentalLog({
         loggedDate,
@@ -149,14 +222,43 @@ export const DevelopmentPage: React.FC = () => {
     }
   };
 
+  const handleDeleteMentalLog = async (id: string, dateStr: string) => {
+    if (busyMentalId) return;
+    const ok = await confirm({
+      title: "Delete mental check-in",
+      message: `Delete your mental check-in for ${dateStr}?`,
+      confirmLabel: "Delete",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setBusyMentalId(id);
+    setLoadError(null);
+    try {
+      await deleteMentalLog(id);
+      setStatusMsg(`Deleted mental check-in for ${dateStr}.`);
+      await loadAll();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to delete mental check-in");
+    } finally {
+      setBusyMentalId((cur) => (cur === id ? null : cur));
+    }
+  };
+
   const pairedSeries = (mental?.correlationSeries ?? []).slice(-12);
+  const allLogs = mental?.logs ?? [];
+  const visibleLogs = showAllLogs ? allLogs : allLogs.slice(0, 7);
 
   return (
     <div className="space-y-6">
       {statusMsg && (
-        <div className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 flex justify-between">
+        <div role="status" className="rounded border border-prism/35 bg-prism/10 px-3 py-2 text-xs text-prism-hi flex items-center justify-between gap-2">
           <span>{statusMsg}</span>
-          <button type="button" onClick={() => setStatusMsg(null)} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setStatusMsg(null)}
+            aria-label="Dismiss status message"
+            className="text-prism-soft hover:text-white min-h-[44px] sm:min-h-[28px] px-2"
+          >
             Dismiss
           </button>
         </div>
@@ -185,13 +287,16 @@ export const DevelopmentPage: React.FC = () => {
           {!initialLoading && isRefreshing && <UpdatingBadge />}
         </div>
 
-        <form onSubmit={handleAddObjective} className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
+        <form onSubmit={(e) => void handleAddObjective(e)} className="grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
           <input
             type="text"
+            required
+            maxLength={160}
+            aria-label="Objective title"
             placeholder="Objective title (e.g. Stay tradeable)"
             value={objTitle}
             onChange={(e) => setObjTitle(e.target.value)}
-            className="md:col-span-2 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            className="md:col-span-2 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
           />
           <PrismSelect
             aria-label="Objective metric"
@@ -206,7 +311,7 @@ export const DevelopmentPage: React.FC = () => {
                 setScopeMode(def.scopeMode);
               }
             }}
-            className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+            className="min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
           >
             {Object.entries(METRIC_LABELS).map(([k, label]) => (
               <option key={k} value={k}>
@@ -219,25 +324,26 @@ export const DevelopmentPage: React.FC = () => {
               aria-label="Comparator"
               value={comparator}
               onChange={(e) => setComparator(e.target.value as "lte" | "gte")}
-              className="w-16 rounded border border-white/[0.08] bg-[#08090a] px-1.5 py-1.5 text-slate-200 font-mono"
+              className="w-16 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-1.5 py-1.5 text-slate-200 font-mono"
             >
               <option value="lte">&lt;=</option>
               <option value="gte">&gt;=</option>
             </PrismSelect>
             <input
               type="number"
+              required
               step="0.1"
               aria-label="Target value"
               value={targetValue}
               onChange={(e) => setTargetValue(e.target.value)}
-              className="flex-1 rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200 font-mono"
+              className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200 font-mono"
             />
           </div>
           <PrismSelect
             aria-label="Scope mode"
             value={scopeMode}
             onChange={(e) => setScopeMode(e.target.value as typeof scopeMode)}
-            className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+            className="min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
           >
             <option value="all">All Modes</option>
             <option value="hardpoint">Hardpoint</option>
@@ -246,8 +352,8 @@ export const DevelopmentPage: React.FC = () => {
           </PrismSelect>
           <button
             type="submit"
-            disabled={submittingObj || !objTitle.trim()}
-            className="inline-flex items-center justify-center gap-1 rounded bg-prism text-slate-950 font-semibold px-3 py-1.5 hover:bg-prism disabled:opacity-50"
+            disabled={submittingObj || !objTitle.trim() || targetValue.trim() === ""}
+            className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[34px] rounded bg-prism text-[#08090a] font-semibold px-3 py-1.5 hover:bg-prism-soft disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
             {submittingObj ? "Adding..." : "Add Goal"}
@@ -265,76 +371,75 @@ export const DevelopmentPage: React.FC = () => {
               No personal objectives yet. Create one above to start tracking your last 5 maps automatically.
             </div>
           ) : (
-            objectives.map((obj) => (
-              <div
-                key={obj.id}
-                className="rounded border border-white/[0.08] bg-[#171a1f] p-3 space-y-2 text-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-slate-100 flex items-center gap-1.5">
-                      <CheckCircle2 className={`w-3.5 h-3.5 ${obj.active ? "text-prism" : "text-slate-500"}`} />
-                      {obj.title}
+            objectives.map((obj) => {
+              const isBusy = busyObjectiveId === obj.id;
+              return (
+                <div
+                  key={obj.id}
+                  className="rounded border border-white/[0.08] bg-[#171a1f] p-3 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-100 flex items-center gap-1.5 break-words">
+                        <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 ${obj.active ? "text-prism" : "text-slate-500"}`} />
+                        <span>{obj.title}</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                        {METRIC_LABELS[obj.metricKey]} {obj.comparator === "lte" ? "<=" : ">="} {obj.targetValue} ·{" "}
+                        {obj.scopeMode.toUpperCase()}
+                      </div>
                     </div>
-                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-                      {METRIC_LABELS[obj.metricKey]} {obj.comparator === "lte" ? "<=" : ">="} {obj.targetValue} ·{" "}
-                      {obj.scopeMode.toUpperCase()}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleObjective(obj)}
+                        className="inline-flex items-center justify-center px-2.5 min-h-[44px] sm:min-h-[28px] rounded border border-white/[0.08] bg-[#08090a] text-[11px] text-slate-300 hover:text-white disabled:opacity-50"
+                      >
+                        {obj.active ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label={`Delete objective ${obj.title}`}
+                        onClick={() => void handleDeleteObjective(obj)}
+                        className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] rounded border border-transparent hover:border-rose-500/30 text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await updateObjective(obj.id, { active: !obj.active });
-                        await loadAll();
-                      }}
-                      className="px-2 py-0.5 rounded border border-white/[0.08] bg-[#08090a] text-[10px] text-slate-300"
-                    >
-                      {obj.active ? "Pause" : "Resume"}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete objective ${obj.id}`}
-                      onClick={async () => {
-                        await deleteObjective(obj.id);
-                        await loadAll();
-                      }}
-                      className="text-slate-500 hover:text-rose-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
 
-                {/* Rolling 5-Map Dots */}
-                <div className="flex items-center justify-between pt-1 border-t border-white/[0.08]">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400">Last {obj.evaluatedMaps} maps:</span>
-                    {obj.points.length === 0 ? (
-                      <span className="text-[11px] text-slate-500">No matching maps yet</span>
-                    ) : (
-                      obj.points.map((pt) => (
-                        <span
-                          key={pt.replayId}
-                          title={`${pt.mapName} (${pt.mode}): ${pt.value}`}
-                          className={`inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10px] ${
-                            pt.met
-                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                              : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                          }`}
-                        >
-                          {pt.value}
-                        </span>
-                      ))
-                    )}
+                  {/* Rolling 5-Map Dots */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.08]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-400">Last {obj.evaluatedMaps} maps:</span>
+                      {obj.points.length === 0 ? (
+                        <span className="text-[11px] text-slate-500">No matching maps yet</span>
+                      ) : (
+                        obj.points.map((pt) => (
+                          <span
+                            key={pt.replayId}
+                            title={`${pt.mapName} (${pt.mode}): ${pt.value}`}
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                              pt.met
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                            }`}
+                          >
+                            {pt.value}
+                          </span>
+                        ))
+                      )}
+                    </div>
+                    <span className="font-mono tabular-nums text-slate-200">
+                      {obj.metCount}/{obj.evaluatedMaps} hit
+                      {obj.currentAvg !== null ? ` · avg ${obj.currentAvg}` : ""}
+                    </span>
                   </div>
-                  <span className="font-mono tabular-nums text-slate-200">
-                    {obj.metCount}/{obj.evaluatedMaps} hit
-                    {obj.currentAvg !== null ? ` · avg ${obj.currentAvg}` : ""}
-                  </span>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -342,12 +447,12 @@ export const DevelopmentPage: React.FC = () => {
       {/* 2. Daily Mental Check-in & Readiness x Match Rating */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <form
-          onSubmit={handleSaveMental}
+          onSubmit={(e) => void handleSaveMental(e)}
           className="lg:col-span-5 rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 text-xs"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-              <Brain className="w-4 h-4 text-amber-400" />
+              <Brain className="w-4 h-4 text-prism" />
               Daily Mental Check-in
             </h2>
             <PrismDatePicker
@@ -356,60 +461,95 @@ export const DevelopmentPage: React.FC = () => {
               allowClear={false}
               value={loggedDate}
               onChange={(e) => setLoggedDate(e.target.value)}
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 font-mono min-w-[132px]"
+              className="min-h-[44px] sm:min-h-[32px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 font-mono min-w-[132px]"
             />
           </div>
 
+          {existingLogForDate && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+              <span>Entry already exists for {loggedDate}. Saving will replace it.</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setEnergy(existingLogForDate.energy);
+                  setSleep(existingLogForDate.sleep);
+                  setStress(existingLogForDate.stress);
+                  setMood(existingLogForDate.mood);
+                  setMentalNotes(existingLogForDate.notes ?? "");
+                }}
+                className="underline hover:text-white font-medium"
+              >
+                Load values
+              </button>
+            </div>
+          )}
+
           {(
             [
-              { label: "Energy", val: energy, set: setEnergy, accent: "text-prism-soft" },
-              { label: "Sleep Quality", val: sleep, set: setSleep, accent: "text-emerald-300" },
-              { label: "Stress (1=Calm, 10=Tilted)", val: stress, set: setStress, accent: "text-rose-300" },
-              { label: "Mood / Focus", val: mood, set: setMood, accent: "text-amber-300" },
+              { id: "mental-energy", label: "Energy", val: energy, set: setEnergy, accent: "text-prism-soft" },
+              { id: "mental-sleep", label: "Sleep Quality", val: sleep, set: setSleep, accent: "text-emerald-300" },
+              { id: "mental-stress", label: "Stress (1=Calm, 10=Tilted)", val: stress, set: setStress, accent: "text-rose-300" },
+              { id: "mental-mood", label: "Mood / Focus", val: mood, set: setMood, accent: "text-amber-300" },
             ] as const
           ).map((slider) => (
-            <div key={slider.label} className="space-y-1">
+            <div key={slider.id} className="space-y-1">
               <div className="flex justify-between font-mono">
-                <span className="text-slate-300">{slider.label}</span>
+                <label htmlFor={slider.id} className="text-slate-300">
+                  {slider.label}
+                </label>
                 <span className={slider.accent}>{slider.val}/10</span>
               </div>
               <input
+                id={slider.id}
                 type="range"
+                aria-label={`${slider.label} (${slider.val} out of 10)`}
                 min={1}
                 max={10}
                 value={slider.val}
                 onChange={(e) => slider.set(Number(e.target.value))}
-                className="w-full accent-prism"
+                className="w-full accent-prism min-h-[32px]"
               />
             </div>
           ))}
 
           <input
             type="text"
+            maxLength={500}
+            aria-label="Mental check-in note"
             placeholder="Quick note (warmup, tilt trigger, focus cue)..."
             value={mentalNotes}
             onChange={(e) => setMentalNotes(e.target.value)}
-            className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
           />
 
           <button
             type="submit"
             disabled={savingMental}
-            className="w-full py-2 rounded bg-amber-500 text-slate-950 font-semibold hover:bg-amber-400 disabled:opacity-50"
+            className="w-full min-h-[44px] sm:min-h-[36px] rounded bg-prism text-[#08090a] font-semibold hover:bg-prism-soft disabled:opacity-50"
           >
-            {savingMental ? "Saving..." : "Log Daily Check-in"}
+            {savingMental
+              ? "Saving..."
+              : existingLogForDate
+                ? "Update Daily Check-in"
+                : "Log Daily Check-in"}
           </button>
         </form>
 
         <div className={`lg:col-span-7 rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 text-xs transition-opacity ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-emerald-400" />
+              <Activity className="w-4 h-4 text-prism" />
               7-Day Rolling Readiness &times; Match Rating
             </h2>
-            {mental?.correlationR !== null && mental?.correlationR !== undefined && (
+            {matchedDaysCount >= MIN_MATCHED_DAYS_FOR_CORRELATION &&
+            mental?.correlationR !== null &&
+            mental?.correlationR !== undefined ? (
               <span className="px-2 py-0.5 rounded bg-prism/15 border border-prism/40 font-mono text-prism-soft">
-                Pearson r = {mental.correlationR.toFixed(2)}
+                Pearson r = {mental.correlationR.toFixed(2)} (n={matchedDaysCount})
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded bg-white/[0.05] border border-white/10 font-mono text-[11px] text-slate-400">
+                Need at least {MIN_MATCHED_DAYS_FOR_CORRELATION} matched days (currently {matchedDaysCount})
               </span>
             )}
           </div>
@@ -457,10 +597,10 @@ export const DevelopmentPage: React.FC = () => {
               {pairedSeries.map((row) => (
                 <div
                   key={row.loggedDate}
-                  className="flex items-center justify-between rounded border border-white/[0.08] bg-[#171a1f] px-3 py-1.5 font-mono tabular-nums"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded border border-white/[0.08] bg-[#171a1f] px-3 py-2 font-mono tabular-nums"
                 >
                   <span className="text-slate-300">{row.loggedDate}</span>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] sm:text-xs">
                     <span className="text-prism-soft">Readiness {row.readiness.toFixed(1)}</span>
                     <span className="text-slate-400">
                       (E{row.energy}/S{row.sleep}/St{row.stress}/M{row.mood})
@@ -476,26 +616,50 @@ export const DevelopmentPage: React.FC = () => {
             </div>
           )}
 
-          {(mental?.logs.length ?? 0) > 0 && (
-            <div className="pt-2 border-t border-white/[0.08] flex flex-wrap gap-1.5">
-              {mental!.logs.slice(0, 7).map((l) => (
-                <span
-                  key={l.id}
-                  className="inline-flex items-center gap-1.5 rounded border border-white/[0.08] bg-[#08090a] px-2 py-0.5 text-[11px] font-mono text-slate-300"
-                >
-                  {l.loggedDate}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deleteMentalLog(l.id);
-                      await loadAll();
-                    }}
-                    className="text-slate-500 hover:text-rose-400"
+          {allLogs.length > 0 && (
+            <div className="pt-2 border-t border-white/[0.08] space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {visibleLogs.map((l) => (
+                  <span
+                    key={l.id}
+                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#08090a] pl-2 pr-0.5 py-0.5 text-[11px] font-mono text-slate-300"
                   >
-                    ×
-                  </button>
-                </span>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoggedDate(l.loggedDate);
+                        setEnergy(l.energy);
+                        setSleep(l.sleep);
+                        setStress(l.stress);
+                        setMood(l.mood);
+                        setMentalNotes(l.notes ?? "");
+                      }}
+                      className="hover:text-prism-soft min-h-[32px] sm:min-h-[24px] px-1"
+                      title={`Load ${l.loggedDate} into form`}
+                    >
+                      {l.loggedDate}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyMentalId === l.id}
+                      aria-label={`Delete mental check-in for ${l.loggedDate}`}
+                      onClick={() => void handleDeleteMentalLog(l.id, l.loggedDate)}
+                      className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] sm:min-h-[24px] sm:min-w-[24px] rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              {allLogs.length > 7 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLogs((v) => !v)}
+                  className="text-[11px] text-prism-soft hover:underline min-h-[36px] sm:min-h-[24px]"
+                >
+                  {showAllLogs ? "Show latest 7" : `Show all ${allLogs.length} check-ins`}
+                </button>
+              )}
             </div>
           )}
         </div>

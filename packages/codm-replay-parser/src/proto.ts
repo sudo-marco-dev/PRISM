@@ -16,7 +16,7 @@ export function readVarint(buf: Uint8Array, startPos: number): [bigint, number] 
       return [result, pos];
     }
     shift += 7n;
-    if (shift > 70n) {
+    if (shift >= 70n) {
       throw new ReplayDecodeError("Malformed protobuf varint", "MALFORMED_VARINT");
     }
   }

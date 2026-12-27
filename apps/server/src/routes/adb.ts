@@ -18,10 +18,12 @@ export interface AdbRouteDeps {
   adbRunner: AdbRunner;
 }
 
+const ADB_SERIAL_RE = /^[a-zA-Z0-9._:-]{1,64}$/;
+
 const syncBodySchema = z
   .object({
     packageName: z.enum(SUPPORTED_CODM_PACKAGES).optional().default(DEFAULT_CODM_PACKAGE),
-    serial: z.string().min(1).optional(),
+    serial: z.string().regex(ADB_SERIAL_RE, "Invalid ADB device serial").optional(),
     scrimId: z.string().min(1).nullable().optional(),
     customOnly: z.boolean().optional().default(true),
   })
@@ -74,10 +76,12 @@ export const adbRoutes: FastifyPluginAsync<AdbRouteDeps> = async (fastify, opts)
     }
 
     let imported = 0;
+    let merged = 0;
     let duplicates = 0;
     let skippedRanked = 0;
     let skippedTraining = 0;
     let skippedOther = 0;
+    const peekWarnings: Array<{ file: string; error: string }> = [];
     const replays: ReplaySummary[] = [];
     const errors: Array<{ file: string; error: string }> = [];
 
@@ -105,12 +109,14 @@ export const adbRoutes: FastifyPluginAsync<AdbRouteDeps> = async (fastify, opts)
               continue;
             }
           } catch (peekErr) {
-            // Only fall back to full pull if header exceeded 64KB prefix or peek failed;
-            // explicit unsupported versions or truncated junk fail cleanly on full pull below.
             if (peekErr instanceof ReplayDecodeError && peekErr.code === "UNSUPPORTED_VERSION") {
               skippedOther++;
               continue;
             }
+            peekWarnings.push({
+              file: filename,
+              error: peekErr instanceof Error ? peekErr.message : String(peekErr),
+            });
           }
         }
 
@@ -122,16 +128,27 @@ export const adbRoutes: FastifyPluginAsync<AdbRouteDeps> = async (fastify, opts)
         });
         if (res.duplicate) {
           duplicates++;
+        } else if (res.merged) {
+          merged++;
         } else {
           imported++;
         }
         replays.push(res.summary);
       } catch (err) {
         if (err instanceof ReplayDecodeError && err.code === "NON_CUSTOM_ROOM_REJECTED") {
-          const msg = err.message.toLowerCase();
-          if (msg.includes("ranked")) skippedRanked++;
-          else if (msg.includes("training")) skippedTraining++;
-          else skippedOther++;
+          const roomHint =
+            (err as ReplayDecodeError & { roomType?: string }).roomType ??
+            err.message.toLowerCase();
+          if (roomHint === "ranked" || (typeof roomHint === "string" && roomHint.includes("ranked"))) {
+            skippedRanked++;
+          } else if (
+            roomHint === "training" ||
+            (typeof roomHint === "string" && roomHint.includes("training"))
+          ) {
+            skippedTraining++;
+          } else {
+            skippedOther++;
+          }
           continue;
         }
         errors.push({
@@ -150,11 +167,13 @@ export const adbRoutes: FastifyPluginAsync<AdbRouteDeps> = async (fastify, opts)
       customOnly,
       found: remoteFiles.length,
       imported,
+      merged,
       duplicates,
       skippedRanked,
       skippedTraining,
       skippedOther,
       skippedNonCustom,
+      peekWarnings,
       errors,
       replays,
     };

@@ -61,7 +61,7 @@ function pointInPixelPolygon(px: number, py: number, poly: readonly PixelPoint2D
     const yi = poly[i].y;
     const xj = poly[j].x;
     const yj = poly[j].y;
-    const hits = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    const hits = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
     if (hits) inside = !inside;
   }
   return inside;
@@ -70,12 +70,14 @@ function pointInPixelPolygon(px: number, py: number, poly: readonly PixelPoint2D
 /**
  * Merges drawn objective polygons and spawn/objective pins into a single deduplicated
  * landmark correspondence list. Drawn polygon centroids take priority over raw pins
- * for matching non-spawn objectives so the user's drawn rooms directly drive the fit.
+ * for matching non-spawn objectives unless a pin label is explicitly prioritized (e.g.
+ * while dragging that pin in Pin Align mode).
  */
 export function collectUnifiedLandmarks(
   shapes: readonly PointGeometryShape[],
   pins: readonly PointPinRecord[],
   anchors: readonly MapGuideAnchor[],
+  opts?: { priorityPinLabels?: ReadonlySet<string> },
 ): LandmarkCorrespondence[] {
   if (anchors.length === 0) return [];
   const anchorByLabel = new Map<string, MapGuideAnchor>();
@@ -84,6 +86,7 @@ export function collectUnifiedLandmarks(
   }
 
   const byKey = new Map<string, LandmarkCorrespondence>();
+  const priorityPins = opts?.priorityPinLabels;
 
   // 1. Seed from pins first
   for (const pin of pins) {
@@ -97,9 +100,10 @@ export function collectUnifiedLandmarks(
     });
   }
 
-  // 2. Override with drawn polygon centroids when available (single source of truth for rooms/sites)
+  // 2. Override with drawn polygon centroids when available (unless that pin is actively prioritized)
   for (const shape of shapes) {
     const key = shape.label.trim().toLowerCase();
+    if (priorityPins && priorityPins.has(key) && byKey.has(key)) continue;
     const anc = anchorByLabel.get(key);
     const pxPoly = shape.pixelPolygon;
     if (!anc || !pxPoly || pxPoly.length < 3) continue;
@@ -205,7 +209,7 @@ export function evaluateSteppingAccuracy(params: {
   let floorCoveragePct: number | null = null;
   if (floorMask && walkablePts.length > 0) {
     const scale = maskSize / 2000;
-    const stride = Math.max(1, Math.floor(walkablePts.length / 400));
+    const stride = Math.max(1, Math.ceil(walkablePts.length / 400));
     let hits = 0;
     let total = 0;
     for (let i = 0; i < walkablePts.length; i += stride) {
@@ -221,10 +225,9 @@ export function evaluateSteppingAccuracy(params: {
   }
 
   let overallStatus: AlignmentProofReport["overallStatus"] = "none";
-  if (hills.length > 0) {
-    const avgIn =
-      hills.filter((h) => h.inPct !== null).reduce((a, h) => a + (h.inPct ?? 0), 0) /
-      Math.max(1, hills.filter((h) => h.inPct !== null).length);
+  const inHills = hills.filter((h) => h.inPct !== null);
+  if (inHills.length > 0) {
+    const avgIn = inHills.reduce((a, h) => a + (h.inPct ?? 0), 0) / inHills.length;
     const outHills = hills.filter((h) => h.outPct !== null);
     const avgOut =
       outHills.length > 0

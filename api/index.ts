@@ -5,7 +5,10 @@ let appPromise: ReturnType<typeof buildCloudServer> | null = null;
 
 function getServer() {
   if (!appPromise) {
-    appPromise = buildCloudServer();
+    appPromise = buildCloudServer().catch((err) => {
+      appPromise = null;
+      throw err;
+    });
   }
   return appPromise;
 }

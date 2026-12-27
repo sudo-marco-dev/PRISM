@@ -81,11 +81,14 @@ export function getPgPool(): Sql {
   if (!cfg?.databaseUrl) {
     throw new Error("DATABASE_URL is required for transactional multi-POV ingest");
   }
+  const isLocalDb = /@(localhost|127\.0\.0\.1|\[\:\:1\])([:/]|$)/i.test(cfg.databaseUrl);
+  const hasExplicitSslMode = /[?&]sslmode=/i.test(cfg.databaseUrl);
   cachedPgPool = postgres(cfg.databaseUrl, {
     prepare: false,
     max: 5,
     idle_timeout: 20,
     connect_timeout: 15,
+    ...(!isLocalDb && !hasExplicitSslMode ? { ssl: "require" as const } : {}),
   });
   return cachedPgPool;
 }

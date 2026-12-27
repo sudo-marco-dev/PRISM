@@ -167,15 +167,31 @@ export function drawUtilityEffect(
       ctx.stroke();
       const head = toCanvas(ptsIn[ptsIn.length - 1].x, ptsIn[ptsIn.length - 1].z);
       ctx.setLineDash([]);
+      ctx.strokeStyle = teamColor;
+      ctx.lineWidth = 3.2;
+      ctx.globalAlpha = 0.35;
+      ctx.beginPath();
+      ptsIn.forEach((p, idx) => {
+        const cp = toCanvas(p.x, p.z);
+        if (idx === 0) ctx.moveTo(cp.cx, cp.cy);
+        else ctx.lineTo(cp.cx, cp.cy);
+      });
+      ctx.stroke();
+      ctx.globalAlpha = 1;
       ctx.fillStyle = "#08090a";
       ctx.beginPath();
-      ctx.arc(head.cx, head.cy, 8, 0, Math.PI * 2);
+      ctx.arc(head.cx, head.cy, 8.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = teamColor;
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.strokeStyle = "#c084fc";
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(head.cx, head.cy, 10.5, 0, Math.PI * 2);
       ctx.stroke();
       drawStarburstGlyph(ctx, head.cx, head.cy);
-      drawEffectivenessBadge(ctx, head.cx + 7, head.cy - 7, impactInfo?.impact);
+      drawEffectivenessBadge(ctx, head.cx + 7.5, head.cy - 7.5, impactInfo?.impact);
       ctx.restore();
     }
     return;
@@ -270,37 +286,45 @@ export function drawUtilityEffect(
     drawEffectivenessBadge(ctx, ep.cx + 7.5, ep.cy - 7.5, impactInfo?.impact);
 
     // Countdown timer pill
-    ctx.font = "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
-    ctx.fillStyle = "rgba(11, 13, 17, 0.88)";
-    ctx.fillRect(ep.cx - 12, ep.cy + 10.5, 24, 12);
+    ctx.fillStyle = "rgba(11, 13, 17, 0.9)";
+    ctx.fillRect(ep.cx - 14, ep.cy + 10.5, 28, 13);
     ctx.fillStyle = "#f8fafc";
-    ctx.fillText(`${remSec}s`, ep.cx, ep.cy + 19.5);
+    ctx.fillText(`${remSec}s`, ep.cx, ep.cy + 20.5);
     ctx.restore();
     return;
   }
 
-  // Trophy System icon + brief "Trophy" pill
+  // Trophy System icon + remaining duration arc & timer pill
   if (proj.kind === "trophy") {
+    const remMs = Math.max(0, activeEndMs - frameMs);
+    const remFrac = Math.min(1, remMs / trophyDurMs);
+    const remSec = Math.max(0, Math.ceil(remMs / 1000));
     ctx.save();
     ctx.beginPath();
     ctx.arc(ep.cx, ep.cy, 9.5, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(11, 13, 17, 0.94)";
     ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ep.cx, ep.cy, 9.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remFrac);
     ctx.strokeStyle = teamColor;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
     drawTrophyGlyph(ctx, ep.cx, ep.cy);
     drawEffectivenessBadge(ctx, ep.cx + 7.5, ep.cy - 7.5, impactInfo?.impact);
 
-    if (frameMs - proj.spawnMs <= 3000) {
-      ctx.font = "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "rgba(11, 13, 17, 0.88)";
-      ctx.fillRect(ep.cx - 18, ep.cy + 10.5, 36, 12);
-      ctx.fillStyle = "#facc15";
-      ctx.fillText("Trophy", ep.cx, ep.cy + 19.5);
-    }
+    ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(11, 13, 17, 0.9)";
+    const labelTxt = frameMs - proj.spawnMs <= 2500 ? `Trophy ${remSec}s` : `${remSec}s`;
+    const pillW = frameMs - proj.spawnMs <= 2500 ? 60 : 26;
+    ctx.fillRect(ep.cx - pillW / 2, ep.cy + 11, pillW, 13);
+    ctx.fillStyle = "#facc15";
+    ctx.fillText(labelTxt, ep.cx, ep.cy + 20.5);
     ctx.restore();
     return;
   }
@@ -313,7 +337,7 @@ export function drawUtilityEffect(
 
   if (isPostDet) {
     const reachM = proj.kind === "lethal" ? (isFire ? 4.5 : 6.0) : 9.0;
-    const blastR = Math.max(12, Math.min(48, reachM * Math.max(1, mapScalePx)));
+    const blastR = Math.max(12, Math.min(220, reachM * Math.max(1, mapScalePx)));
     ctx.beginPath();
     ctx.arc(ep.cx, ep.cy, blastR, 0, Math.PI * 2);
     ctx.fillStyle =
@@ -376,12 +400,12 @@ export function drawKnifeBadge(ctx: CanvasRenderingContext2D, px: number, py: nu
 
   // Yellow "knife" label below
   ctx.save();
-  ctx.font = "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(11, 13, 17, 0.9)";
-  ctx.fillRect(px - 16, py + 8.5, 32, 12);
+  ctx.fillStyle = "rgba(11, 13, 17, 0.92)";
+  ctx.fillRect(px - 19, py + 9.5, 38, 13);
   ctx.fillStyle = "#facc15";
-  ctx.fillText("knife", px, py + 17.5);
+  ctx.fillText("knife", px, py + 19);
   ctx.restore();
 }
 

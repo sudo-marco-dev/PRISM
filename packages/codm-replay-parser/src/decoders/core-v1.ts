@@ -238,8 +238,13 @@ export function inspectReplayHeaderPrefix(
   };
 }
 
-export function unpackSubpackets(pkt: Uint8Array): Uint8Array[] {
+const MAX_SUBPACKET_DEPTH = 16;
+
+export function unpackSubpackets(pkt: Uint8Array, depth = 0): Uint8Array[] {
   if (pkt.byteLength === 0) return [];
+  if (depth >= MAX_SUBPACKET_DEPTH) {
+    throw new ReplayDecodeError("Subpacket nesting exceeds maximum depth", "MALFORMED_SUBPACKET");
+  }
   const op = pkt[0];
   if ((op === 0x2a || op === 0xc5) && pkt.byteLength >= 2) {
     const count = pkt[1];
@@ -256,7 +261,7 @@ export function unpackSubpackets(pkt: Uint8Array): Uint8Array[] {
     if (off !== pkt.byteLength) return [pkt];
     const out: Uint8Array[] = [];
     for (const s of slices) {
-      for (const inner of unpackSubpackets(s)) {
+      for (const inner of unpackSubpackets(s, depth + 1)) {
         out.push(inner);
       }
     }
@@ -265,7 +270,7 @@ export function unpackSubpackets(pkt: Uint8Array): Uint8Array[] {
   if (op === 0xad && pkt.byteLength >= 3) {
     const subLen = pkt[1] | (pkt[2] << 8);
     if (3 + subLen === pkt.byteLength) {
-      return unpackSubpackets(pkt.subarray(3));
+      return unpackSubpackets(pkt.subarray(3), depth + 1);
     }
   }
   return [pkt];
@@ -1344,14 +1349,14 @@ export function decodeCoreV1(
           burstIndex = subView.getUint32(86, true);
           shotSeq = subView.getUint32(91, true);
         }
-        updateBounds(ax, ay, az);
-        updateBounds(tx, ty, tz);
         recordWeapon(attackerEid, weaponId);
         // Fuse exact combat-frame coordinates & direct-fire aim yaw into sparse tracks
         const aCoordOk =
           Number.isFinite(ax) && Number.isFinite(az) && Math.abs(ax) <= 500 && Math.abs(az) <= 500;
         const tCoordOk =
           Number.isFinite(tx) && Number.isFinite(tz) && Math.abs(tx) <= 500 && Math.abs(tz) <= 500;
+        if (aCoordOk) updateBounds(ax, ay, az);
+        if (tCoordOk) updateBounds(tx, ty, tz);
         if (aCoordOk && !deadAtMsByEid.has(attackerEid)) {
           recordRawPos(attackerEid, ax, ay, az, 25);
           if (attackerEid < 20000) {
@@ -1409,7 +1414,6 @@ export function decodeCoreV1(
         const kx = subView.getInt32(18, true) / 100;
         const ky = subView.getInt32(22, true) / 100;
         const kz = subView.getInt32(26, true) / 100;
-        updateBounds(kx, ky, kz);
         recordWeapon(killerEid, weaponId);
         // Record exact kill-site coordinates & attacker aim before marking victim dead
         const kCoordOk =
@@ -1419,6 +1423,7 @@ export function decodeCoreV1(
           Math.abs(kz) <= 500 &&
           (Math.abs(kx) > 0.01 || Math.abs(kz) > 0.01);
         if (kCoordOk) {
+          updateBounds(kx, ky, kz);
           recordRawPos(victimEid, kx, ky, kz, 0);
           if (weaponId > 0 && weaponId < 40_000_000) {
             const ap = latestPosM.get(killerEid);

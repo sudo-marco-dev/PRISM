@@ -39,6 +39,23 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+function hexToRgba(color: string, alpha: number): string {
+  const clean = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    const r = parseInt(clean.slice(1, 3), 16);
+    const g = parseInt(clean.slice(3, 5), 16);
+    const b = parseInt(clean.slice(5, 7), 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+    const r = parseInt(clean[1] + clean[1], 16);
+    const g = parseInt(clean[2] + clean[2], 16);
+    const b = parseInt(clean[3] + clean[3], 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return color;
+}
+
 function centroidPx(poly: readonly PixelPoint2D[]): PixelPoint2D {
   if (poly.length === 0) return { x: 1000, y: 1000 };
   const sx = poly.reduce((acc, p) => acc + p.x, 0) / poly.length;
@@ -65,6 +82,29 @@ function buildMapTransformAttr(
 }
 
 /**
+ * Matches PointDrawerStudio's `baseToScreen` pivot-(1000, 1000) mirror + rotate order
+ * so exported shapes, pins, and .bin overlays stay locked to the background map.
+ */
+export function transformStudioBasePoint(
+  pt: PixelPoint2D,
+  viewRotateSteps = 0,
+  mapMirrorX = false,
+  mapMirrorY = false,
+): PixelPoint2D {
+  let dx = pt.x - 1000;
+  let dy = pt.y - 1000;
+  if (mapMirrorX) dx = -dx;
+  if (mapMirrorY) dy = -dy;
+  const rad = (((viewRotateSteps % 4) + 4) % 4) * (Math.PI / 2);
+  const cos = Math.round(Math.cos(rad));
+  const sin = Math.round(Math.sin(rad));
+  return {
+    x: 1000 + dx * cos - dy * sin,
+    y: 1000 + dx * sin + dy * cos,
+  };
+}
+
+/**
  * Generates a self-contained 2000x2000 SVG containing the map background, drawn hill/site
  * polygons, vertex markers, spawn pins, optional .bin guide contours, and a JSON <metadata> block.
  */
@@ -88,6 +128,9 @@ export function buildPointStudioSvg(params: StudioExportParams): string {
   } = params;
 
   const mapTransform = buildMapTransformAttr(viewRotateSteps, mapMirrorX, mapMirrorY);
+  const xform = (pt: PixelPoint2D) =>
+    transformStudioBasePoint(pt, viewRotateSteps, mapMirrorX, mapMirrorY);
+
   const lines: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 2000" width="2000" height="2000" data-slug="${escapeXml(slug)}" data-style="${escapeXml(bgStyle)}">`,
     `  <rect x="0" y="0" width="2000" height="2000" fill="#08090a" />`,
@@ -101,6 +144,9 @@ export function buildPointStudioSvg(params: StudioExportParams): string {
     fittedMatrix,
     useLocalWarp,
     smoothWarpAnchors,
+    viewRotateSteps,
+    mapMirrorX,
+    mapMirrorY,
     pins,
     shapes: shapes.map((s) => ({
       id: s.id,
@@ -127,7 +173,12 @@ export function buildPointStudioSvg(params: StudioExportParams): string {
     lines.push(`  <g id="bin-guide" fill="none" stroke-dasharray="10 8" stroke-width="3">`);
     for (const g of binGuidePolygons) {
       if (g.pixelPolygon.length < 3) continue;
-      const ptsStr = g.pixelPolygon.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
+      const ptsStr = g.pixelPolygon
+        .map((raw) => {
+          const p = xform(raw);
+          return `${p.x.toFixed(2)},${p.y.toFixed(2)}`;
+        })
+        .join(" ");
       const col = g.kind === "bomb_site" ? "#fb7185" : "#d4ff3b";
       lines.push(
         `    <polygon points="${ptsStr}" stroke="${col}" fill="${col}" fill-opacity="0.08" data-bin-label="${escapeXml(g.label)}" />`,
@@ -140,14 +191,15 @@ export function buildPointStudioSvg(params: StudioExportParams): string {
   for (const s of shapes) {
     const pxPoly = s.pixelPolygon;
     if (!pxPoly || pxPoly.length < 3) continue;
-    const col = colorByLabel.get(s.label) ?? "#38bdf8";
-    const ptsStr = pxPoly.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
-    const ctr = s.pixelCenter ?? centroidPx(pxPoly);
+    const col = escapeXml(colorByLabel.get(s.label) ?? "#38bdf8");
+    const tPoly = pxPoly.map(xform);
+    const ptsStr = tPoly.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
+    const ctr = xform(s.pixelCenter ?? centroidPx(pxPoly));
     const pillW = Math.max(46, s.label.length * 16 + 24);
     lines.push(
       `    <polygon points="${ptsStr}" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-width="4" stroke-linejoin="round" data-label="${escapeXml(s.label)}" data-kind="${escapeXml(s.kind)}" data-pixel-polygon="${escapeXml(JSON.stringify(pxPoly))}" data-world-polygon="${escapeXml(JSON.stringify(s.polygon))}" />`,
     );
-    for (const pt of pxPoly) {
+    for (const pt of tPoly) {
       lines.push(
         `    <circle cx="${pt.x.toFixed(2)}" cy="${pt.y.toFixed(2)}" r="7" fill="${col}" stroke="#08090a" stroke-width="2" />`,
       );
@@ -161,21 +213,24 @@ export function buildPointStudioSvg(params: StudioExportParams): string {
 
   lines.push(`  <g id="user-pins">`);
   for (const pin of pins) {
-    const col = colorByLabel.get(pin.label) ?? "#facc15";
+    const col = escapeXml(colorByLabel.get(pin.label) ?? "#facc15");
+    const tp = xform(pin.pixel);
     const pillW = Math.max(64, pin.label.length * 13 + 22);
     lines.push(
-      `    <circle cx="${pin.pixel.x.toFixed(2)}" cy="${pin.pixel.y.toFixed(2)}" r="16" fill="#08090a" fill-opacity="0.9" stroke="${col}" stroke-width="4" data-pin-label="${escapeXml(pin.label)}" data-kind="${escapeXml(pin.kind)}" data-pixel="${escapeXml(JSON.stringify(pin.pixel))}" />`,
-      `    <circle cx="${pin.pixel.x.toFixed(2)}" cy="${pin.pixel.y.toFixed(2)}" r="6" fill="#ffffff" />`,
-      `    <rect x="${(pin.pixel.x - pillW / 2).toFixed(2)}" y="${(pin.pixel.y - 48).toFixed(2)}" width="${pillW}" height="26" rx="4" fill="${col}" />`,
-      `    <text x="${pin.pixel.x.toFixed(2)}" y="${(pin.pixel.y - 30).toFixed(2)}" fill="#08090a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" text-anchor="middle">${escapeXml(pin.label)}</text>`,
+      `    <circle cx="${tp.x.toFixed(2)}" cy="${tp.y.toFixed(2)}" r="16" fill="#08090a" fill-opacity="0.9" stroke="${col}" stroke-width="4" data-pin-label="${escapeXml(pin.label)}" data-kind="${escapeXml(pin.kind)}" data-pixel="${escapeXml(JSON.stringify(pin.pixel))}" />`,
+      `    <circle cx="${tp.x.toFixed(2)}" cy="${tp.y.toFixed(2)}" r="6" fill="#ffffff" />`,
+      `    <rect x="${(tp.x - pillW / 2).toFixed(2)}" y="${(tp.y - 48).toFixed(2)}" width="${pillW}" height="26" rx="4" fill="${col}" />`,
+      `    <text x="${tp.x.toFixed(2)}" y="${(tp.y - 30).toFixed(2)}" fill="#08090a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="700" text-anchor="middle">${escapeXml(pin.label)}</text>`,
     );
   }
   lines.push(`  </g>`);
 
+  const badgeText = `${displayName.toUpperCase()} (${bgStyle}) · ${shapes.length} shapes · ${pins.length} pins`;
+  const badgeW = Math.max(360, Math.min(1952, Math.ceil(badgeText.length * 14.2 + 44)));
   lines.push(
     `  <g id="studio-badge">`,
-    `    <rect x="24" y="24" width="540" height="44" rx="8" fill="#101214" fill-opacity="0.9" stroke="#334155" stroke-width="2" />`,
-    `    <text x="42" y="53" fill="#e2e8f0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" font-weight="700">${escapeXml(displayName.toUpperCase())} (${escapeXml(bgStyle)}) · ${shapes.length} shapes · ${pins.length} pins</text>`,
+    `    <rect x="24" y="24" width="${badgeW}" height="44" rx="8" fill="#101214" fill-opacity="0.9" stroke="#334155" stroke-width="2" />`,
+    `    <text x="42" y="53" fill="#e2e8f0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="22" font-weight="700">${escapeXml(badgeText)}</text>`,
     `  </g>`,
     `</svg>`,
   );
@@ -186,11 +241,16 @@ export interface StudioPngExportParams extends StudioExportParams {
   bgImg: HTMLImageElement | null;
   mapContrast?: number;
   binPointsPx?: PixelPoint2D[];
+  steppingDots?: {
+    hits: PixelPoint2D[];
+    misses: PixelPoint2D[];
+    outMisses: PixelPoint2D[];
+  };
 }
 
 /**
  * Renders a crisp 2000x2000 PNG composite of the background map, optional .bin overlay,
- * user-drawn polygons, vertex handles, labels, and spawn pins.
+ * optional stepping verification dots, user-drawn polygons, vertex handles, labels, and spawn pins.
  */
 export async function renderPointStudioPngBlob(params: StudioPngExportParams): Promise<Blob | null> {
   if (typeof document === "undefined") return null;
@@ -208,6 +268,7 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
     mapContrast = 1.08,
     binPointsPx = [],
     binGuidePolygons = [],
+    steppingDots,
   } = params;
 
   const canvas = document.createElement("canvas");
@@ -215,6 +276,9 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
   canvas.height = 2000;
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
+
+  const xform = (pt: PixelPoint2D) =>
+    transformStudioBasePoint(pt, viewRotateSteps, mapMirrorX, mapMirrorY);
 
   ctx.fillStyle = "#08090a";
   ctx.fillRect(0, 0, 2000, 2000);
@@ -233,7 +297,8 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
   if (binPointsPx.length > 0) {
     ctx.save();
     ctx.fillStyle = "rgba(212, 255, 59, 0.30)";
-    for (const pt of binPointsPx) {
+    for (const raw of binPointsPx) {
+      const pt = xform(raw);
       ctx.fillRect(pt.x - 2, pt.y - 2, 4, 4);
     }
     ctx.restore();
@@ -249,7 +314,8 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
       ctx.strokeStyle = col;
       ctx.fillStyle = g.kind === "bomb_site" ? "rgba(251, 113, 133, 0.1)" : "rgba(212, 255, 59, 0.08)";
       ctx.beginPath();
-      g.pixelPolygon.forEach((p, idx) => {
+      g.pixelPolygon.forEach((raw, idx) => {
+        const p = xform(raw);
         if (idx === 0) ctx.moveTo(p.x, p.y);
         else ctx.lineTo(p.x, p.y);
       });
@@ -264,21 +330,22 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
     const pxPoly = s.pixelPolygon;
     if (!pxPoly || pxPoly.length < 3) continue;
     const col = colorByLabel.get(s.label) ?? "#38bdf8";
+    const tPoly = pxPoly.map(xform);
     ctx.save();
     ctx.beginPath();
-    pxPoly.forEach((p, idx) => {
+    tPoly.forEach((p, idx) => {
       if (idx === 0) ctx.moveTo(p.x, p.y);
       else ctx.lineTo(p.x, p.y);
     });
     ctx.closePath();
-    ctx.fillStyle = `${col}38`;
+    ctx.fillStyle = hexToRgba(col, 0.22);
     ctx.fill();
     ctx.strokeStyle = col;
     ctx.lineWidth = 4;
     ctx.lineJoin = "round";
     ctx.stroke();
 
-    for (const pt of pxPoly) {
+    for (const pt of tPoly) {
       ctx.fillStyle = col;
       ctx.strokeStyle = "#08090a";
       ctx.lineWidth = 2;
@@ -288,7 +355,7 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
       ctx.stroke();
     }
 
-    const ctr = s.pixelCenter ?? centroidPx(pxPoly);
+    const ctr = xform(s.pixelCenter ?? centroidPx(pxPoly));
     ctx.font = "700 22px ui-monospace, SFMono-Regular, Menlo, monospace";
     const tw = ctx.measureText(s.label).width;
     const pw = Math.max(46, tw + 24);
@@ -306,9 +373,10 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
 
   for (const pin of pins) {
     const col = colorByLabel.get(pin.label) ?? "#facc15";
+    const tp = xform(pin.pixel);
     ctx.save();
     ctx.beginPath();
-    ctx.arc(pin.pixel.x, pin.pixel.y, 16, 0, Math.PI * 2);
+    ctx.arc(tp.x, tp.y, 16, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(11, 13, 17, 0.9)";
     ctx.fill();
     ctx.lineWidth = 4;
@@ -316,7 +384,7 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(pin.pixel.x, pin.pixel.y, 6, 0, Math.PI * 2);
+    ctx.arc(tp.x, tp.y, 6, 0, Math.PI * 2);
     ctx.fillStyle = "#ffffff";
     ctx.fill();
 
@@ -324,11 +392,41 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
     const tw = ctx.measureText(pin.label).width;
     const pw = Math.max(64, tw + 20);
     ctx.fillStyle = col;
-    ctx.fillRect(pin.pixel.x - pw / 2, pin.pixel.y - 48, pw, 26);
+    ctx.fillRect(tp.x - pw / 2, tp.y - 48, pw, 26);
     ctx.fillStyle = "#08090a";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(pin.label, pin.pixel.x, pin.pixel.y - 35);
+    ctx.fillText(pin.label, tp.x, tp.y - 35);
+    ctx.restore();
+  }
+
+  if (steppingDots) {
+    ctx.save();
+    ctx.fillStyle = "rgba(16, 185, 129, 0.85)";
+    for (const raw of steppingDots.hits) {
+      const pt = xform(raw);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(244, 63, 94, 0.95)";
+    for (const raw of steppingDots.misses) {
+      const pt = xform(raw);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.95)";
+    ctx.lineWidth = 3;
+    for (const raw of steppingDots.outMisses) {
+      const pt = xform(raw);
+      ctx.beginPath();
+      ctx.moveTo(pt.x - 6, pt.y - 6);
+      ctx.lineTo(pt.x + 6, pt.y + 6);
+      ctx.moveTo(pt.x + 6, pt.y - 6);
+      ctx.lineTo(pt.x - 6, pt.y + 6);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -350,6 +448,35 @@ export async function renderPointStudioPngBlob(params: StudioPngExportParams): P
   return await new Promise<Blob | null>((resolve) => {
     canvas.toBlob((blob) => resolve(blob), "image/png");
   });
+}
+
+/** Encodes a loaded HTMLImageElement into an inline PNG data URL asynchronously when possible. */
+export async function encodeImageToDataUrlAsync(img: HTMLImageElement | null): Promise<string | null> {
+  if (!img || !img.complete || img.naturalWidth <= 0 || typeof document === "undefined") {
+    return null;
+  }
+  try {
+    const cvs = document.createElement("canvas");
+    cvs.width = img.naturalWidth || 2000;
+    cvs.height = img.naturalHeight || 2000;
+    const ctx = cvs.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, cvs.width, cvs.height);
+    if (typeof cvs.toBlob === "function" && typeof FileReader !== "undefined") {
+      const blob = await new Promise<Blob | null>((resolve) => cvs.toBlob(resolve, "image/png"));
+      if (blob) {
+        return await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+      }
+    }
+    return cvs.toDataURL("image/png");
+  } catch {
+    return null;
+  }
 }
 
 /** Encodes a loaded HTMLImageElement into an inline PNG data URL so exported SVGs are self-contained. */

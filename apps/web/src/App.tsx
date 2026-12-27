@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Component, Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
+  AlertTriangle,
   Award,
   BarChart3,
   Crosshair,
@@ -32,6 +33,7 @@ import {
   PrismScrollRail,
   PrismToastProvider,
   TACTICAL_EASE,
+  useEscapeTopmost,
   usePrismToast,
 } from "./components/MotionPrimitives";
 import { InstallInstructionsSheet } from "./components/InstallPwaBanner";
@@ -40,19 +42,91 @@ import { fetchReplays } from "./lib/api";
 import { fetchCloudReplays } from "./lib/cloudApi";
 import { isCoarsePointer, usePwaInstall } from "./lib/pwa";
 import { AuthGatePage, PrismLogoMark } from "./pages/AuthGatePage";
-import { DebriefPage } from "./pages/DebriefPage";
-import { DevelopmentPage } from "./pages/DevelopmentPage";
 import { JoinTeamPage } from "./pages/JoinTeamPage";
-import { LibraryPage } from "./pages/LibraryPage";
-import { PlatformAdminPage } from "./pages/PlatformAdminPage";
-import { PlaybookPage } from "./pages/PlaybookPage";
-import { PointDrawerStudio } from "./components/PointDrawerStudio";
-import { ReplayPage } from "./pages/ReplayPage";
-import { StatsPage } from "./pages/StatsPage";
-import { TeamAdminPage } from "./pages/TeamAdminPage";
 import { PrismSelect } from "./components/PrismSelect";
 import { PrismDialogProvider } from "./components/PrismDialog";
 import { TeamLogoBadge } from "./components/TeamLogoBadge";
+
+// Route-level code splitting so AuthGatePage & initial shell stay lean (SEC-23)
+const LibraryPage = lazy(() => import("./pages/LibraryPage").then((m) => ({ default: m.LibraryPage })));
+const ReplayPage = lazy(() => import("./pages/ReplayPage").then((m) => ({ default: m.ReplayPage })));
+const DebriefPage = lazy(() => import("./pages/DebriefPage").then((m) => ({ default: m.DebriefPage })));
+const StatsPage = lazy(() => import("./pages/StatsPage").then((m) => ({ default: m.StatsPage })));
+const PlaybookPage = lazy(() => import("./pages/PlaybookPage").then((m) => ({ default: m.PlaybookPage })));
+const TeamAdminPage = lazy(() => import("./pages/TeamAdminPage").then((m) => ({ default: m.TeamAdminPage })));
+const PointDrawerStudio = lazy(() => import("./components/PointDrawerStudio").then((m) => ({ default: m.PointDrawerStudio })));
+const PlatformAdminPage = lazy(() => import("./pages/PlatformAdminPage").then((m) => ({ default: m.PlatformAdminPage })));
+const DevelopmentPage = lazy(() => import("./pages/DevelopmentPage").then((m) => ({ default: m.DevelopmentPage })));
+
+class AppErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: "" };
+
+  static getDerivedStateFromError(err: unknown) {
+    return {
+      hasError: true,
+      message: err instanceof Error ? err.message : "An unexpected error occurred.",
+    };
+  }
+
+  componentDidCatch(err: unknown) {
+    if (typeof console !== "undefined") {
+      console.error("[PRISM ErrorBoundary]", err);
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    return (
+      <div className="min-h-dvh bg-canvas text-bone flex items-center justify-center p-6">
+        <div className="prism-ticks w-full max-w-md rounded-[10px] border border-white/15 bg-surface p-6 space-y-4 shadow-2xl">
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-[6px] border border-rose-500/40 bg-rose-500/12 flex items-center justify-center text-rose-300 shrink-0">
+              <AlertTriangle className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-sm font-semibold text-bone">Something went wrong</h1>
+              <p className="text-xs text-ink-2 mt-1 break-words leading-relaxed">
+                {this.state.message || "PRISM hit an unexpected error rendering this screen."}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="min-h-[44px] px-4 rounded-[6px] bg-prism text-canvas text-xs font-semibold"
+            >
+              Reload page
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, message: "" });
+                if (typeof window !== "undefined") {
+                  window.history.replaceState({}, "", "/");
+                  window.location.assign("/");
+                }
+              }}
+              className="min-h-[44px] px-4 rounded-[6px] border border-white/12 bg-raised text-xs font-medium text-bone"
+            >
+              Back to Matches
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
+const RouteFallback: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[40vh] text-xs text-ink-2 gap-2">
+    <Loader2 className="w-4 h-4 text-prism animate-spin" />
+    <span>Loading view...</span>
+  </div>
+);
 
 export type AppView =
   | "library"
@@ -72,6 +146,14 @@ interface RouteState {
   replayTabMode?: "replay" | "analysis";
 }
 
+function safeDecodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 function parseLocation(): RouteState {
   if (typeof window === "undefined") {
     return { view: "library", replayId: null, timeMs: 0 };
@@ -84,12 +166,16 @@ function parseLocation(): RouteState {
 
   const replayMatch = pathname.match(/^\/replays\/([^/]+)/);
   if (replayMatch) {
-    return {
-      view: "replay",
-      replayId: decodeURIComponent(replayMatch[1]),
-      timeMs,
-      replayTabMode: tabParam,
-    };
+    const decoded = safeDecodeSegment(replayMatch[1]);
+    if (decoded) {
+      return {
+        view: "replay",
+        replayId: decoded,
+        timeMs,
+        replayTabMode: tabParam,
+      };
+    }
+    return { view: "library", replayId: null, timeMs: 0 };
   }
   if (pathname.startsWith("/debrief")) {
     return { view: "debrief", replayId: null, timeMs: 0 };
@@ -114,6 +200,24 @@ function parseLocation(): RouteState {
   }
   return { view: "library", replayId: null, timeMs: 0 };
 }
+
+const SwUpdateToastListener: React.FC = () => {
+  const pushToast = usePrismToast();
+  useEffect(() => {
+    const onSwUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ applyUpdate?: () => void }>).detail;
+      if (typeof detail?.applyUpdate === "function") {
+        pushToast("Update ready. Reload to apply the latest version.", {
+          sticky: true,
+          action: { label: "Reload", onClick: detail.applyUpdate },
+        });
+      }
+    };
+    window.addEventListener("prism:sw-update", onSwUpdate);
+    return () => window.removeEventListener("prism:sw-update", onSwUpdate);
+  }, [pushToast]);
+  return null;
+};
 
 const AppShell: React.FC = () => {
   const { authEnabled, profile, teams, activeTeam, setActiveTeam, signOut, updatePassword } = useAuth();
@@ -341,6 +445,7 @@ const AppShell: React.FC = () => {
 
   return (
     <div
+      data-replay-view={isMobileReplayLocked ? "true" : undefined}
       className={`${
         isStudio
           ? "h-dvh overflow-hidden"
@@ -372,7 +477,7 @@ const AppShell: React.FC = () => {
       <nav
         aria-label="Tablet navigation"
         data-testid="tablet-icon-rail"
-        className="no-print hidden md:flex lg:hidden sticky top-0 h-dvh w-16 shrink-0 flex-col items-center justify-between border-r border-white/[0.08] bg-[#0c0e11] py-3 prism-safe-top prism-safe-bottom"
+        className="no-print hidden md:flex lg:hidden sticky top-0 h-dvh w-16 shrink-0 flex-col items-center justify-between overflow-y-auto border-r border-white/[0.08] bg-[#0c0e11] py-3 prism-safe-top prism-safe-bottom"
       >
         <div className="flex flex-col items-center gap-2 w-full">
           <button

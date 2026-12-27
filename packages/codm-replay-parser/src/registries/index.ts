@@ -77,13 +77,17 @@ export interface ScorestreakRegistryEntry {
   cost: number;
 }
 
+function ownLookup<T>(dict: Record<string, T>, key: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;
+}
+
 export function lookupOperatorSkill(skillOrWeaponId: number): OperatorSkillRegistryEntry {
-  const exact = operatorSkillMap[String(skillOrWeaponId)];
+  const exact = ownLookup(operatorSkillMap, String(skillOrWeaponId));
   if (exact) {
     return { id: skillOrWeaponId, ...exact };
   }
   const famKey = String(Math.floor(skillOrWeaponId / 1000));
-  const fam = operatorSkillMap[famKey];
+  const fam = ownLookup(operatorSkillMap, famKey);
   if (fam) {
     return { id: skillOrWeaponId, ...fam };
   }
@@ -98,7 +102,7 @@ export function lookupOperatorSkill(skillOrWeaponId: number): OperatorSkillRegis
 }
 
 export function lookupScorestreak(itemId: number): ScorestreakRegistryEntry {
-  const exact = weaponMap[String(itemId)];
+  const exact = ownLookup(weaponMap, String(itemId));
   if (exact && exact.category === "Scorestreak") {
     return {
       id: itemId,
@@ -109,7 +113,7 @@ export function lookupScorestreak(itemId: number): ScorestreakRegistryEntry {
   }
   if (itemId >= 60_010_000 && itemId < 61_000_000) {
     const baseId = 60_000_000 + Math.floor((itemId - 60_000_000) / 10_000);
-    const base = weaponMap[String(baseId)];
+    const base = ownLookup(weaponMap, String(baseId));
     if (base && base.category === "Scorestreak") {
       return {
         id: itemId,
@@ -143,15 +147,15 @@ export function lookupMap(mapId: number): MapRegistryEntry {
 }
 
 export function lookupMode(playlistTag: number, modeEnum: number): ModeRegistryEntry {
-  const byTag = playlistTagMap[String(playlistTag)];
+  const byTag = ownLookup(playlistTagMap, String(playlistTag));
   if (byTag) return byTag;
-  const byEnum = modeEnumMap[String(modeEnum)];
+  const byEnum = ownLookup(modeEnumMap, String(modeEnum));
   if (byEnum) return byEnum;
   return { mode: "unknown", displayName: "Unknown" };
 }
 
 export function classifyUtilityKind(itemId: number): UtilityKind {
-  const entry = weaponMap[String(itemId)];
+  const entry = ownLookup(weaponMap, String(itemId));
   if (entry) {
     switch (entry.category) {
       case "Lethal":
@@ -186,13 +190,13 @@ export function classifyUtilityKind(itemId: number): UtilityKind {
 }
 
 export function lookupWeapon(weaponId: number): WeaponRegistryEntry {
-  const exact = weaponMap[String(weaponId)];
+  const exact = ownLookup(weaponMap, String(weaponId));
   if (exact) {
     return { id: weaponId, name: exact.name, category: exact.category };
   }
   if (weaponId > 0 && weaponId < 60_000_000) {
     const familyKey = String(Math.floor(weaponId / 1000));
-    const fam = weaponFamilyMap[familyKey];
+    const fam = ownLookup(weaponFamilyMap, familyKey);
     if (fam) {
       return { id: weaponId, name: fam.name, category: fam.category };
     }

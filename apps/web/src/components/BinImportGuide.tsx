@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   HelpCircle,
   Info,
   Maximize2,
+  Shield,
   Smartphone,
   TabletSmartphone,
   X,
@@ -15,6 +17,7 @@ import {
 
 const ZARCHIVER_PLAY_URL =
   "https://play.google.com/store/apps/details?id=ru.zdevs.zarchiver";
+const SHIZUKU_OFFICIAL_URL = "https://shizuku.rikka.app/";
 
 const PATHS = [
   {
@@ -114,25 +117,51 @@ const ZARCHIVER_STEPS = [
 
 type GuideTab = "android13" | "android10" | "ios";
 
+const GUIDE_TABS: ReadonlyArray<readonly [GuideTab, string]> = [
+  ["android13", "Android 13+"],
+  ["android10", "Android 10–12"],
+  ["ios", "iOS / iPad"],
+];
+
 export const BinImportGuide: React.FC = () => {
   const [tab, setTab] = useState<GuideTab>("android13");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null);
+
+  const copyTimerRef = useRef<number | null>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const swipeStartXRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (activeStepIdx === null) return;
+    closeBtnRef.current?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         setActiveStepIdx(null);
       } else if (event.key === "ArrowRight") {
+        event.preventDefault();
         setActiveStepIdx((prev) =>
-          prev === null ? null : (prev + 1) % ZARCHIVER_STEPS.length
+          prev === null ? null : (prev + 1) % ZARCHIVER_STEPS.length,
         );
       } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
         setActiveStepIdx((prev) =>
           prev === null
             ? null
-            : (prev - 1 + ZARCHIVER_STEPS.length) % ZARCHIVER_STEPS.length
+            : (prev - 1 + ZARCHIVER_STEPS.length) % ZARCHIVER_STEPS.length,
         );
       }
     };
@@ -140,15 +169,47 @@ export const BinImportGuide: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeStepIdx]);
 
+  const closeLightbox = () => {
+    setActiveStepIdx(null);
+    window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
+  };
+
   const activeStep = activeStepIdx === null ? null : ZARCHIVER_STEPS[activeStepIdx];
 
   const handleCopy = async (id: string, value: string) => {
+    setCopyError(null);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
       await navigator.clipboard.writeText(value);
       setCopiedId(id);
-      window.setTimeout(() => setCopiedId(null), 1800);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 1800);
     } catch {
-      // clipboard unavailable
+      setCopiedId(null);
+      setCopyError("Copy failed — select and copy the folder path manually.");
+    }
+  };
+
+  const handleSwipeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    swipeStartXRef.current = e.clientX;
+  };
+
+  const handleSwipeEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (swipeStartXRef.current === null || activeStepIdx === null) return;
+    const dx = e.clientX - swipeStartXRef.current;
+    swipeStartXRef.current = null;
+    if (dx <= -48) {
+      setActiveStepIdx((activeStepIdx + 1) % ZARCHIVER_STEPS.length);
+    } else if (dx >= 48) {
+      setActiveStepIdx((activeStepIdx - 1 + ZARCHIVER_STEPS.length) % ZARCHIVER_STEPS.length);
     }
   };
 
@@ -160,20 +221,23 @@ export const BinImportGuide: React.FC = () => {
             <HelpCircle className="w-4 h-4 text-prism shrink-0" />
             How to find &amp; import .bin replays
           </h2>
-          <div className="inline-flex rounded border border-white/10 bg-[#101214] p-0.5 text-[11px]">
-            {(
-              [
-                ["android13", "Android 13+"],
-                ["android10", "Android 10–12"],
-                ["ios", "iOS / iPad"],
-              ] as const
-            ).map(([id, label]) => (
+          <div
+            role="tablist"
+            aria-label="Device operating system guide"
+            className="inline-flex rounded-md border border-white/10 bg-[#101214] p-0.5 text-xs gap-0.5"
+          >
+            {GUIDE_TABS.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id)}
-                className={`px-2 py-0.5 rounded font-medium transition-colors whitespace-nowrap ${
-                  tab === id ? "bg-white/10 text-[#f4f5f7]" : "text-[#6c7382] hover:text-[#f4f5f7]"
+                role="tab"
+                aria-selected={tab === id}
+                onClick={() => {
+                  setTab(id);
+                  setCopyError(null);
+                }}
+                className={`min-h-[44px] sm:min-h-[36px] px-2.5 rounded font-medium transition-colors whitespace-nowrap ${
+                  tab === id ? "bg-white/12 text-[#f4f5f7]" : "text-[#9aa3b2] hover:text-[#f4f5f7]"
                 }`}
               >
                 {label}
@@ -187,55 +251,87 @@ export const BinImportGuide: React.FC = () => {
             {PATHS.map((p) => (
               <div
                 key={p.id}
-                className="flex items-center justify-between gap-2 rounded border border-white/[0.08] bg-[#101214] px-2.5 py-1.5"
+                className="flex items-center justify-between gap-2 rounded border border-white/[0.08] bg-[#101214] px-2.5 py-2"
               >
                 <div className="min-w-0">
-                  <span className="text-[10px] font-medium text-prism-soft mr-1.5">{p.label}:</span>
-                  <code className="font-mono text-[10px] sm:text-[11px] text-[#f4f5f7] break-all">
+                  <span className="text-[11px] font-medium text-prism-soft mr-1.5">{p.label}:</span>
+                  <code className="font-mono text-[11px] text-[#f4f5f7] break-all">
                     {p.path}
                   </code>
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleCopy(p.id, p.path)}
+                  onClick={() => void handleCopy(p.id, p.path)}
                   aria-label={`Copy ${p.label} replay path`}
-                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-1 rounded border border-white/10 bg-[#08090a] text-[10px] text-[#a0a6b2] hover:text-[#f4f5f7]"
+                  className="shrink-0 min-h-[44px] min-w-[68px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/12 bg-[#08090a] text-xs text-[#d4d8df] hover:text-[#f4f5f7] hover:border-prism/40 transition-colors"
                 >
                   {copiedId === p.id ? (
                     <>
-                      <Check className="w-3 h-3 text-prism" />
+                      <Check className="w-3.5 h-3.5 text-prism" />
                       Copied
                     </>
                   ) : (
                     <>
-                      <Copy className="w-3 h-3" />
+                      <Copy className="w-3.5 h-3.5" />
                       Copy
                     </>
                   )}
                 </button>
               </div>
             ))}
+            {copyError && (
+              <div role="alert" className="text-[11px] text-rose-200 px-1">
+                {copyError}
+              </div>
+            )}
           </div>
         )}
 
         {tab === "android13" && (
-          <ol className="space-y-1.5 text-[11px] text-[#a0a6b2] list-decimal list-inside leading-relaxed">
-            <li>
-              <span className="text-[#f4f5f7] font-medium">Option A — USB to PC (easiest):</span>{" "}
-              Plug your phone into a laptop/PC, pick <span className="text-[#f4f5f7]">File Transfer</span>, open the folder path above, copy the newest <code className="font-mono text-[#f4f5f7]">.bin</code> files, then upload them here.
-            </li>
-            <li>
-              <span className="text-[#f4f5f7] font-medium">Option B — On phone (no PC):</span>{" "}
-              Android 13/14 blocks direct browsing of <code className="font-mono text-[#f4f5f7]">Android/data</code>. Install <span className="text-[#f4f5f7]">ZArchiver</span> + <span className="text-[#f4f5f7]">Shizuku</span> (enable Wireless Debugging once), allow ZArchiver in Shizuku, then copy the <code className="font-mono text-[#f4f5f7]">.bin</code> files into your <span className="text-[#f4f5f7]">Download</span> folder.
-            </li>
-            <li>
-              Tap <span className="text-prism-soft font-medium">Select .bin File(s)</span> on the left and pick the files from <span className="text-[#f4f5f7]">Download</span>.
-            </li>
-          </ol>
+          <div className="space-y-2.5">
+            <ol className="space-y-1.5 text-xs text-[#b5bcc9] list-decimal list-inside leading-relaxed">
+              <li>
+                <span className="text-[#f4f5f7] font-medium">Option A — USB to PC (easiest):</span>{" "}
+                Plug your phone into a laptop/PC, pick <span className="text-[#f4f5f7]">File Transfer</span>, open the folder path above, copy the newest <code className="font-mono text-[#f4f5f7]">.bin</code> files, then upload them here.
+              </li>
+              <li>
+                <span className="text-[#f4f5f7] font-medium">Option B — On phone (no PC):</span>{" "}
+                Android 13+ blocks direct browsing of <code className="font-mono text-[#f4f5f7]">Android/data</code>. Install <span className="text-[#f4f5f7]">ZArchiver</span> + <span className="text-[#f4f5f7]">Shizuku</span>, pair Shizuku once via <span className="text-[#f4f5f7]">Developer options → Wireless debugging → Pair with pairing code</span>, start Shizuku, approve ZArchiver inside it, then copy <code className="font-mono text-[#f4f5f7]">.bin</code> files into <span className="text-[#f4f5f7]">Download</span>.
+              </li>
+              <li>
+                Tap <span className="text-prism-soft font-medium">Select .bin File(s)</span> in the import panel and pick the files from <span className="text-[#f4f5f7]">Download</span>.
+              </li>
+            </ol>
+
+            <a
+              href={SHIZUKU_OFFICIAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between gap-2.5 rounded-md border border-white/[0.08] bg-[#101214] px-3 py-2 min-h-[48px] transition-colors hover:border-prism/50"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-md border border-white/10 bg-[#08090a] flex items-center justify-center text-prism shrink-0">
+                  <Shield className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#f4f5f7] leading-tight truncate">
+                    Shizuku (official site)
+                  </div>
+                  <div className="text-[11px] text-[#9aa3b2] leading-tight truncate">
+                    Required on Android 13+ without a PC · Pairing guide
+                  </div>
+                </div>
+              </div>
+              <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[11px] font-medium text-prism-soft">
+                Guide
+                <ExternalLink className="w-3 h-3" />
+              </span>
+            </a>
+          </div>
         )}
 
         {tab === "android10" && (
-          <ol className="space-y-1.5 text-[11px] text-[#a0a6b2] list-decimal list-inside leading-relaxed">
+          <ol className="space-y-1.5 text-xs text-[#b5bcc9] list-decimal list-inside leading-relaxed">
             <li>
               Open <span className="text-[#f4f5f7] font-medium">ZArchiver</span> (or a file manager with <code className="font-mono text-[#f4f5f7]">Android/data</code> access) and browse to the Garena or Global path above.
             </li>
@@ -243,7 +339,7 @@ export const BinImportGuide: React.FC = () => {
               Sort by <span className="text-[#f4f5f7]">Date</span> (newest first) to spot your scrim maps—each replay is a <code className="font-mono text-[#f4f5f7]">.bin</code> file.
             </li>
             <li>
-              Copy the <code className="font-mono text-[#f4f5f7]">.bin</code> files into <span className="text-[#f4f5f7]">Download</span>, then tap <span className="text-prism-soft font-medium">Select .bin File(s)</span> on the left.
+              Copy the <code className="font-mono text-[#f4f5f7]">.bin</code> files into <span className="text-[#f4f5f7]">Download</span>, then tap <span className="text-prism-soft font-medium">Select .bin File(s)</span> in the import panel.
             </li>
           </ol>
         )}
@@ -253,8 +349,8 @@ export const BinImportGuide: React.FC = () => {
             <a
               href={ZARCHIVER_PLAY_URL}
               target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-between gap-2.5 rounded border border-white/[0.08] bg-[#101214] px-2.5 py-2 transition-colors hover:border-prism/50"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between gap-2.5 rounded-md border border-white/[0.08] bg-[#101214] px-3 py-2 min-h-[48px] transition-colors hover:border-prism/50"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <img
@@ -265,29 +361,32 @@ export const BinImportGuide: React.FC = () => {
                   className="w-8 h-8 shrink-0 object-contain"
                 />
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-[#f4f5f7] leading-tight truncate">
+                  <div className="text-xs font-semibold text-[#f4f5f7] leading-tight truncate">
                     ZArchiver
                   </div>
-                  <div className="text-[10px] text-[#6c7382] leading-tight truncate">
+                  <div className="text-[11px] text-[#9aa3b2] leading-tight truncate">
                     ZDevs · Google Play
                   </div>
                 </div>
               </div>
-              <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 bg-[#08090a] text-[10px] font-medium text-prism-soft">
+              <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[11px] font-medium text-prism-soft">
                 Play Store
                 <ExternalLink className="w-3 h-3" />
               </span>
             </a>
-            <div className="flex items-center justify-between text-[10px] text-[#6c7382]">
-              <span className="font-medium text-[#a0a6b2]">Full step-by-step path (10 steps)</span>
-              <span>Click any step to enlarge</span>
+            <div className="flex items-center justify-between text-[11px] text-[#9aa3b2]">
+              <span className="font-medium text-[#d4d8df]">Full step-by-step path (10 steps)</span>
+              <span>Tap any step to enlarge</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
               {ZARCHIVER_STEPS.map((item, idx) => (
                 <button
                   key={item.step}
                   type="button"
-                  onClick={() => setActiveStepIdx(idx)}
+                  onClick={(e) => {
+                    lastTriggerRef.current = e.currentTarget;
+                    setActiveStepIdx(idx);
+                  }}
                   aria-label={`View step ${item.step} screenshot: ${item.title}`}
                   className="group rounded border border-white/[0.08] bg-[#101214] overflow-hidden text-left transition-colors hover:border-prism/50 focus:outline-none focus-visible:border-prism"
                 >
@@ -296,7 +395,7 @@ export const BinImportGuide: React.FC = () => {
                       src={item.src}
                       alt={item.alt}
                       loading="lazy"
-                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                      className="w-full h-full object-cover"
                     />
                     <span className="absolute top-1 left-1 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded bg-[#08090a]/90 border border-white/15 font-mono text-[10px] font-semibold text-prism tabular-nums">
                       {item.step}
@@ -305,7 +404,7 @@ export const BinImportGuide: React.FC = () => {
                       <Maximize2 className="w-3 h-3" />
                     </span>
                   </div>
-                  <div className="px-1.5 py-1 text-[10px] font-medium text-[#d4d8df] truncate group-hover:text-[#f4f5f7]">
+                  <div className="px-1.5 py-1.5 text-[11px] font-medium text-[#d4d8df] truncate group-hover:text-[#f4f5f7]">
                     {item.title}
                   </div>
                 </button>
@@ -315,9 +414,9 @@ export const BinImportGuide: React.FC = () => {
         )}
 
         {tab === "ios" && (
-          <div className="rounded border border-amber-500/25 bg-amber-500/10 p-3 space-y-2 text-[11px] text-amber-100/90 leading-relaxed">
+          <div className="rounded border border-amber-500/25 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-100/95 leading-relaxed">
             <div className="flex items-center gap-1.5 font-medium text-amber-200">
-              <TabletSmartphone className="w-3.5 h-3.5 shrink-0" />
+              <TabletSmartphone className="w-4 h-4 shrink-0" />
               iPhone &amp; iPad limitation
             </div>
             <p>
@@ -330,90 +429,101 @@ export const BinImportGuide: React.FC = () => {
         )}
       </div>
 
-      <div className="rounded border border-prism/20 bg-prism/[0.06] px-2.5 py-2 flex items-start gap-2 text-[11px] text-[#a0a6b2]">
+      <div className="rounded border border-prism/20 bg-prism/[0.06] px-3 py-2.5 flex items-start gap-2 text-[11px] text-[#b5bcc9]">
         <Info className="w-3.5 h-3.5 text-prism shrink-0 mt-0.5" />
-        <div className="space-y-0.5">
+        <div className="space-y-1">
           <p>
             <span className="text-[#f4f5f7] font-medium">Custom rooms only · Multi-POV safe:</span>{" "}
             All 5 players can upload the same scrim—duplicates merge automatically with zero double-counted stats.
           </p>
-          <p className="text-[#6c7382] flex items-center gap-1">
-            <Smartphone className="w-3 h-3 shrink-0" />
-            Max 50 MB per file. Make sure you watched/saved the in-game replay so the <code className="font-mono">.bin</code> is written.
+          <p className="text-[#9aa3b2] flex items-start gap-1.5">
+            <Smartphone className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span>
+              Max <strong className="text-[#f4f5f7] font-medium">25 MB</strong> per file (up to 50 files per batch). Make sure you watched/saved the in-game replay so the <code className="font-mono text-[#f4f5f7]">.bin</code> is written.
+            </span>
           </p>
         </div>
       </div>
 
-      {activeStep && activeStepIdx !== null && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`ZArchiver step ${activeStep.step}: ${activeStep.title}`}
-          onClick={() => setActiveStepIdx(null)}
-          className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-black/80 p-0 md:p-4"
-        >
+      {activeStep &&
+        activeStepIdx !== null &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            onClick={(event) => event.stopPropagation()}
-            className="w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-lg border-t border-x md:border border-white/15 bg-[#101214] shadow-2xl prism-safe-bottom md:pb-0"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`ZArchiver step ${activeStep.step}: ${activeStep.title}`}
+            onClick={closeLightbox}
+            className="fixed inset-0 z-[95] flex items-end md:items-center justify-center bg-black/80 p-0 md:p-4"
           >
-            <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[10px] font-semibold text-prism tabular-nums shrink-0">
-                  {activeStep.step}/{ZARCHIVER_STEPS.length}
-                </span>
-                <span className="text-xs font-semibold text-[#f4f5f7] truncate">
-                  {activeStep.title}
-                </span>
+            <div
+              onClick={(event) => event.stopPropagation()}
+              className="w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-lg border-t border-x md:border border-white/15 bg-[#101214] shadow-2xl prism-safe-bottom md:pb-0"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-prism/15 border border-prism/35 font-mono text-[11px] font-semibold text-prism tabular-nums shrink-0">
+                    {activeStep.step}/{ZARCHIVER_STEPS.length}
+                  </span>
+                  <span className="text-xs font-semibold text-[#f4f5f7] truncate">
+                    {activeStep.title}
+                  </span>
+                </div>
+                <button
+                  ref={closeBtnRef}
+                  type="button"
+                  onClick={closeLightbox}
+                  aria-label="Close screenshot preview"
+                  className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-md text-[#b5bcc9] hover:text-[#f4f5f7] hover:bg-white/10"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveStepIdx(null)}
-                aria-label="Close screenshot preview"
-                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded text-[#a0a6b2] hover:text-[#f4f5f7] hover:bg-white/10"
+              <div
+                className="bg-[#08090a] touch-pan-y select-none"
+                onPointerDown={handleSwipeStart}
+                onPointerUp={handleSwipeEnd}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="bg-[#08090a]">
-              <img
-                src={activeStep.src}
-                alt={activeStep.alt}
-                className="w-full aspect-[6/7] max-h-[60dvh] object-contain mx-auto"
-              />
-            </div>
-            <div className="px-3 py-2.5 space-y-2 border-t border-white/10">
-              <div className="font-mono text-[10px] text-prism-soft truncate">
-                {activeStep.pathSegment}
+                <img
+                  src={activeStep.src}
+                  alt={activeStep.alt}
+                  className="w-full aspect-[6/7] max-h-[58dvh] object-contain mx-auto pointer-events-none"
+                />
               </div>
-              <p className="text-[11px] text-[#a0a6b2] leading-relaxed">{activeStep.tip}</p>
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setActiveStepIdx(
-                      (activeStepIdx - 1 + ZARCHIVER_STEPS.length) % ZARCHIVER_STEPS.length
-                    )
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[11px] text-[#d4d8df] hover:border-prism/50 hover:text-[#f4f5f7]"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                  Prev
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setActiveStepIdx((activeStepIdx + 1) % ZARCHIVER_STEPS.length)
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[11px] text-[#d4d8df] hover:border-prism/50 hover:text-[#f4f5f7]"
-                >
-                  Next
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+              <div className="px-3 py-3 space-y-2.5 border-t border-white/10">
+                <div className="font-mono text-[11px] text-prism-soft truncate">
+                  {activeStep.pathSegment}
+                </div>
+                <p className="text-xs text-[#b5bcc9] leading-relaxed">{activeStep.tip}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveStepIdx(
+                        (activeStepIdx - 1 + ZARCHIVER_STEPS.length) % ZARCHIVER_STEPS.length,
+                      )
+                    }
+                    className="min-h-[44px] min-w-[96px] inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-white/12 bg-[#08090a] text-xs font-medium text-[#d4d8df] hover:border-prism/50 hover:text-[#f4f5f7]"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    Prev
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveStepIdx((activeStepIdx + 1) % ZARCHIVER_STEPS.length)
+                    }
+                    className="min-h-[44px] min-w-[96px] inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-white/12 bg-[#08090a] text-xs font-medium text-[#d4d8df] hover:border-prism/50 hover:text-[#f4f5f7]"
+                  >
+                    Next
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

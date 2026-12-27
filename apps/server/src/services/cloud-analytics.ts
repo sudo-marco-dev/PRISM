@@ -15,7 +15,7 @@ import {
   type UtilityAnalysis,
   type UtilityLoadoutMeta,
 } from "@codm/analytics";
-import { getTacticalMapById } from "@codm/maps";
+import { getEquivalentMapIds, getTacticalMapById } from "@codm/maps";
 import {
   isReplayEffectivelyFlagged,
   lookupWeapon,
@@ -114,11 +114,14 @@ export async function loadTeamAliasMap(
   admin: SupabaseClient,
   teamId: string,
 ): Promise<Map<string, string>> {
-  const { data } = await admin
+  const { data, error } = await admin
     .from("player_aliases")
     .select("player_key, canonical_name")
     .eq("team_id", teamId)
     .not("canonical_name", "is", null);
+  if (error) {
+    console.warn(`[cloud-analytics] failed to load player_aliases for team ${teamId}: ${error.message}`);
+  }
   const map = new Map<string, string>();
   for (const r of data ?? []) {
     const key = String(r.player_key ?? "").trim();
@@ -154,12 +157,22 @@ export function applyAliasesToList<T extends { playerId?: string; id?: string; i
   });
 }
 
-export function parseTimestampFilter(raw?: string): number | undefined {
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseTimestampFilter(
+  raw?: string,
+  kind: "from" | "to" = "from",
+): number | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   const asNum = Number(trimmed);
   if (Number.isFinite(asNum) && asNum > 0) return asNum;
+  if (DATE_ONLY_RE.test(trimmed)) {
+    const iso = kind === "to" ? `${trimmed}T23:59:59.999Z` : `${trimmed}T00:00:00.000Z`;
+    const parsed = Date.parse(iso);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
   const parsed = Date.parse(trimmed);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
@@ -168,7 +181,7 @@ export function parseTimestampFilter(raw?: string): number | undefined {
  * Paginates PostgREST `.select()` queries past the default 1,000-row cap.
  */
 export async function fetchAllRows<T>(
-  buildPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  buildPage: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
   pageSize = 1000,
   maxRows = 100_000,
 ): Promise<T[]> {
@@ -177,8 +190,8 @@ export async function fetchAllRows<T>(
   while (offset < maxRows) {
     const { data, error } = await buildPage(offset, offset + pageSize - 1);
     if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-    out.push(...data);
+    if (!Array.isArray(data) || data.length === 0) break;
+    out.push(...(data as T[]));
     if (data.length < pageSize) break;
     offset += data.length;
   }
@@ -448,6 +461,8 @@ export function filterCloudMatchRows(
   const rosterIds = rosterPlayerIdSet(targetRoster);
   const clanTagFilter = filter.teamTag && !filter.teamTag.startsWith("roster:") ? filter.teamTag.toLowerCase() : null;
   const oppNeedle = filter.opponent?.trim().toLowerCase() || null;
+  const equivalentMapIds =
+    filter.mapId !== undefined ? new Set<number>(getEquivalentMapIds(filter.mapId)) : null;
 
   return rows.filter((row) => {
     const s = normalizeCloudSummary(row);
@@ -460,7 +475,7 @@ export function filterCloudMatchRows(
     const isFlagged = Boolean(s.isFlagged);
     if (filter.onlyFlagged && !isFlagged) return false;
     if (!filter.onlyFlagged && !filter.includeFlagged && isFlagged) return false;
-    if (filter.mapId !== undefined && s.mapId !== filter.mapId) return false;
+    if (equivalentMapIds && !equivalentMapIds.has(s.mapId)) return false;
     if (filter.roomType && filter.roomType !== "all" && rt !== filter.roomType) return false;
     if (filter.scrimId && s.scrimId !== filter.scrimId) return false;
     if (filter.requireHuman && !s.players.some((p) => !p.isSpectator && !p.isBot)) return false;
@@ -1206,9 +1221,11 @@ export function computeScoutingFromSnapshots(
     weaponKillsByMatchPlayer?: Map<string, Map<number, number>>;
   },
 ): ScoutingAnalysis {
+  const equivalentMapIds =
+    options.mapId !== undefined ? new Set<number>(getEquivalentMapIds(options.mapId)) : null;
   const filtered = rows.filter((r) => {
     if (r.mode === "training") return false;
-    if (options.mapId !== undefined && r.map_id !== options.mapId) return false;
+    if (equivalentMapIds && !equivalentMapIds.has(r.map_id)) return false;
     return true;
   });
 
@@ -1266,6 +1283,12 @@ export function computeScoutingFromSnapshots(
   for (const grp of groups.values()) {
     const n = grp.entries.length;
     const confidence = confidenceLabel(n);
+    const confidenceText =
+      confidence === "solid"
+        ? "solid sample"
+        : confidence === "to_confirm"
+          ? "needs more matches"
+          : "early lead";
     let focusWins = 0;
     let focusLosses = 0;
     const mapAgg = new Map<
@@ -1291,6 +1314,7 @@ export function computeScoutingFromSnapshots(
         kills: number;
         deaths: number;
         weaponKills: Map<number, number>;
+        presetWeapons: Map<number, number>;
         lethals: Map<number, number>;
         tacticals: Map<number, number>;
       }
@@ -1308,10 +1332,13 @@ export function computeScoutingFromSnapshots(
       if (won) focusWins += 1;
       else if (os > fs) focusLosses += 1;
 
-      const mKey = `${summary.mapId}:${summary.mode}`;
+      const canonicalTac = getTacticalMapById(summary.mapId);
+      const canonicalMapId = canonicalTac?.mapId ?? summary.mapId;
+      const canonicalMapName = canonicalTac?.displayName ?? summary.mapName;
+      const mKey = `${canonicalMapId}:${summary.mode}`;
       const ma = mapAgg.get(mKey) ?? {
-        mapId: summary.mapId,
-        mapName: getTacticalMapById(summary.mapId)?.displayName ?? summary.mapName,
+        mapId: canonicalMapId,
+        mapName: canonicalMapName,
         mode: summary.mode,
         matches: 0,
         focusWins: 0,
@@ -1343,9 +1370,14 @@ export function computeScoutingFromSnapshots(
         }
       }
 
+      const threatKeyFor = (p: { id: string; ign: string }) => {
+        const uid = (p.id ?? "").trim();
+        return uid ? `uid:${uid}` : `ign:${normalizeIgn(p.ign).toLowerCase()}`;
+      };
+
       for (const p of oppPlayers) {
         const cleanIgn = normalizeIgn(p.ign);
-        const key = cleanIgn.toLowerCase();
+        const key = threatKeyFor(p);
         const gf = gfById.get(p.id);
         const rat = ratById.get(p.id);
         let t = threatMap.get(key);
@@ -1358,10 +1390,13 @@ export function computeScoutingFromSnapshots(
             kills: 0,
             deaths: 0,
             weaponKills: new Map(),
+            presetWeapons: new Map(),
             lethals: new Map(),
             tacticals: new Map(),
           };
           threatMap.set(key, t);
+        } else if (cleanIgn) {
+          t.ign = cleanIgn;
         }
         t.matches += 1;
         t.sumRating += rat?.rating ?? 1.0;
@@ -1371,7 +1406,9 @@ export function computeScoutingFromSnapshots(
         const wk = options.weaponKillsByMatchPlayer?.get(`${row.id}:${p.id}`);
         if (wk) {
           for (const [wid, cnt] of wk.entries()) {
-            t.weaponKills.set(wid, (t.weaponKills.get(wid) ?? 0) + cnt);
+            if (cnt > 0) {
+              t.weaponKills.set(wid, (t.weaponKills.get(wid) ?? 0) + cnt);
+            }
           }
         }
       }
@@ -1379,10 +1416,12 @@ export function computeScoutingFromSnapshots(
       for (const playerPreset of snap?.utility?.loadoutMeta?.playerPresets ?? []) {
         if (!oppIds.has(playerPreset.playerId)) continue;
         const pl = oppPlayers.find((x) => x.id === playerPreset.playerId);
-        const tr = pl ? threatMap.get(normalizeIgn(pl.ign).toLowerCase()) : undefined;
+        const tr = pl ? threatMap.get(threatKeyFor(pl)) : undefined;
         if (tr) {
           for (const preset of playerPreset.presets ?? []) {
-            if (preset.primaryId) tr.weaponKills.set(preset.primaryId, tr.weaponKills.get(preset.primaryId) ?? 0);
+            if (preset.primaryId) {
+              tr.presetWeapons.set(preset.primaryId, (tr.presetWeapons.get(preset.primaryId) ?? 0) + 1);
+            }
             if (preset.lethalId) tr.lethals.set(preset.lethalId, (tr.lethals.get(preset.lethalId) ?? 0) + 1);
             if (preset.tacticalId) tr.tacticals.set(preset.tacticalId, (tr.tacticals.get(preset.tacticalId) ?? 0) + 1);
           }
@@ -1404,8 +1443,14 @@ export function computeScoutingFromSnapshots(
 
     const standoutPlayers: ScoutingPlayerThreat[] = Array.from(threatMap.values())
       .map((t) => {
-        const topWeapons = Array.from(t.weaponKills.entries())
-          .sort((a, b) => b[1] - a[1])
+        const killVerified = Array.from(t.weaponKills.entries())
+          .filter(([, cnt]) => cnt > 0)
+          .sort((a, b) => b[1] - a[1]);
+        const weaponSource =
+          killVerified.length > 0
+            ? killVerified
+            : Array.from(t.presetWeapons.entries()).sort((a, b) => b[1] - a[1]);
+        const topWeapons = weaponSource
           .slice(0, 2)
           .map(([wid]) => lookupWeapon(wid).name);
         const topLethal = Array.from(t.lethals.entries()).sort((a, b) => b[1] - a[1])[0];
@@ -1449,14 +1494,14 @@ export function computeScoutingFromSnapshots(
     const bestOppMap = [...mapBreakdown].sort((a, b) => a.winRatePct - b.winRatePct)[0];
     const threeLineGamePlan: string[] = [
       star
-        ? `Respect ${star.ign} (${star.avgRating.toFixed(2)} MR, ${star.kd.toFixed(2)} K/D${star.primaryWeapons[0] ? ` on ${star.primaryWeapons[0]}` : ""}) — track their lane early (${star.matches}/${n} matches, ${confidence}).`
-        : `Track opponent entry timings across the opening 25s (${n}/${n} matches, ${confidence}).`,
+        ? `Respect ${star.ign} (${star.avgRating.toFixed(2)} MR, ${star.kd.toFixed(2)} K/D${star.primaryWeapons[0] ? ` on ${star.primaryWeapons[0]}` : ""}) — track their lane early (${star.matches}/${n} matches, ${confidenceText}).`
+        : `Track opponent entry timings across the opening 25s (${n}/${n} matches, ${confidenceText}).`,
       avgThirdSec !== null
         ? avgThirdSec <= 2.5
           ? `Opponent 3-man rotates quickly (+${avgThirdSec}s avg); stack early P1->P2 anchor lanes instead of over-challing old hill (${hpThirdArrivals.length}/${n} HP maps).`
           : `Opponent 3-man setup arrives at +${avgThirdSec}s avg; pre-rotate 12s before unlock to punish staggered breaks (${hpThirdArrivals.length}/${n} HP maps).`
         : sndFbRate !== null
-          ? `Opponent secures First Blood in ${sndFbRate}% of S&D rounds (${sndOppFirstBloods}/${sndRoundsTotal} rounds); trade mid/site peeks in pairs (${confidence}).`
+          ? `Opponent secures First Blood in ${sndFbRate}% of S&D rounds (${sndOppFirstBloods}/${sndRoundsTotal} rounds); trade mid/site peeks in pairs (${confidenceText}).`
           : `Hold crossfires on primary choke lanes during the opening 25s break (${n}/${n} matches).`,
       bestOppMap
         ? `Prioritize ${bestOppMap.mapName} (${bestOppMap.mode.toUpperCase()}): focus team is ${bestOppMap.focusWins}-${bestOppMap.focusLosses} (${bestOppMap.winRatePct}% WR across ${bestOppMap.matches} map${bestOppMap.matches > 1 ? "s" : ""}).`

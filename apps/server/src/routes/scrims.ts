@@ -63,8 +63,11 @@ export const scrimsRoutes: FastifyPluginAsync<ScrimsRouteDeps> = async (fastify,
     return { perspective: db.getActivePerspective() };
   });
 
-  fastify.put("/api/perspective", async (request) => {
+  fastify.put("/api/perspective", async (request, reply) => {
     const body = perspectiveSchema.parse(request.body ?? {});
+    if (body.rosterId && !db.getRosterById(body.rosterId)) {
+      return reply.code(400).send({ error: `Unknown rosterId: ${body.rosterId}` });
+    }
     const cur = db.getActivePerspective();
     const next = db.setActivePerspective({
       playerId: body.playerId !== undefined ? body.playerId : cur.playerId,
@@ -128,21 +131,26 @@ export const scrimsRoutes: FastifyPluginAsync<ScrimsRouteDeps> = async (fastify,
       teamTag: q.teamTag,
     });
 
-    const enriched: ScrimRecord[] = scrims.map((s) => {
+    const enriched: Array<ScrimRecord & { draws: number }> = scrims.map((s) => {
       const linked = replays.filter((r) => r.scrimId === s.id);
       let wins = 0;
       let losses = 0;
+      let draws = 0;
       for (const r of linked) {
-        const focusTeam = r.focusTeam ?? db.resolveSummaryFocus(r, { rosterId: q.teamTag }).focusTeam;
+        const focusTeam =
+          r.focusTeam ??
+          db.resolveSummaryFocus(r, isRosterFilter ? { rosterId: q.teamTag } : undefined).focusTeam;
         const oppTeam = focusTeam === 0 ? 1 : 0;
         if (r.finalScore[focusTeam] > r.finalScore[oppTeam]) wins++;
         else if (r.finalScore[focusTeam] < r.finalScore[oppTeam]) losses++;
+        else draws++;
       }
       return {
         ...s,
         replayCount: linked.length,
         wins,
         losses,
+        draws,
       };
     });
 
@@ -174,10 +182,11 @@ export const scrimsRoutes: FastifyPluginAsync<ScrimsRouteDeps> = async (fastify,
   });
 
   fastify.delete<{ Params: { id: string } }>("/api/scrims/:id", async (request, reply) => {
+    const unlinkedCount = db.listReplaySummaries({ scrimId: request.params.id, includeTraining: true }).length;
     const deleted = db.deleteScrim(request.params.id);
     if (!deleted) {
       return reply.code(404).send({ error: "Scrim not found" });
     }
-    return { deleted: true, id: request.params.id };
+    return { deleted: true, id: request.params.id, unlinkedCount };
   });
 };

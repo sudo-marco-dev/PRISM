@@ -12,33 +12,36 @@
   --color-inset: #050607;
   --color-bone: #f4f5f7;
   --color-ink-2: #a0a6b2;
-  --color-ink-3: #6c7382;
+  --color-ink-3: #8a92a2;
   --color-prism: #d4ff3b;
   --color-prism-soft: #e2ff70;
   --color-prism-hi: #f0ffba;
   --color-prism-ink: #08090a;
   --color-opp: #fb7185;
+  /* Component-layer surface tokens for team accents */
+  --color-team-us-surface: #141910;
+  --color-team-opp-surface: #22161a;
 }
 
 @layer base {
   :root {
     color-scheme: dark;
-    --bg-canvas: #08090a;
-    --bg-sidebar: #0c0e11;
-    --bg-surface: #101214;
-    --bg-raised: #171a1f;
-    --bg-inset: #050607;
+    --bg-canvas: var(--color-canvas);
+    --bg-sidebar: var(--color-sidebar);
+    --bg-surface: var(--color-surface);
+    --bg-raised: var(--color-raised);
+    --bg-inset: var(--color-inset);
     --border-hairline: rgba(244, 245, 247, 0.08);
     --border-strong: rgba(244, 245, 247, 0.16);
-    --text-primary: #f4f5f7;
-    --text-secondary: #a0a6b2;
-    --text-muted: #6c7382;
-    --accent-signal: #d4ff3b;
-    --accent-ink: #08090a;
+    --text-primary: var(--color-bone);
+    --text-secondary: var(--color-ink-2);
+    --text-muted: var(--color-ink-3);
+    --accent-signal: var(--color-prism);
+    --accent-ink: var(--color-prism-ink);
     --accent-soft: rgba(212, 255, 59, 0.10);
     --accent-border: rgba(212, 255, 59, 0.36);
     --radius-ctrl: 6px;
-    --radius-card: 6px;
+    --radius-card: 8px;
     --radius-panel: 10px;
     --ease-tactical: cubic-bezier(0.2, 0, 0, 1);
   }
@@ -130,25 +133,40 @@
   .replay-landscape-hide {
     display: none !important;
   }
+  /* Keep compact landscape bar >=44px tall so action buttons never vertically clip */
   .replay-landscape-bar {
-    height: 2rem !important;
+    height: auto !important;
+    min-height: 2.75rem !important;
+    padding-top: 0.125rem !important;
+    padding-bottom: 0.125rem !important;
   }
   .replay-landscape-rail {
     flex-direction: row !important;
-    flex-wrap: wrap !important;
+    flex-wrap: nowrap !important;
     justify-content: flex-end !important;
+    overflow-x: auto !important;
     width: auto !important;
-    max-width: calc(100vw - 120px) !important;
+    max-width: calc(100vw - 88px) !important;
     gap: 0.25rem !important;
   }
   .replay-landscape-rail > button,
   .replay-landscape-rail > div > button {
     width: auto !important;
-    padding: 0.2rem 0.45rem !important;
-    font-size: 10px !important;
+    min-height: 2.25rem !important;
+    padding: 0.25rem 0.5rem !important;
+    font-size: 11px !important;
+    white-space: nowrap !important;
   }
   .replay-landscape-scrubber {
-    height: 2rem !important;
+    min-height: 2.25rem !important;
+    height: auto !important;
+  }
+  /* Reclaim 64px horizontal width & maximize stage height on landscape phones during Replay */
+  [data-replay-view="true"] [data-testid="tablet-icon-rail"] {
+    display: none !important;
+  }
+  .prism-landscape-pad-none {
+    padding: 0 !important;
   }
 }
 
@@ -206,7 +224,13 @@
     scroll-behavior: auto;
   }
   .loading-bar-slide {
-    animation-duration: 2.4s;
+    animation: none;
+    transform: none;
+    width: 100%;
+    opacity: 0.65;
+  }
+  .animate-pulse {
+    animation: none;
   }
 }
 

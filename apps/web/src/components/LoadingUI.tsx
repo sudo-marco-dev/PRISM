@@ -4,9 +4,11 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { AlertTriangle, Loader2, RefreshCw, X } from "lucide-react";
+import { useBodyScrollLock, useEscapeTopmost, useFocusTrap } from "./MotionPrimitives";
 
 interface GlobalLoadingContextValue {
   activeCount: number;
@@ -74,7 +76,7 @@ export const TopProgressBar: React.FC<{ active: boolean }> = ({ active }) => {
       role="progressbar"
       aria-label="Loading content"
       aria-busy="true"
-      className="fixed top-0 left-0 right-0 z-50 h-0.5 bg-prism/20 overflow-hidden pointer-events-none"
+      className="no-print fixed top-0 left-0 right-0 z-50 h-0.5 bg-prism/20 overflow-hidden pointer-events-none"
     >
       <div className="h-full w-1/3 bg-gradient-to-r from-prism/0 via-prism to-prism-soft loading-bar-slide" />
     </div>
@@ -127,18 +129,18 @@ export const InlineErrorBanner: React.FC<{
 }> = ({ message, onRetry, onDismiss }) => (
   <div
     role="alert"
-    className="rounded-md border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex items-center justify-between gap-3"
+    className="rounded-md border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-3"
   >
-    <div className="flex items-center gap-2 min-w-0">
-      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-      <span className="truncate">{message}</span>
+    <div className="flex items-start gap-2 min-w-0 flex-1">
+      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+      <span className="break-words leading-snug">{message}</span>
     </div>
     <div className="flex items-center gap-2 shrink-0">
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-400/40 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 font-medium"
+          className="inline-flex items-center gap-1 min-h-[36px] sm:min-h-[28px] px-2.5 py-1 rounded border border-rose-400/40 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30 font-medium"
         >
           <RefreshCw className="w-3 h-3" />
           Retry
@@ -148,7 +150,7 @@ export const InlineErrorBanner: React.FC<{
         <button
           type="button"
           onClick={onDismiss}
-          className="text-slate-400 hover:text-white"
+          className="min-h-[36px] sm:min-h-[28px] px-2 text-ink-2 hover:text-bone"
         >
           Dismiss
         </button>
@@ -174,6 +176,12 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
   cancellable = true,
   onCancel,
 }) => {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const canDismiss = open && cancellable && Boolean(onCancel);
+  useEscapeTopmost(canDismiss, onCancel);
+  useBodyScrollLock(open);
+  useFocusTrap(open, panelRef);
+
   if (!open) return null;
 
   const hasDeterminate = Boolean(progress && progress.total > 0);
@@ -187,9 +195,13 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="operation-progress-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
     >
-      <div className="prism-ticks w-full max-w-md rounded-[10px] border border-white/15 bg-surface p-5 shadow-2xl space-y-4">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="prism-ticks w-full max-w-md rounded-[10px] border border-white/15 bg-surface p-5 shadow-2xl space-y-4 focus:outline-none"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg border border-prism/30 bg-prism/15 flex items-center justify-center shrink-0">
@@ -198,12 +210,12 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
             <div className="min-w-0">
               <h2
                 id="operation-progress-title"
-                className="text-sm font-semibold text-slate-100 truncate"
+                className="text-sm font-semibold text-bone truncate"
               >
                 {title}
               </h2>
               {subtitle && (
-                <p className="text-xs text-slate-400 mt-0.5 truncate">{subtitle}</p>
+                <p className="text-xs text-ink-2 mt-0.5 break-words">{subtitle}</p>
               )}
             </div>
           </div>
@@ -212,7 +224,7 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
               type="button"
               onClick={onCancel}
               aria-label="Cancel operation"
-              className="text-slate-400 hover:text-white p-1"
+              className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-md text-ink-3 hover:text-bone shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -220,17 +232,17 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
         </div>
 
         <div className="space-y-1.5">
-          <div className="h-2 w-full rounded-full bg-[#08090a] border border-white/10 overflow-hidden">
+          <div className="h-2 w-full rounded-full bg-canvas border border-white/10 overflow-hidden">
             {pct !== null ? (
               <div
-                className="h-full bg-prism transition-all duration-200"
+                className="h-full bg-prism transition-[width] duration-200"
                 style={{ width: `${pct}%` }}
               />
             ) : (
               <div className="h-full w-2/5 bg-prism rounded-full loading-bar-slide" />
             )}
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-ink-2">
             <span>
               {hasDeterminate && progress
                 ? `${progress.done} of ${progress.total} processed`
@@ -245,7 +257,7 @@ export const OperationProgressModal: React.FC<OperationProgressModalProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="px-3 py-1.5 rounded-md border border-white/10 bg-[#08090a] text-xs font-medium text-slate-300 hover:text-white hover:border-rose-500/50"
+              className="min-h-[44px] md:min-h-[32px] px-3.5 py-1.5 rounded-md border border-white/10 bg-canvas text-xs font-medium text-ink-2 hover:text-bone hover:border-rose-500/50"
             >
               Cancel
             </button>

@@ -633,7 +633,10 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       ...(povRes.data ?? []).map((p) => p.uploaded_by as string | null),
     ]);
     const bytes = new Uint8Array(await dlRes.data.arrayBuffer());
-    const replay = decodeCrepV1(bytes, (c) => new Uint8Array(zlib.gunzipSync(c)));
+    const replay = decodeCrepV1(
+      bytes,
+      (c) => new Uint8Array(zlib.gunzipSync(c, { maxOutputLength: 64 * 1024 * 1024 })),
+    );
     const summary = {
       ...normalizeCloudSummary(match as unknown as CloudMatchRow),
       uploadedByName: match.uploaded_by ? nameMap.get(String(match.uploaded_by)) ?? null : null,
@@ -680,8 +683,18 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })),
     };
 
-    const acceptEnc = String(request.headers["accept-encoding"] ?? "");
-    if (acceptEnc.includes("gzip")) {
+    const acceptEnc = String(request.headers["accept-encoding"] ?? "").toLowerCase();
+    const wantsGzip = acceptEnc
+      .split(",")
+      .some((part) => {
+        const [enc, ...params] = part.trim().split(";");
+        if (enc.trim() !== "gzip") return false;
+        const qParam = params.find((p) => p.trim().startsWith("q="));
+        if (!qParam) return true;
+        const qVal = Number(qParam.trim().slice(2));
+        return Number.isFinite(qVal) && qVal > 0;
+      });
+    if (wantsGzip) {
       const jsonStr = JSON.stringify(body);
       if (jsonStr.length > 65_536) {
         const gz = zlib.gzipSync(Buffer.from(jsonStr, "utf8"));
@@ -698,6 +711,8 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string } }>("/api/replays/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid replay ID" });
     const body = z
       .object({
         scrimId: z.string().uuid().nullable().optional(),
@@ -708,10 +723,19 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })
       .parse(request.body ?? {});
     const admin = getAdminSupabaseClient();
+    if (body.scrimId) {
+      const { data: scrim } = await admin
+        .from("scrims")
+        .select("id")
+        .eq("id", body.scrimId)
+        .eq("team_id", ctx.teamId)
+        .maybeSingle();
+      if (!scrim) return reply.code(400).send({ error: "Unknown scrimId for active team" });
+    }
     const { data: existing } = await admin
       .from("matches")
       .select("quality_flags, flag_override, summary_json")
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .maybeSingle();
     if (!existing) return reply.code(404).send({ error: "Replay not found" });
@@ -735,13 +759,13 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const { data, error } = await admin
       .from("matches")
       .update(patch)
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .select(
         "id, scrim_id, room_type, mode, map_id, map_name, score_team0, score_team1, focus_team, team_tag, recorded_at, created_at, crep_version, pov_count, notes, duration_ms, quality_flags, flag_override, is_flagged_effective, uploaded_by, summary_json",
       )
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update replay" });
     if (!data) return reply.code(404).send({ error: "Replay not found" });
 
     const isFlagOverrideOnly =
@@ -765,8 +789,8 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
         actorRole: ctx.role,
         action: "replay.flag_override",
         entityType: "replay",
-        entityId: request.params.id,
-        summary: `${overrideLabel}: ${nextSummary.mapName ?? request.params.id}`,
+        entityId: parsedId.data,
+        summary: `${overrideLabel}: ${nextSummary.mapName ?? parsedId.data}`,
         metadata: {
           previous: prevOverride,
           next: body.flagOverride,
@@ -782,8 +806,8 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
         actorRole: ctx.role,
         action: "replay.update",
         entityType: "replay",
-        entityId: request.params.id,
-        summary: `Updated replay metadata for ${nextSummary.mapName ?? request.params.id}`,
+        entityId: parsedId.data,
+        summary: `Updated replay metadata for ${nextSummary.mapName ?? parsedId.data}`,
         metadata: { fields: Object.keys(body) },
       });
     }
@@ -799,16 +823,34 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/replays/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid replay ID" });
     const admin = getAdminSupabaseClient();
     const { data: match } = await admin
       .from("matches")
       .select("id, crep_storage_path, map_name, mode, filename, quality_flags")
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .maybeSingle();
     if (!match) return reply.code(404).send({ error: "Replay not found" });
-    await admin.from("matches").delete().eq("id", match.id).eq("team_id", ctx.teamId);
+    const { data: povs } = await admin
+      .from("match_povs")
+      .select("raw_storage_path")
+      .eq("match_id", match.id)
+      .eq("team_id", ctx.teamId);
+    const { error: delErr } = await admin
+      .from("matches")
+      .delete()
+      .eq("id", match.id)
+      .eq("team_id", ctx.teamId);
+    if (delErr) return reply.code(500).send({ error: "Failed to delete replay" });
     await admin.storage.from("replays-crep").remove([match.crep_storage_path]).catch(() => {});
+    const rawPaths = (povs ?? [])
+      .map((p) => p.raw_storage_path)
+      .filter((p): p is string => Boolean(p));
+    if (rawPaths.length > 0) {
+      await admin.storage.from("replays-raw").remove(rawPaths).catch(() => {});
+    }
     await recordTeamAuditLog(admin, {
       teamId: ctx.teamId,
       user: ctx.user,
@@ -881,7 +923,7 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post("/api/scrims", async (request, reply) => {
-    const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
+    const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
     const body = z
       .object({
@@ -906,7 +948,7 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })
       .select("id, name, opponent, team_tag, played_at, notes, created_at")
       .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to create scrim" });
     await recordTeamAuditLog(admin, {
       teamId: ctx.teamId,
       user: ctx.user,
@@ -933,6 +975,8 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string } }>("/api/scrims/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid scrim ID" });
     const body = z
       .object({
         name: z.string().trim().min(1).max(200).optional(),
@@ -952,11 +996,11 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const { data, error } = await admin
       .from("scrims")
       .update(patch)
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .select("id, name, opponent, team_tag, played_at, notes, created_at")
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update scrim" });
     if (!data) return reply.code(404).send({ error: "Scrim not found" });
     await recordTeamAuditLog(admin, {
       teamId: ctx.teamId,
@@ -984,24 +1028,28 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/scrims/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid scrim ID" });
     const admin = getAdminSupabaseClient();
-    const { data: scRow } = await admin
+    const { data: scRow, error } = await admin
       .from("scrims")
-      .select("name")
-      .eq("id", request.params.id)
+      .delete()
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
+      .select("id, name")
       .maybeSingle();
-    await admin.from("scrims").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete scrim" });
+    if (!scRow) return reply.code(404).send({ error: "Scrim not found" });
     await recordTeamAuditLog(admin, {
       teamId: ctx.teamId,
       user: ctx.user,
       actorRole: ctx.role,
       action: "scrim.delete",
       entityType: "scrim",
-      entityId: request.params.id,
-      summary: `Deleted scrim "${scRow?.name ?? request.params.id}"`,
+      entityId: scRow.id,
+      summary: `Deleted scrim "${scRow.name}"`,
     });
-    return { deleted: true, id: request.params.id };
+    return { deleted: true, id: scRow.id };
   });
 
   fastify.get("/api/teams", async (request, reply) => {
@@ -1010,7 +1058,7 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const admin = getAdminSupabaseClient();
     const [rostersRes, tagRes, perspective] = await Promise.all([
       admin.from("team_rosters").select("*").eq("team_id", ctx.teamId).order("is_default", { ascending: false }),
-      admin.from("matches").select("team_tag").eq("team_id", ctx.teamId).not("team_tag", "is", null),
+      admin.from("matches").select("team_tag").eq("team_id", ctx.teamId).not("team_tag", "is", null).limit(5000),
       loadUserPerspective(admin, ctx.teamId, ctx.user.userId),
     ]);
     const tags = Array.from(
@@ -1027,13 +1075,29 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
     const admin = getAdminSupabaseClient();
+    const loadAllPlayers = async () => {
+      const rows: Array<{
+        player_uid: string;
+        ign: string;
+        matches: { recorded_at?: number | string } | Array<{ recorded_at?: number | string }> | null;
+      }> = [];
+      for (let from = 0; from < 50_000; from += 1000) {
+        const { data, error } = await admin
+          .from("match_players")
+          .select("player_uid, ign, matches!inner(recorded_at)")
+          .eq("team_id", ctx.teamId)
+          .eq("is_bot", false)
+          .eq("is_spectator", false)
+          .range(from, from + 999);
+        if (error) return { data: rows, error };
+        const chunk = (data ?? []) as typeof rows;
+        rows.push(...chunk);
+        if (chunk.length < 1000) break;
+      }
+      return { data: rows, error: null };
+    };
     const [pRes, aRes] = await Promise.all([
-      admin
-        .from("match_players")
-        .select("player_uid, ign, matches!inner(recorded_at)")
-        .eq("team_id", ctx.teamId)
-        .eq("is_bot", false)
-        .eq("is_spectator", false),
+      loadAllPlayers(),
       admin
         .from("player_aliases")
         .select("player_key, canonical_name, alias, notes, created_at")
@@ -1285,18 +1349,72 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
         id: z.string().uuid().optional(),
         name: z.string().trim().min(1).max(120),
         anchorPlayerId: z.string().trim().min(1).nullable().optional(),
-        memberIds: z.array(z.string().trim().min(1)).default([]),
+        memberIds: z.array(z.string().trim().min(1)).max(50).default([]),
         isDefault: z.boolean().optional().default(false),
       })
       .parse(request.body ?? {});
     const admin = getAdminSupabaseClient();
+    if (body.id) {
+      const { data: existing } = await admin
+        .from("team_rosters")
+        .select("id, team_id")
+        .eq("id", body.id)
+        .maybeSingle();
+      if (existing && existing.team_id !== ctx.teamId) {
+        return reply.code(404).send({ error: "Roster not found" });
+      }
+      if (body.isDefault) {
+        await admin.from("team_rosters").update({ is_default: false }).eq("team_id", ctx.teamId);
+      }
+      const { data, error } = existing
+        ? await admin
+            .from("team_rosters")
+            .update({
+              name: body.name,
+              anchor_player_id: body.anchorPlayerId ?? null,
+              member_ids: body.memberIds,
+              is_default: body.isDefault,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", body.id)
+            .eq("team_id", ctx.teamId)
+            .select("*")
+            .single()
+        : await admin
+            .from("team_rosters")
+            .insert({
+              id: body.id,
+              team_id: ctx.teamId,
+              name: body.name,
+              anchor_player_id: body.anchorPlayerId ?? null,
+              member_ids: body.memberIds,
+              is_default: body.isDefault,
+            })
+            .select("*")
+            .single();
+      if (error || !data) return reply.code(500).send({ error: "Failed to save roster" });
+      if (body.isDefault) {
+        await admin.from("teams").update({ default_roster_id: data.id }).eq("id", ctx.teamId);
+      }
+      await recordTeamAuditLog(admin, {
+        teamId: ctx.teamId,
+        user: ctx.user,
+        actorRole: ctx.role,
+        action: existing ? "roster.update" : "roster.create",
+        entityType: "roster",
+        entityId: data.id,
+        summary: `Saved roster "${data.name}" (${body.memberIds.length} members)`,
+        metadata: { name: data.name, memberCount: body.memberIds.length, isDefault: body.isDefault },
+      });
+      return reply.code(existing ? 200 : 201).send({ roster: formatRosterRow(data) });
+    }
     if (body.isDefault) {
       await admin.from("team_rosters").update({ is_default: false }).eq("team_id", ctx.teamId);
     }
     const { data, error } = await admin
       .from("team_rosters")
-      .upsert({
-        id: body.id ?? crypto.randomUUID(),
+      .insert({
+        id: crypto.randomUUID(),
         team_id: ctx.teamId,
         name: body.name,
         anchor_player_id: body.anchorPlayerId ?? null,
@@ -1305,7 +1423,7 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })
       .select("*")
       .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error || !data) return reply.code(500).send({ error: "Failed to save roster" });
     if (body.isDefault) {
       await admin.from("teams").update({ default_roster_id: data.id }).eq("id", ctx.teamId);
     }
@@ -1325,11 +1443,13 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string } }>("/api/rosters/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid roster ID" });
     const body = z
       .object({
         name: z.string().trim().min(1).max(120).optional(),
         anchorPlayerId: z.string().trim().min(1).nullable().optional(),
-        memberIds: z.array(z.string().trim().min(1)).optional(),
+        memberIds: z.array(z.string().trim().min(1)).max(50).optional(),
         isDefault: z.boolean().optional(),
       })
       .parse(request.body ?? {});
@@ -1346,11 +1466,11 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const { data, error } = await admin
       .from("team_rosters")
       .update(patch)
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .select("*")
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update roster" });
     if (!data) return reply.code(404).send({ error: "Roster not found" });
     if (body.isDefault) {
       await admin.from("teams").update({ default_roster_id: data.id }).eq("id", ctx.teamId);
@@ -1371,24 +1491,28 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/rosters/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"], ["captain", "coach"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid roster ID" });
     const admin = getAdminSupabaseClient();
-    const { data: rRow } = await admin
+    const { data: rRow, error } = await admin
       .from("team_rosters")
-      .select("name")
-      .eq("id", request.params.id)
+      .delete()
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
+      .select("id, name")
       .maybeSingle();
-    await admin.from("team_rosters").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete roster" });
+    if (!rRow) return reply.code(404).send({ error: "Roster not found" });
     await recordTeamAuditLog(admin, {
       teamId: ctx.teamId,
       user: ctx.user,
       actorRole: ctx.role,
       action: "roster.delete",
       entityType: "roster",
-      entityId: request.params.id,
-      summary: `Deleted roster "${rRow?.name ?? request.params.id}"`,
+      entityId: rRow.id,
+      summary: `Deleted roster "${rRow.name}"`,
     });
-    return { deleted: true, id: request.params.id };
+    return { deleted: true, id: rRow.id };
   });
 
   // --- Annotations ---
@@ -1566,9 +1690,31 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/annotations/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid annotation ID" });
     const admin = getAdminSupabaseClient();
-    await admin.from("annotations").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
-    return { deleted: true, id: request.params.id };
+    const { data: existing } = await admin
+      .from("annotations")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Annotation not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can delete this annotation" });
+    }
+    const { error } = await admin
+      .from("annotations")
+      .delete()
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete annotation" });
+    return { deleted: true, id: parsedId.data };
   });
 
   fastify.delete<{ Params: { replayId: string; annotationId: string } }>(
@@ -1576,13 +1722,31 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     async (request, reply) => {
       const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
       if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+      const parsedId = uuidSchema.safeParse(request.params.annotationId);
+      if (!parsedId.success) return reply.code(400).send({ error: "Invalid annotation ID" });
       const admin = getAdminSupabaseClient();
-      await admin
+      const { data: existing } = await admin
+        .from("annotations")
+        .select("id, created_by")
+        .eq("id", parsedId.data)
+        .eq("team_id", ctx.teamId)
+        .maybeSingle();
+      if (!existing) return reply.code(404).send({ error: "Annotation not found" });
+      if (
+        existing.created_by !== ctx.user.userId &&
+        !ctx.user.isPlatformAdmin &&
+        ctx.role !== "captain" &&
+        ctx.role !== "coach"
+      ) {
+        return reply.code(403).send({ error: "Only the author or team staff can delete this annotation" });
+      }
+      const { error } = await admin
         .from("annotations")
         .delete()
-        .eq("id", request.params.annotationId)
+        .eq("id", parsedId.data)
         .eq("team_id", ctx.teamId);
-      return { deleted: true, id: request.params.annotationId };
+      if (error) return reply.code(500).send({ error: "Failed to delete annotation" });
+      return { deleted: true, id: parsedId.data };
     },
   );
 
@@ -1616,33 +1780,69 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     const body = z
       .object({
         id: z.string().uuid().optional(),
-        mapId: z.string().min(1),
-        mode: z.string().default("hardpoint"),
+        mapId: z.string().min(1).max(64),
+        mode: z.string().min(1).max(40).default("hardpoint"),
         title: z.string().trim().min(1).max(160),
-        side: z.string().nullable().optional(),
-        tags: z.array(z.string()).default([]),
-        strokes: z.array(z.any()).default([]),
-        notes: z.string().nullable().optional(),
+        side: z.string().max(40).nullable().optional(),
+        tags: z.array(z.string().max(40)).max(20).default([]),
+        strokes: z.array(z.record(z.unknown())).max(1000).default([]),
+        notes: z.string().max(4000).nullable().optional(),
       })
       .parse(request.body);
     const admin = getAdminSupabaseClient();
-    const { data, error } = await admin
-      .from("strats")
-      .upsert({
-        id: body.id ?? crypto.randomUUID(),
-        team_id: ctx.teamId,
-        map_id: body.mapId,
-        mode: body.mode,
-        title: body.title,
-        side: body.side ?? null,
-        tags: body.tags,
-        strokes_json: body.strokes,
-        notes: body.notes ?? null,
-        created_by: ctx.user.userId,
-      })
-      .select("*")
-      .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    const payload = {
+      team_id: ctx.teamId,
+      map_id: body.mapId,
+      mode: body.mode,
+      title: body.title,
+      side: body.side ?? null,
+      tags: body.tags,
+      strokes_json: body.strokes,
+      notes: body.notes ?? null,
+      updated_at: new Date().toISOString(),
+    };
+    let data;
+    let error;
+    if (body.id) {
+      const { data: existing } = await admin
+        .from("strats")
+        .select("id, team_id, created_by")
+        .eq("id", body.id)
+        .maybeSingle();
+      if (existing) {
+        if (existing.team_id !== ctx.teamId) {
+          return reply.code(404).send({ error: "Strat not found" });
+        }
+        if (
+          existing.created_by !== ctx.user.userId &&
+          !ctx.user.isPlatformAdmin &&
+          ctx.role !== "captain" &&
+          ctx.role !== "coach"
+        ) {
+          return reply.code(403).send({ error: "Only the author or team staff can edit this strat" });
+        }
+        ({ data, error } = await admin
+          .from("strats")
+          .update(payload)
+          .eq("id", body.id)
+          .eq("team_id", ctx.teamId)
+          .select("*")
+          .single());
+      } else {
+        ({ data, error } = await admin
+          .from("strats")
+          .insert({ id: body.id, ...payload, created_by: ctx.user.userId })
+          .select("*")
+          .single());
+      }
+    } else {
+      ({ data, error } = await admin
+        .from("strats")
+        .insert({ id: crypto.randomUUID(), ...payload, created_by: ctx.user.userId })
+        .select("*")
+        .single());
+    }
+    if (error || !data) return reply.code(500).send({ error: "Failed to save strat" });
     return reply.code(201).send({
       strat: {
         id: data.id,
@@ -1661,16 +1861,34 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string } }>("/api/strats/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid strat ID" });
     const body = z
       .object({
         title: z.string().trim().min(1).max(160).optional(),
         mode: z.string().min(1).max(40).optional(),
         side: z.string().trim().max(40).nullable().optional(),
-        tags: z.array(z.string()).optional(),
-        strokes: z.array(z.any()).optional(),
+        tags: z.array(z.string().max(40)).max(20).optional(),
+        strokes: z.array(z.record(z.unknown())).max(1000).optional(),
         notes: z.string().max(4000).nullable().optional(),
       })
       .parse(request.body ?? {});
+    const admin = getAdminSupabaseClient();
+    const { data: existing } = await admin
+      .from("strats")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Strat not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can edit this strat" });
+    }
     const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (body.title !== undefined) patch.title = body.title;
     if (body.mode !== undefined) patch.mode = body.mode;
@@ -1678,15 +1896,14 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     if (body.tags !== undefined) patch.tags = body.tags;
     if (body.strokes !== undefined) patch.strokes_json = body.strokes;
     if (body.notes !== undefined) patch.notes = body.notes;
-    const admin = getAdminSupabaseClient();
     const { data, error } = await admin
       .from("strats")
       .update(patch)
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .select("*")
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update strat" });
     if (!data) return reply.code(404).send({ error: "Strat not found" });
     return {
       strat: {
@@ -1706,9 +1923,31 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/strats/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid strat ID" });
     const admin = getAdminSupabaseClient();
-    await admin.from("strats").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
-    return { deleted: true, id: request.params.id };
+    const { data: existing } = await admin
+      .from("strats")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Strat not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can delete this strat" });
+    }
+    const { error } = await admin
+      .from("strats")
+      .delete()
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete strat" });
+    return { deleted: true, id: parsedId.data };
   });
 
   fastify.get("/api/callouts", async (request, reply) => {
@@ -1737,11 +1976,11 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
     const body = z
       .object({
-        mapId: z.string().min(1),
+        mapId: z.string().min(1).max(64),
         name: z.string().trim().min(1).max(80),
         x: z.number().finite(),
         z: z.number().finite(),
-        color: z.string().nullable().optional(),
+        color: z.string().max(32).nullable().optional(),
       })
       .parse(request.body);
     const admin = getAdminSupabaseClient();
@@ -1758,7 +1997,7 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })
       .select("*")
       .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to save callout" });
     return reply.code(201).send({
       callout: {
         id: data.id,
@@ -1775,6 +2014,8 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch<{ Params: { id: string } }>("/api/callouts/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid callout ID" });
     const body = z
       .object({
         name: z.string().trim().min(1).max(80).optional(),
@@ -1783,20 +2024,35 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
         color: z.string().trim().max(32).nullable().optional(),
       })
       .parse(request.body ?? {});
+    const admin = getAdminSupabaseClient();
+    const { data: existing } = await admin
+      .from("callouts")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Callout not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can edit this callout" });
+    }
     const patch: Record<string, unknown> = {};
     if (body.name !== undefined) patch.name = body.name;
     if (body.x !== undefined) patch.x = body.x;
     if (body.z !== undefined) patch.z = body.z;
     if (body.color !== undefined) patch.color = body.color;
-    const admin = getAdminSupabaseClient();
     const { data, error } = await admin
       .from("callouts")
       .update(patch)
-      .eq("id", request.params.id)
+      .eq("id", parsedId.data)
       .eq("team_id", ctx.teamId)
       .select("*")
       .maybeSingle();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (error) return reply.code(500).send({ error: "Failed to update callout" });
     if (!data) return reply.code(404).send({ error: "Callout not found" });
     return {
       callout: {
@@ -1814,9 +2070,31 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/callouts/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid callout ID" });
     const admin = getAdminSupabaseClient();
-    await admin.from("callouts").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
-    return { deleted: true, id: request.params.id };
+    const { data: existing } = await admin
+      .from("callouts")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Callout not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can delete this callout" });
+    }
+    const { error } = await admin
+      .from("callouts")
+      .delete()
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete callout" });
+    return { deleted: true, id: parsedId.data };
   });
 
   // --- Objectives, Mental Logs & Reviews ---
@@ -2100,27 +2378,71 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       })
       .parse(request.body);
     const admin = getAdminSupabaseClient();
-    const { data, error } = await admin
-      .from("session_reviews")
-      .upsert({
-        id: body.id ?? crypto.randomUUID(),
-        team_id: ctx.teamId,
-        session_key: body.sessionKey,
-        scrim_id: body.scrimId ?? null,
-        reviewer_name: body.reviewerName,
-        focus_player_id: body.focusPlayerId ?? null,
-        stars: body.stars,
-        comms: body.comms,
-        teamwork: body.teamwork,
-        mental: body.mental,
-        aim: body.aim,
-        notes: body.notes ?? null,
-        created_by: ctx.user.userId,
-        updated_at: new Date().toISOString(),
-      })
-      .select("*")
-      .single();
-    if (error) return reply.code(500).send({ error: error.message });
+    if (body.scrimId) {
+      const { data: scrim } = await admin
+        .from("scrims")
+        .select("id")
+        .eq("id", body.scrimId)
+        .eq("team_id", ctx.teamId)
+        .maybeSingle();
+      if (!scrim) return reply.code(400).send({ error: "Unknown scrimId for active team" });
+    }
+    const payload = {
+      team_id: ctx.teamId,
+      session_key: body.sessionKey,
+      scrim_id: body.scrimId ?? null,
+      reviewer_name: body.reviewerName,
+      focus_player_id: body.focusPlayerId ?? null,
+      stars: body.stars,
+      comms: body.comms,
+      teamwork: body.teamwork,
+      mental: body.mental,
+      aim: body.aim,
+      notes: body.notes ?? null,
+      updated_at: new Date().toISOString(),
+    };
+    let data;
+    let error;
+    if (body.id) {
+      const { data: existing } = await admin
+        .from("session_reviews")
+        .select("id, team_id, created_by")
+        .eq("id", body.id)
+        .maybeSingle();
+      if (existing) {
+        if (existing.team_id !== ctx.teamId) {
+          return reply.code(404).send({ error: "Review not found" });
+        }
+        if (
+          existing.created_by !== ctx.user.userId &&
+          !ctx.user.isPlatformAdmin &&
+          ctx.role !== "captain" &&
+          ctx.role !== "coach"
+        ) {
+          return reply.code(403).send({ error: "Only the author or team staff can edit this review" });
+        }
+        ({ data, error } = await admin
+          .from("session_reviews")
+          .update(payload)
+          .eq("id", body.id)
+          .eq("team_id", ctx.teamId)
+          .select("*")
+          .single());
+      } else {
+        ({ data, error } = await admin
+          .from("session_reviews")
+          .insert({ id: body.id, ...payload, created_by: ctx.user.userId })
+          .select("*")
+          .single());
+      }
+    } else {
+      ({ data, error } = await admin
+        .from("session_reviews")
+        .insert({ id: crypto.randomUUID(), ...payload, created_by: ctx.user.userId })
+        .select("*")
+        .single());
+    }
+    if (error || !data) return reply.code(500).send({ error: "Failed to save review" });
     return reply.code(201).send({
       review: {
         id: data.id,
@@ -2143,8 +2465,30 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete<{ Params: { id: string } }>("/api/reviews/:id", async (request, reply) => {
     const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
     if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const parsedId = uuidSchema.safeParse(request.params.id);
+    if (!parsedId.success) return reply.code(400).send({ error: "Invalid review ID" });
     const admin = getAdminSupabaseClient();
-    await admin.from("session_reviews").delete().eq("id", request.params.id).eq("team_id", ctx.teamId);
-    return { deleted: true, id: request.params.id };
+    const { data: existing } = await admin
+      .from("session_reviews")
+      .select("id, created_by")
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId)
+      .maybeSingle();
+    if (!existing) return reply.code(404).send({ error: "Review not found" });
+    if (
+      existing.created_by !== ctx.user.userId &&
+      !ctx.user.isPlatformAdmin &&
+      ctx.role !== "captain" &&
+      ctx.role !== "coach"
+    ) {
+      return reply.code(403).send({ error: "Only the author or team staff can delete this review" });
+    }
+    const { error } = await admin
+      .from("session_reviews")
+      .delete()
+      .eq("id", parsedId.data)
+      .eq("team_id", ctx.teamId);
+    if (error) return reply.code(500).send({ error: "Failed to delete review" });
+    return { deleted: true, id: parsedId.data };
   });
 };

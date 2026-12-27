@@ -89,11 +89,13 @@ export class ReplayAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private settings: ReplayAudioSettings;
   private activeVoices = 0;
-  private readonly maxVoices = 10;
+  private readonly maxVoices = 12;
+  private voiceTimers = new Set<ReturnType<typeof setTimeout>>();
   private lastEventVoiceAt = new Map<string, number>();
   private lastSlidePlayerAt = new Map<string, number>();
   private lastSyncedReplayId: string | null = null;
   private lastEventCursor = 0;
+  private disposed = false;
 
   constructor(initialSettings?: ReplayAudioSettings) {
     this.settings = initialSettings ?? loadReplayAudioSettings();
@@ -124,16 +126,19 @@ export class ReplayAudioEngine {
   }
 
   public ensureContext(): AudioContext | null {
+    if (this.disposed) return null;
     const Ctor = getAudioContextConstructor();
     if (!Ctor) return null;
-    if (!this.ctx) {
+    if (!this.ctx || this.ctx.state === "closed") {
       try {
         this.ctx = new Ctor();
+        this.noiseBuffer = null;
         this.masterGain = this.ctx.createGain();
         this.masterGain.connect(this.ctx.destination);
         this.syncMasterGain();
       } catch {
         this.ctx = null;
+        this.masterGain = null;
         return null;
       }
     }
@@ -149,14 +154,31 @@ export class ReplayAudioEngine {
     this.lastSlidePlayerAt.clear();
   }
 
+  public dispose(): void {
+    this.disposed = true;
+    for (const timer of this.voiceTimers) {
+      clearTimeout(timer);
+    }
+    this.voiceTimers.clear();
+    this.activeVoices = 0;
+    this.reset();
+    this.noiseBuffer = null;
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.masterGain = null;
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close().catch(() => {});
+    }
+  }
+
   private syncMasterGain(): void {
-    if (!this.ctx || !this.masterGain) return;
+    if (!this.ctx || !this.masterGain || this.ctx.state === "closed") return;
     const target = this.settings.muted ? 0 : Math.min(1, Math.max(0, this.settings.volume));
     this.masterGain.gain.setValueAtTime(target, this.ctx.currentTime);
   }
 
   private canSpawnVoice(key: string, minIntervalMs: number): boolean {
-    if (this.settings.muted || this.settings.volume <= 0.005) return false;
+    if (this.disposed || this.settings.muted || this.settings.volume <= 0.005) return false;
     if (this.activeVoices >= this.maxVoices) return false;
     const now = performance.now();
     const prev = this.lastEventVoiceAt.get(key) ?? 0;
@@ -166,7 +188,9 @@ export class ReplayAudioEngine {
   }
 
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer | null {
-    if (this.noiseBuffer) return this.noiseBuffer;
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
     try {
       const length = Math.floor(ctx.sampleRate * 0.45);
       const buf = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -183,9 +207,24 @@ export class ReplayAudioEngine {
 
   private trackVoice(durationSec: number): void {
     this.activeVoices += 1;
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      this.voiceTimers.delete(timer);
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     }, Math.max(20, Math.round(durationSec * 1000) + 15));
+    this.voiceTimers.add(timer);
+  }
+
+  private scheduleDisconnect(nodes: AudioNode[], source?: AudioScheduledSourceNode): void {
+    if (!source) return;
+    source.onended = () => {
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          // Ignore disconnect on already-closed graph
+        }
+      }
+    };
   }
 
   public playGunshot(weaponId?: number, gainScale = 1): void {
@@ -199,26 +238,26 @@ export class ReplayAudioEngine {
     const g = Math.min(1, Math.max(0.05, gainScale));
 
     if (cls === "melee") {
-      // Short air swipe + steel transient
-      this.playFilteredNoise(ctx, 1400, "bandpass", 0.08, 0.24 * g, 2.5);
+      this.playFilteredNoise(ctx, 1400, "bandpass", 0.08, 0.24 * g, 2.5, true);
       return;
     }
 
     const dur = cls === "sniper" ? 0.22 : cls === "shotgun" ? 0.16 : cls === "smg" ? 0.065 : 0.095;
-    const freq = cls === "sniper" ? 180 : cls === "shotgun" ? 260 : cls === "smg" ? 720 : 460;
-    const q = cls === "sniper" ? 0.9 : 1.4;
-    this.playFilteredNoise(ctx, freq, "lowpass", dur, (cls === "sniper" ? 0.42 : 0.26) * g, q);
+    const freq = cls === "sniper" ? 1150 : cls === "shotgun" ? 260 : cls === "smg" ? 720 : 460;
+    const q = cls === "sniper" ? 0.85 : 1.4;
+    // Track composite gunshot (noise + sub oscillator) as a SINGLE voice slot
+    this.playFilteredNoise(ctx, freq, cls === "sniper" ? "bandpass" : "lowpass", dur, (cls === "sniper" ? 0.36 : 0.26) * g, q, false);
 
-    // Subtle sub punch
     const osc = ctx.createOscillator();
     const env = ctx.createGain();
     osc.type = "triangle";
-    osc.frequency.setValueAtTime(cls === "sniper" ? 140 : 195, now);
+    osc.frequency.setValueAtTime(cls === "sniper" ? 155 : 195, now);
     osc.frequency.exponentialRampToValueAtTime(48, now + Math.min(0.09, dur));
     env.gain.setValueAtTime(0.22 * g, now);
     env.gain.exponentialRampToValueAtTime(0.001, now + Math.min(0.11, dur));
     osc.connect(env);
     env.connect(this.masterGain);
+    this.scheduleDisconnect([osc, env], osc);
     osc.start(now);
     osc.stop(now + dur);
     this.trackVoice(dur);
@@ -240,6 +279,7 @@ export class ReplayAudioEngine {
     env.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
     osc.connect(env);
     env.connect(this.masterGain);
+    this.scheduleDisconnect([osc, env], osc);
     osc.start(now);
     osc.stop(now + 0.1);
     this.trackVoice(0.1);
@@ -261,6 +301,7 @@ export class ReplayAudioEngine {
     env.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(env);
     env.connect(this.masterGain);
+    this.scheduleDisconnect([osc, env], osc);
     osc.start(now);
     osc.stop(now + 0.06);
     this.trackVoice(0.06);
@@ -275,7 +316,20 @@ export class ReplayAudioEngine {
     this.lastSlidePlayerAt.set(playerId, nowMs);
     const ctx = this.ensureContext();
     if (!ctx || !this.masterGain) return;
-    this.playFilteredNoise(ctx, 900, "bandpass", 0.11, 0.08, 1.8);
+    this.playFilteredNoise(ctx, 900, "bandpass", 0.11, 0.08, 1.8, true);
+  }
+
+  public playUtilityThrow(name: string): void {
+    if (!this.settings.categories.utility) return;
+    const lower = name.toLowerCase();
+    if (lower.includes("trophy")) {
+      this.playUtilityEffect(name);
+      return;
+    }
+    if (!this.canSpawnVoice("throw", 140)) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    this.playFilteredNoise(ctx, 1300, "bandpass", 0.075, 0.11, 2.0, true);
   }
 
   public playUtilityEffect(name: string): void {
@@ -295,6 +349,7 @@ export class ReplayAudioEngine {
       env.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       osc.connect(env);
       env.connect(this.masterGain);
+      this.scheduleDisconnect([osc, env], osc);
       osc.start(now);
       osc.stop(now + 0.1);
       this.trackVoice(0.1);
@@ -302,12 +357,12 @@ export class ReplayAudioEngine {
       if (!this.canSpawnVoice("smoke", 220)) return;
       const ctx = this.ensureContext();
       if (!ctx || !this.masterGain) return;
-      this.playFilteredNoise(ctx, 2200, "highpass", 0.28, 0.11, 0.8);
+      this.playFilteredNoise(ctx, 2200, "highpass", 0.28, 0.11, 0.8, true);
     } else {
       if (!this.canSpawnVoice("nade", 150)) return;
       const ctx = this.ensureContext();
       if (!ctx || !this.masterGain) return;
-      this.playFilteredNoise(ctx, 190, "lowpass", 0.25, 0.28, 0.9);
+      this.playFilteredNoise(ctx, 190, "lowpass", 0.25, 0.28, 0.9, true);
     }
   }
 
@@ -331,6 +386,7 @@ export class ReplayAudioEngine {
     env.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
     osc.connect(env);
     env.connect(this.masterGain);
+    this.scheduleDisconnect([osc, env], osc);
     osc.start(now);
     osc.stop(now + 0.23);
     this.trackVoice(0.23);
@@ -343,6 +399,7 @@ export class ReplayAudioEngine {
     durSec: number,
     gainPeak: number,
     q: number,
+    countVoice: boolean,
   ): void {
     if (!this.masterGain) return;
     const buf = this.getNoiseBuffer(ctx);
@@ -363,9 +420,12 @@ export class ReplayAudioEngine {
     src.connect(filter);
     filter.connect(env);
     env.connect(this.masterGain);
+    this.scheduleDisconnect([src, filter, env], src);
     src.start(now);
     src.stop(now + durSec);
-    this.trackVoice(durSec);
+    if (countVoice) {
+      this.trackVoice(durSec);
+    }
   }
 
   /**
@@ -379,15 +439,19 @@ export class ReplayAudioEngine {
     replay: MatchReplayV1,
     activeSlides?: Array<{ playerId: string }>,
   ): void {
-    const replayId = replay.meta.matchSessionId || `${replay.meta.mapId}-${replay.meta.durationMs}`;
+    if (this.disposed) return;
+    const replayId =
+      replay.meta.replayHash ||
+      replay.meta.matchSessionId ||
+      `${replay.meta.mapId}-${replay.meta.mode}-${replay.meta.durationMs}-${replay.events.length}`;
     if (replayId !== this.lastSyncedReplayId) {
       this.lastSyncedReplayId = replayId;
       this.reset();
     }
 
     const delta = nextMs - prevMs;
-    if (delta <= 0 || delta > 600) {
-      // Backward scrub or jump: realign cursor silently
+    const maxForwardDelta = Math.max(600, speed * 180);
+    if (delta <= 0 || delta > maxForwardDelta) {
       this.lastEventCursor = findFirstEventIndexAfter(replay.events, nextMs);
       return;
     }
@@ -396,7 +460,6 @@ export class ReplayAudioEngine {
       return;
     }
 
-    // Gunfire softening at 1.5x-2x and muting above 2x to prevent ear fatigue on fast-forward
     const allowGunfire = speed <= 2.05;
     const gunfireGain = speed > 1.35 ? 0.52 : 1.0;
 
@@ -414,9 +477,11 @@ export class ReplayAudioEngine {
       idx = findFirstEventIndexAfter(events, prevMs);
     }
 
-    while (idx < events.length && events[idx].tMs <= nextMs) {
+    let processed = 0;
+    while (idx < events.length && events[idx].tMs <= nextMs && processed < 16) {
       const ev = events[idx++];
       if (ev.tMs <= prevMs) continue;
+      processed++;
 
       if (ev.type === "damage") {
         const hs = Boolean(ev.data && (ev.data as Record<string, unknown>).headshot);
@@ -431,7 +496,10 @@ export class ReplayAudioEngine {
           this.playGunshot(ev.weaponId, gunfireGain);
         }
         this.playKillTick(allowGunfire ? gunfireGain : 0.75);
-      } else if (ev.type === "utility_use" || ev.type === "utility_detonate") {
+      } else if (ev.type === "utility_use") {
+        const uName = ev.weaponId ? lookupWeapon(ev.weaponId).name : "grenade";
+        this.playUtilityThrow(uName);
+      } else if (ev.type === "utility_detonate") {
         const uName = ev.weaponId ? lookupWeapon(ev.weaponId).name : "grenade";
         this.playUtilityEffect(uName);
       } else if (ev.type === "hill_change") {
@@ -441,7 +509,12 @@ export class ReplayAudioEngine {
       }
     }
 
-    this.lastEventCursor = idx;
+    // If capped during a huge burst, fast-forward cursor to avoid replaying stale cues next frame
+    if (processed >= 16) {
+      this.lastEventCursor = findFirstEventIndexAfter(events, nextMs);
+    } else {
+      this.lastEventCursor = idx;
+    }
   }
 }
 

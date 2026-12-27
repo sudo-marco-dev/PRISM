@@ -552,7 +552,11 @@ export function analyzeCoaching(
       const vals = track.map((x) => x[1]);
       const med = median(vals);
       if (med !== null) medianPingByPlayer.set(p.id, Math.round(med));
-      maxPingByPlayer.set(p.id, Math.max(...vals));
+      let maxVal = -Infinity;
+      for (const v of vals) {
+        if (v > maxVal) maxVal = v;
+      }
+      if (Number.isFinite(maxVal)) maxPingByPlayer.set(p.id, maxVal);
     } else if (p.profile?.minPingMs !== undefined) {
       medianPingByPlayer.set(p.id, p.profile.minPingMs);
     }

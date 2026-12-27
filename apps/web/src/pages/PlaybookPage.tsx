@@ -15,6 +15,7 @@ import {
   Save,
   Trash2,
   Undo2,
+  X,
 } from "lucide-react";
 import {
   InlineErrorBanner,
@@ -42,8 +43,38 @@ import { loadMapImageWithFallback } from "../lib/mapAssets";
 import { isCoarsePointer } from "../lib/pwa";
 import { PrismSelect } from "../components/PrismSelect";
 import { usePrismDialog } from "../components/PrismDialog";
+import { ModalDetent } from "../components/MotionPrimitives";
 
 const COLORS = ["#d4ff3b", "#ef4444", "#eab308", "#38bdf8"] as const;
+
+type PlaybookMode = "hardpoint" | "snd" | "control" | "general";
+
+interface StratDraftBaseline {
+  title: string;
+  mode: PlaybookMode;
+  side: string;
+  tagsText: string;
+  notes: string;
+  strokesJson: string;
+}
+
+function distToSegmentSq(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return (px - ax) ** 2 + (py - ay) ** 2;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const projX = ax + t * dx;
+  const projY = ay + t * dy;
+  return (px - projX) ** 2 + (py - projY) ** 2;
+}
 
 export const PlaybookPage: React.FC = () => {
   const { confirm } = usePrismDialog();
@@ -52,7 +83,7 @@ export const PlaybookPage: React.FC = () => {
   const [selectedMapId, setSelectedMapId] = useState<string>(
     String(staticMaps[0]?.mapId ?? "268500997"),
   );
-  const [modeFilter, setModeFilter] = useState<"hardpoint" | "snd" | "control" | "general">("snd");
+  const [modeFilter, setModeFilter] = useState<PlaybookMode>("snd");
 
   const [strats, setStrats] = useState<StratRecord[]>([]);
   const [callouts, setCallouts] = useState<CalloutRecord[]>([]);
@@ -65,6 +96,14 @@ export const PlaybookPage: React.FC = () => {
   const [strokes, setStrokes] = useState<AnnotationGeometry[]>([]);
   const [undoStack, setUndoStack] = useState<AnnotationGeometry[][]>([]);
   const [redoStack, setRedoStack] = useState<AnnotationGeometry[][]>([]);
+  const [baselineDraft, setBaselineDraft] = useState<StratDraftBaseline>({
+    title: "New Tactical Play",
+    mode: "snd",
+    side: "ATK",
+    tagsText: "default, execute",
+    notes: "",
+    strokesJson: "[]",
+  });
 
   const [tool, setTool] = useState<"arrow" | "stroke" | "eraser" | "callout">("arrow");
   const [drawColor, setDrawColor] = useState<string>(COLORS[0]);
@@ -77,15 +116,28 @@ export const PlaybookPage: React.FC = () => {
   const [editingStrat, setEditingStrat] = useState<StratRecord | null>(null);
   const [stratEditDraft, setStratEditDraft] = useState({
     title: "",
-    mode: "snd" as "hardpoint" | "snd" | "control" | "general",
+    mode: "snd" as PlaybookMode,
     side: "",
     notes: "",
   });
   const [editingCallout, setEditingCallout] = useState<CalloutRecord | null>(null);
   const [calloutEditDraft, setCalloutEditDraft] = useState({ name: "", color: "#d4ff3b" });
   const [savingEdit, setSavingEdit] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const mapDataAbortRef = useRef<AbortController | null>(null);
+
+  const strokesJson = useMemo(() => JSON.stringify(strokes), [strokes]);
+  const isDirty = useMemo(
+    () =>
+      title !== baselineDraft.title ||
+      modeFilter !== baselineDraft.mode ||
+      side !== baselineDraft.side ||
+      tagsText !== baselineDraft.tagsText ||
+      notes !== baselineDraft.notes ||
+      strokesJson !== baselineDraft.strokesJson,
+    [title, modeFilter, side, tagsText, notes, strokesJson, baselineDraft],
+  );
 
   useGlobalLoadingIndicator("playbook-fetch", loadingMaps || loadingMapData);
 
@@ -99,6 +151,7 @@ export const PlaybookPage: React.FC = () => {
   });
   const [draftPts, setDraftPts] = useState<Array<{ x: number; y: number }>>([]);
   const drawingRef = useRef<"none" | "draw" | "erase" | "pan">("none");
+  const eraserSnapshotTakenRef = useRef(false);
   const panStartRef = useRef<{ x: number; y: number; basePanX: number; basePanY: number }>({
     x: 0,
     y: 0,
@@ -122,8 +175,10 @@ export const PlaybookPage: React.FC = () => {
   const commitStrokes = useCallback((updater: (prev: AnnotationGeometry[]) => AnnotationGeometry[]) => {
     const prev = strokesRef.current;
     const next = updater(prev);
+    if (next === prev) return;
     setUndoStack((u) => [...u.slice(-39), prev]);
     setRedoStack([]);
+    strokesRef.current = next;
     setStrokes(next);
   }, []);
 
@@ -206,6 +261,17 @@ export const PlaybookPage: React.FC = () => {
     return () => mapDataAbortRef.current?.abort();
   }, [loadMapData]);
 
+  const mapSelectOptions = useMemo(() => {
+    const byId = new Map<number, { mapId: number; displayName: string }>();
+    for (const m of staticMaps) {
+      byId.set(m.mapId, { mapId: m.mapId, displayName: m.displayName });
+    }
+    for (const m of maps) {
+      byId.set(m.mapId, { mapId: m.mapId, displayName: m.displayName });
+    }
+    return [...byId.values()];
+  }, [staticMaps, maps]);
+
   const activeMap = useMemo(() => {
     const idNum = Number(selectedMapId);
     return maps.find((m) => m.mapId === idNum) ?? staticMaps.find((m) => m.mapId === idNum);
@@ -214,6 +280,13 @@ export const PlaybookPage: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     let blobUrl: string | null = null;
+    let blobRevoked = false;
+    const revokeBlob = () => {
+      if (blobUrl && !blobRevoked) {
+        blobRevoked = true;
+        URL.revokeObjectURL(blobUrl);
+      }
+    };
     const cat = activeMap as CatalogMapEntry | undefined;
 
     if (cat?.calibration?.mode === "local_image" && cat.userImageUrl) {
@@ -257,18 +330,19 @@ export const PlaybookPage: React.FC = () => {
     blobUrl = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
+      revokeBlob();
       if (cancelled) return;
       setBgImg(img);
       setBgDims({ w: activeMap?.width || img.naturalWidth || 1000, h: activeMap?.height || img.naturalHeight || 1000 });
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
     img.onerror = () => {
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      revokeBlob();
       if (!cancelled) setBgImg(null);
     };
     img.src = blobUrl;
     return () => {
       cancelled = true;
+      revokeBlob();
     };
   }, [activeMap, selectedMapId]);
 
@@ -360,11 +434,13 @@ export const PlaybookPage: React.FC = () => {
       ctx.fillText(co.name, p.cx, p.cy - 11);
     }
 
-    // Saved/Active strokes
+    // Saved/Active strokes (all AnnotationGeometry variants)
     for (const g of strokes) {
-      ctx.strokeStyle = ("color" in g && g.color ? g.color : null) ?? "#d4ff3b";
+      const strokeColor = ("color" in g && g.color ? g.color : null) ?? "#d4ff3b";
+      ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 2.5;
       ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       if ((g.type === "arrow" || g.type === "line") && g.from && g.to) {
         const f = toCanvas(g.from.x, g.from.z);
         const t = toCanvas(g.to.x, g.to.z);
@@ -372,21 +448,58 @@ export const PlaybookPage: React.FC = () => {
         ctx.moveTo(f.cx, f.cy);
         ctx.lineTo(t.cx, t.cy);
         ctx.stroke();
-        const ang = Math.atan2(t.cy - f.cy, t.cx - f.cx);
-        ctx.beginPath();
-        ctx.moveTo(t.cx, t.cy);
-        ctx.lineTo(t.cx - 10 * Math.cos(ang - Math.PI / 6), t.cy - 10 * Math.sin(ang - Math.PI / 6));
-        ctx.moveTo(t.cx, t.cy);
-        ctx.lineTo(t.cx - 10 * Math.cos(ang + Math.PI / 6), t.cy - 10 * Math.sin(ang + Math.PI / 6));
-        ctx.stroke();
-      } else if ((g.type === "stroke" || g.type === "polyline") && g.points && g.points.length > 0) {
+        if (g.type === "arrow") {
+          const ang = Math.atan2(t.cy - f.cy, t.cx - f.cx);
+          ctx.beginPath();
+          ctx.moveTo(t.cx, t.cy);
+          ctx.lineTo(t.cx - 10 * Math.cos(ang - Math.PI / 6), t.cy - 10 * Math.sin(ang - Math.PI / 6));
+          ctx.moveTo(t.cx, t.cy);
+          ctx.lineTo(t.cx - 10 * Math.cos(ang + Math.PI / 6), t.cy - 10 * Math.sin(ang + Math.PI / 6));
+          ctx.stroke();
+        }
+      } else if ((g.type === "stroke" || g.type === "polyline" || g.type === "polygon") && g.points && g.points.length > 0) {
         ctx.beginPath();
         g.points.forEach((pt, idx) => {
           const c = toCanvas(pt.x, pt.z);
           if (idx === 0) ctx.moveTo(c.cx, c.cy);
           else ctx.lineTo(c.cx, c.cy);
         });
+        if (g.type === "polygon" && g.points.length >= 3) {
+          ctx.closePath();
+          ctx.save();
+          ctx.globalAlpha = 0.16;
+          ctx.fillStyle = strokeColor;
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.stroke();
+      } else if (g.type === "circle" && g.center) {
+        const c = toCanvas(g.center.x, g.center.z);
+        const edge = toCanvas(g.center.x + g.radiusM, g.center.z);
+        const rPx = Math.max(4, Math.hypot(edge.cx - c.cx, edge.cy - c.cy));
+        ctx.beginPath();
+        ctx.arc(c.cx, c.cy, rPx, 0, Math.PI * 2);
+        ctx.save();
+        ctx.globalAlpha = 0.14;
+        ctx.fillStyle = strokeColor;
+        ctx.fill();
+        ctx.restore();
+        ctx.stroke();
+      } else if (g.type === "pin" && g.point) {
+        const p = toCanvas(g.point.x, g.point.z);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.cx, p.cy, 7, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(8, 9, 10, 0.85)";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = strokeColor;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.cx, p.cy, 3, 0, Math.PI * 2);
+        ctx.fillStyle = strokeColor;
+        ctx.fill();
+        ctx.restore();
       }
     }
 
@@ -459,22 +572,57 @@ export const PlaybookPage: React.FC = () => {
         const p = applyAffine(matrix, wx, wz);
         return { x: p.x * scale + ox, y: p.y * scale + oy };
       };
-      const thresholdSq = 18 * 18;
-      commitStrokes((prev) =>
-        prev.filter((g) => {
-          const pts: Array<{ x: number; y: number }> = [];
-          if ((g.type === "arrow" || g.type === "line") && g.from && g.to) {
-            const f = toC(g.from.x, g.from.z);
-            const t = toC(g.to.x, g.to.z);
-            pts.push(f, t, { x: (f.x + t.x) / 2, y: (f.y + t.y) / 2 });
-          } else if ((g.type === "stroke" || g.type === "polyline" || g.type === "polygon") && g.points) {
-            for (const pt of g.points) pts.push(toC(pt.x, pt.z));
+      const threshold = 18;
+      const thresholdSq = threshold * threshold;
+      const prev = strokesRef.current;
+      const next = prev.filter((g) => {
+        if ((g.type === "arrow" || g.type === "line") && g.from && g.to) {
+          const f = toC(g.from.x, g.from.z);
+          const t = toC(g.to.x, g.to.z);
+          return distToSegmentSq(cx, cy, f.x, f.y, t.x, t.y) > thresholdSq;
+        }
+        if ((g.type === "stroke" || g.type === "polyline" || g.type === "polygon") && g.points && g.points.length > 0) {
+          const pts = g.points.map((pt) => toC(pt.x, pt.z));
+          if (pts.length === 1) {
+            return (pts[0].x - cx) ** 2 + (pts[0].y - cy) ** 2 > thresholdSq;
           }
-          return !pts.some((p) => (p.x - cx) ** 2 + (p.y - cy) ** 2 <= thresholdSq);
-        }),
-      );
+          for (let i = 0; i < pts.length - 1; i++) {
+            if (distToSegmentSq(cx, cy, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= thresholdSq) {
+              return false;
+            }
+          }
+          if (g.type === "polygon" && pts.length >= 3) {
+            const last = pts[pts.length - 1];
+            if (distToSegmentSq(cx, cy, last.x, last.y, pts[0].x, pts[0].y) <= thresholdSq) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (g.type === "circle" && g.center) {
+          const c = toC(g.center.x, g.center.z);
+          const edge = toC(g.center.x + g.radiusM, g.center.z);
+          const rPx = Math.max(4, Math.hypot(edge.x - c.x, edge.y - c.y));
+          const dist = Math.hypot(cx - c.x, cy - c.y);
+          return dist > threshold && Math.abs(dist - rPx) > threshold;
+        }
+        if (g.type === "pin" && g.point) {
+          const p = toC(g.point.x, g.point.z);
+          return (p.x - cx) ** 2 + (p.y - cy) ** 2 > thresholdSq;
+        }
+        return true;
+      });
+
+      if (next.length === prev.length) return;
+      if (!eraserSnapshotTakenRef.current) {
+        setUndoStack((u) => [...u.slice(-39), prev]);
+        setRedoStack([]);
+        eraserSnapshotTakenRef.current = true;
+      }
+      strokesRef.current = next;
+      setStrokes(next);
     },
-    [commitStrokes, getTransform, matrix],
+    [getTransform, matrix],
   );
 
   const handlePointerDown = async (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -522,6 +670,7 @@ export const PlaybookPage: React.FC = () => {
     e.currentTarget.setPointerCapture?.(e.pointerId);
     if (tool === "eraser") {
       drawingRef.current = "erase";
+      eraserSnapshotTakenRef.current = false;
       eraseStrokeNear(pt.x, pt.y);
       return;
     }
@@ -534,23 +683,52 @@ export const PlaybookPage: React.FC = () => {
       activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
     if (pinchRef.current && activePointersRef.current.size >= 2) {
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const cw = canvas?.width || 760;
+      const ch = canvas?.height || 580;
+      const scaleX = canvas && rect && rect.width > 0 ? cw / rect.width : 1;
+      const scaleY = canvas && rect && rect.height > 0 ? ch / rect.height : 1;
       const pts = [...activePointersRef.current.values()];
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const midX = (pts[0].x + pts[1].x) / 2;
       const midY = (pts[0].y + pts[1].y) / 2;
       const p = pinchRef.current;
       const nextZoom = Math.min(5, Math.max(1, +(p.baseZoom * (dist / p.baseDist)).toFixed(2)));
-      setCamera({
-        zoom: nextZoom,
-        panX: nextZoom <= 1 ? 0 : p.basePanX + (midX - p.baseMidX),
-        panY: nextZoom <= 1 ? 0 : p.basePanY + (midY - p.baseMidY),
-      });
+      if (nextZoom <= 1) {
+        setCamera({ zoom: 1, panX: 0, panY: 0 });
+      } else if (rect) {
+        const baseScale = Math.min(cw / Math.max(1, bgDims.w), ch / Math.max(1, bgDims.h));
+        const baseOx = (cw - bgDims.w * baseScale) / 2;
+        const baseOy = (ch - bgDims.h * baseScale) / 2;
+        const baseMidCx = (p.baseMidX - rect.left) * scaleX;
+        const baseMidCy = (p.baseMidY - rect.top) * scaleY;
+        const currMidCx = (midX - rect.left) * scaleX;
+        const currMidCy = (midY - rect.top) * scaleY;
+        const mapX = (baseMidCx - (baseOx + p.basePanX)) / (baseScale * p.baseZoom);
+        const mapY = (baseMidCy - (baseOy + p.basePanY)) / (baseScale * p.baseZoom);
+        setCamera({
+          zoom: nextZoom,
+          panX: currMidCx - baseOx - mapX * baseScale * nextZoom,
+          panY: currMidCy - baseOy - mapY * baseScale * nextZoom,
+        });
+      } else {
+        setCamera({
+          zoom: nextZoom,
+          panX: p.basePanX + (midX - p.baseMidX) * scaleX,
+          panY: p.basePanY + (midY - p.baseMidY) * scaleY,
+        });
+      }
       return;
     }
     if (drawingRef.current === "none") return;
     if (drawingRef.current === "pan") {
-      const dx = e.clientX - panStartRef.current.x;
-      const dy = e.clientY - panStartRef.current.y;
+      const canvas = canvasRef.current;
+      const rect = canvas?.getBoundingClientRect();
+      const scaleX = canvas && rect && rect.width > 0 ? canvas.width / rect.width : 1;
+      const scaleY = canvas && rect && rect.height > 0 ? canvas.height / rect.height : 1;
+      const dx = (e.clientX - panStartRef.current.x) * scaleX;
+      const dy = (e.clientY - panStartRef.current.y) * scaleY;
       setCamera((prev) => ({
         ...prev,
         panX: panStartRef.current.basePanX + dx,
@@ -574,11 +752,13 @@ export const PlaybookPage: React.FC = () => {
     if (pinchRef.current && activePointersRef.current.size < 2) {
       pinchRef.current = null;
       drawingRef.current = "none";
+      eraserSnapshotTakenRef.current = false;
       setDraftPts([]);
       return;
     }
     if (drawingRef.current !== "draw") {
       drawingRef.current = "none";
+      eraserSnapshotTakenRef.current = false;
       return;
     }
     drawingRef.current = "none";
@@ -597,11 +777,69 @@ export const PlaybookPage: React.FC = () => {
     setDraftPts([]);
   };
 
+  const resetStratDraft = useCallback((nextMode?: PlaybookMode) => {
+    const resolvedMode = nextMode ?? modeFilter;
+    setActiveStratId(undefined);
+    setTitle("New Tactical Play");
+    setSide("");
+    setTagsText("");
+    setNotes("");
+    setStrokes([]);
+    strokesRef.current = [];
+    setUndoStack([]);
+    setRedoStack([]);
+    setDraftPts([]);
+    setBaselineDraft({
+      title: "New Tactical Play",
+      mode: resolvedMode,
+      side: "",
+      tagsText: "",
+      notes: "",
+      strokesJson: "[]",
+    });
+  }, [modeFilter]);
+
+  const handleMapChange = async (nextMapId: string) => {
+    if (nextMapId === selectedMapId) return;
+    if (isDirty) {
+      const ok = await confirm({
+        title: "Discard unsaved strat changes?",
+        message: "You have unsaved changes on this map. Switch maps and discard them?",
+        confirmLabel: "Switch map",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    resetStratDraft();
+    setStrats([]);
+    setCallouts([]);
+    setHasLoadedMapData(false);
+    setLoadError(null);
+    setCamera({ zoom: 1, panX: 0, panY: 0 });
+    setSelectedMapId(nextMapId);
+  };
+
+  const handleNewStrat = async () => {
+    if (isDirty) {
+      const ok = await confirm({
+        title: "Start a new strat?",
+        message: "You have unsaved playbook changes. Discard them and start fresh?",
+        confirmLabel: "Discard & New",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    resetStratDraft();
+  };
+
   const handleSaveStrat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
     setSavingStrat(true);
     try {
+      const trimmedTitle = title.trim();
+      const trimmedSide = side.trim();
+      const trimmedNotes = notes.trim();
       const tags = tagsText
         .split(",")
         .map((s) => s.trim())
@@ -610,13 +848,24 @@ export const PlaybookPage: React.FC = () => {
         id: activeStratId,
         mapId: selectedMapId,
         mode: modeFilter,
-        title: title.trim(),
-        side: side.trim() || null,
+        title: trimmedTitle,
+        side: trimmedSide || null,
         tags,
         strokes,
-        notes: notes.trim() || null,
+        notes: trimmedNotes || null,
       });
       setActiveStratId(res.strat.id);
+      setTitle(trimmedTitle);
+      setSide(trimmedSide);
+      setNotes(trimmedNotes);
+      setBaselineDraft({
+        title: trimmedTitle,
+        mode: modeFilter,
+        side: trimmedSide,
+        tagsText,
+        notes: trimmedNotes,
+        strokesJson: JSON.stringify(strokes),
+      });
       setBanner(`Saved strat "${res.strat.title}".`);
       await loadMapData();
     } catch (err) {
@@ -626,14 +875,40 @@ export const PlaybookPage: React.FC = () => {
     }
   };
 
-  const loadStrat = (s: StratRecord) => {
+  const loadStrat = async (s: StratRecord) => {
+    if (isDirty && s.id !== activeStratId) {
+      const ok = await confirm({
+        title: "Discard unsaved strat changes?",
+        message: `Load "${s.title}" and discard your unsaved edits?`,
+        confirmLabel: "Load strat",
+        tone: "danger",
+      });
+      if (!ok) return;
+    }
+    const loadedMode = ((s.mode as PlaybookMode) || "snd");
+    const loadedSide = s.side ?? "";
+    const loadedTags = (s.tags ?? []).join(", ");
+    const loadedNotes = s.notes ?? "";
+    const loadedStrokes = s.strokes ?? [];
     setActiveStratId(s.id);
     setTitle(s.title);
-    setModeFilter((s.mode as typeof modeFilter) || "snd");
-    setSide(s.side ?? "");
-    setTagsText(s.tags.join(", "));
-    setNotes(s.notes ?? "");
-    setStrokes(s.strokes);
+    setModeFilter(loadedMode);
+    setSide(loadedSide);
+    setTagsText(loadedTags);
+    setNotes(loadedNotes);
+    setStrokes(loadedStrokes);
+    strokesRef.current = loadedStrokes;
+    setUndoStack([]);
+    setRedoStack([]);
+    setDraftPts([]);
+    setBaselineDraft({
+      title: s.title,
+      mode: loadedMode,
+      side: loadedSide,
+      tagsText: loadedTags,
+      notes: loadedNotes,
+      strokesJson: JSON.stringify(loadedStrokes),
+    });
   };
 
   return (
@@ -655,12 +930,11 @@ export const PlaybookPage: React.FC = () => {
             aria-label="Playbook map"
             value={selectedMapId}
             onChange={(e) => {
-              setSelectedMapId(e.target.value);
-              setCamera({ zoom: 1, panX: 0, panY: 0 });
+              void handleMapChange(e.target.value);
             }}
-            className="rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            className="min-h-[44px] md:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
           >
-            {staticMaps.map((m) => (
+            {mapSelectOptions.map((m) => (
               <option key={m.mapId} value={String(m.mapId)}>
                 {m.displayName}
               </option>
@@ -670,14 +944,9 @@ export const PlaybookPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              setActiveStratId(undefined);
-              setTitle("New Tactical Play");
-              setUndoStack([]);
-              setRedoStack([]);
-              setStrokes([]);
-              setNotes("");
+              void handleNewStrat();
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-white/[0.08] bg-[#171a1f] text-slate-200 hover:border-prism/60"
+            className="inline-flex items-center gap-1 min-h-[44px] md:min-h-0 px-2.5 py-1.5 rounded border border-white/[0.08] bg-[#171a1f] text-slate-200 hover:border-prism/60"
           >
             <Plus className="w-3.5 h-3.5 text-prism" />
             New Strat
@@ -686,9 +955,13 @@ export const PlaybookPage: React.FC = () => {
       </div>
 
       {banner && (
-        <div className="rounded border border-prism/40 bg-prism/10 px-3 py-2 text-xs text-prism-hi flex justify-between">
+        <div className="rounded border border-prism/40 bg-prism/10 px-3 py-2 text-xs text-prism-hi flex items-center justify-between gap-2">
           <span>{banner}</span>
-          <button type="button" onClick={() => setBanner(null)} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="min-h-[44px] md:min-h-0 px-2 text-slate-400 hover:text-white"
+          >
             Dismiss
           </button>
         </div>
@@ -701,7 +974,7 @@ export const PlaybookPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTool("arrow")}
-                className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded border ${
+                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
                   tool === "arrow" ? "bg-prism/20 border-prism/60 text-prism-soft" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
@@ -711,7 +984,7 @@ export const PlaybookPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTool("stroke")}
-                className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded border ${
+                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
                   tool === "stroke" ? "bg-prism/20 border-prism/60 text-prism-soft" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
@@ -722,7 +995,7 @@ export const PlaybookPage: React.FC = () => {
                 type="button"
                 aria-label="Eraser tool"
                 onClick={() => setTool("eraser")}
-                className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded border ${
+                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
                   tool === "eraser" ? "bg-rose-500/20 border-rose-500/60 text-rose-300" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
@@ -732,7 +1005,7 @@ export const PlaybookPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTool("callout")}
-                className={`inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded border ${
+                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
                   tool === "callout" ? "bg-amber-500/20 border-amber-500/60 text-amber-200" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
@@ -742,30 +1015,38 @@ export const PlaybookPage: React.FC = () => {
               {tool === "callout" && (
                 <input
                   type="text"
+                  aria-label="Callout name"
                   placeholder="Callout name (e.g. Tin, P2 Anchor)"
                   value={calloutInput}
                   onChange={(e) => setCalloutInput(e.target.value)}
-                  className="rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200 w-full sm:w-44"
+                  className="min-h-[44px] md:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200 w-full sm:w-44"
                 />
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {COLORS.map((c) => (
                 <button
                   key={c}
                   type="button"
                   aria-label={`Color ${c}`}
+                  aria-pressed={drawColor === c}
                   onClick={() => setDrawColor(c)}
-                  className={`w-7 h-7 md:w-5 md:h-5 rounded-full border-2 ${drawColor === c ? "border-white scale-110" : "border-transparent opacity-75"}`}
-                  style={{ backgroundColor: c }}
-                />
+                  className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded-full"
+                >
+                  <span
+                    className={`w-6 h-6 md:w-5 md:h-5 rounded-full border-2 transition-transform ${
+                      drawColor === c ? "border-white scale-110" : "border-transparent opacity-75"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                </button>
               ))}
               <button
                 type="button"
                 aria-label="Undo stroke"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                className="inline-flex items-center gap-1 min-h-[36px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
+                className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
               >
                 <Undo2 className="w-3.5 h-3.5" />
                 Undo
@@ -775,7 +1056,7 @@ export const PlaybookPage: React.FC = () => {
                 aria-label="Redo stroke"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] px-2 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
+                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] md:min-h-[34px] md:min-w-[34px] px-2 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
               >
                 <Redo2 className="w-3.5 h-3.5" />
               </button>
@@ -784,7 +1065,7 @@ export const PlaybookPage: React.FC = () => {
                 onClick={() => {
                   if (strokes.length > 0) commitStrokes(() => []);
                 }}
-                className="min-h-[36px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-rose-300"
+                className="min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-rose-300"
               >
                 Clear Canvas
               </button>
@@ -796,6 +1077,7 @@ export const PlaybookPage: React.FC = () => {
             width={760}
             height={580}
             data-testid="playbook-canvas"
+            onContextMenu={(e) => e.preventDefault()}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -806,12 +1088,14 @@ export const PlaybookPage: React.FC = () => {
                 e.currentTarget.releasePointerCapture?.(e.pointerId);
               }
               drawingRef.current = "none";
+              eraserSnapshotTakenRef.current = false;
               setDraftPts([]);
             }}
             onPointerLeave={(e) => {
               activePointersRef.current.delete(e.pointerId);
               if (drawingRef.current === "pan" || drawingRef.current === "erase") {
                 drawingRef.current = "none";
+                eraserSnapshotTakenRef.current = false;
               }
             }}
             className="w-full h-auto block cursor-crosshair touch-none overscroll-none select-none"
@@ -821,14 +1105,14 @@ export const PlaybookPage: React.FC = () => {
             <span className="truncate">
               {coarsePointer
                 ? "Pinch to zoom · Two-finger drag to pan"
-                : "Wheel to zoom · Shift+Drag to pan"}
+                : "Wheel to zoom · Shift+Drag or Right-Drag to pan"}
             </span>
             <div className="flex items-center gap-1 font-mono tabular-nums shrink-0">
               <button
                 type="button"
                 aria-label="Zoom out playbook"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(1, +(c.zoom - 0.35).toFixed(2)), panX: c.zoom - 0.35 <= 1 ? 0 : c.panX, panY: c.zoom - 0.35 <= 1 ? 0 : c.panY }))}
-                className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
+                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -837,15 +1121,16 @@ export const PlaybookPage: React.FC = () => {
                 type="button"
                 aria-label="Zoom in playbook"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(5, +(c.zoom + 0.35).toFixed(2)) }))}
-                className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
+                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
               {camera.zoom > 1 && (
                 <button
                   type="button"
+                  aria-label="Reset playbook zoom"
                   onClick={() => setCamera({ zoom: 1, panX: 0, panY: 0 })}
-                  className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded border border-white/[0.08] text-slate-300 hover:text-white"
+                  className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[32px] px-2.5 md:px-2 rounded border border-white/[0.08] text-slate-300 hover:text-white"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -863,6 +1148,7 @@ export const PlaybookPage: React.FC = () => {
             </div>
             <input
               type="text"
+              aria-label="Strat title"
               placeholder="Strat title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -870,8 +1156,9 @@ export const PlaybookPage: React.FC = () => {
             />
             <div className="grid grid-cols-2 gap-2">
               <PrismSelect
+                aria-label="Strat game mode"
                 value={modeFilter}
-                onChange={(e) => setModeFilter(e.target.value as typeof modeFilter)}
+                onChange={(e) => setModeFilter(e.target.value as PlaybookMode)}
                 className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
               >
                 <option value="snd">S&amp;D</option>
@@ -881,6 +1168,7 @@ export const PlaybookPage: React.FC = () => {
               </PrismSelect>
               <input
                 type="text"
+                aria-label="Side or phase"
                 placeholder="Side / Phase (ATK, P2)"
                 value={side}
                 onChange={(e) => setSide(e.target.value)}
@@ -889,6 +1177,7 @@ export const PlaybookPage: React.FC = () => {
             </div>
             <input
               type="text"
+              aria-label="Strat tags"
               placeholder="Tags (comma-separated)"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
@@ -896,6 +1185,7 @@ export const PlaybookPage: React.FC = () => {
             />
             <textarea
               rows={3}
+              aria-label="Execution notes"
               placeholder="Execution steps, smokes, trophy timing..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -904,7 +1194,7 @@ export const PlaybookPage: React.FC = () => {
             <button
               type="submit"
               disabled={savingStrat || !title.trim()}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
+              className="w-full min-h-[44px] md:min-h-0 inline-flex items-center justify-center gap-1.5 py-2 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {savingStrat ? "Saving Strat..." : `Save Strat (${strokes.length} strokes)`}
@@ -939,28 +1229,35 @@ export const PlaybookPage: React.FC = () => {
                         : "border-white/[0.08] bg-[#171a1f]"
                     }`}
                   >
-                    <button type="button" onClick={() => loadStrat(s)} className="text-left min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void loadStrat(s);
+                      }}
+                      className="text-left min-w-0 flex-1 py-1"
+                    >
                       <div className="font-medium text-slate-100 truncate">{s.title}</div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-400">
                         {(s.mode ?? "general").toUpperCase()} {s.side ? `· ${s.side}` : ""} ·{" "}
                         {(s.strokes ?? []).length} strokes
                       </div>
                     </button>
-                    <div className="flex items-center gap-1.5 ml-2 shrink-0">
+                    <div className="flex items-center gap-1 ml-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
+                          setModalError(null);
                           setEditingStrat(s);
                           setStratEditDraft({
                             title: s.title,
-                            mode: (s.mode ?? "general") as "hardpoint" | "snd" | "control" | "general",
+                            mode: (s.mode ?? "general") as PlaybookMode,
                             side: s.side ?? "",
                             notes: s.notes ?? "",
                           });
                         }}
                         aria-label={`Edit strat ${s.title}`}
                         title="Edit strat details"
-                        className="text-slate-500 hover:text-prism-soft"
+                        className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -974,12 +1271,16 @@ export const PlaybookPage: React.FC = () => {
                             tone: "danger",
                           });
                           if (!ok) return;
-                          await deleteStrat(s.id);
-                          if (activeStratId === s.id) setActiveStratId(undefined);
-                          await loadMapData();
+                          try {
+                            await deleteStrat(s.id);
+                            if (activeStratId === s.id) setActiveStratId(undefined);
+                            await loadMapData();
+                          } catch (err) {
+                            setLoadError(err instanceof Error ? err.message : "Failed to delete strat");
+                          }
                         }}
                         aria-label={`Delete strat ${s.title}`}
-                        className="text-slate-500 hover:text-rose-400"
+                        className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1004,21 +1305,22 @@ export const PlaybookPage: React.FC = () => {
                 {callouts.map((c) => (
                   <span
                     key={c.id}
-                    className="inline-flex items-center gap-1.5 rounded border border-white/[0.08] bg-[#171a1f] px-2 py-1 text-slate-200"
+                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#171a1f] pl-2.5 pr-1 py-0.5 text-slate-200"
                   >
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color ?? "#d4ff3b" }} />
-                    {c.name}
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: c.color ?? "#d4ff3b" }} />
+                    <span className="px-0.5">{c.name}</span>
                     <button
                       type="button"
                       onClick={() => {
+                        setModalError(null);
                         setEditingCallout(c);
                         setCalloutEditDraft({ name: c.name, color: c.color ?? "#d4ff3b" });
                       }}
                       aria-label={`Edit callout ${c.name}`}
                       title="Edit callout"
-                      className="text-slate-500 hover:text-prism-soft"
+                      className="min-w-[44px] min-h-[44px] md:min-w-[24px] md:min-h-[24px] inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
                     >
-                      <Pencil className="w-2.5 h-2.5" />
+                      <Pencil className="w-3 h-3 md:w-2.5 md:h-2.5" />
                     </button>
                     <button
                       type="button"
@@ -1030,13 +1332,17 @@ export const PlaybookPage: React.FC = () => {
                           tone: "danger",
                         });
                         if (!ok) return;
-                        await deleteCallout(c.id);
-                        await loadMapData();
+                        try {
+                          await deleteCallout(c.id);
+                          await loadMapData();
+                        } catch (err) {
+                          setLoadError(err instanceof Error ? err.message : "Failed to delete callout");
+                        }
                       }}
                       aria-label={`Delete callout ${c.name}`}
-                      className="text-slate-500 hover:text-rose-400"
+                      className="min-w-[44px] min-h-[44px] md:min-w-[24px] md:min-h-[24px] inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
                     >
-                      ×
+                      <X className="w-3.5 h-3.5 md:w-3 md:h-3" />
                     </button>
                   </span>
                 ))}
@@ -1046,54 +1352,93 @@ export const PlaybookPage: React.FC = () => {
         </div>
       </div>
 
-      {editingStrat && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !savingEdit) setEditingStrat(null);
-          }}
-        >
+      <ModalDetent
+        open={Boolean(editingStrat)}
+        onClose={
+          savingEdit
+            ? undefined
+            : () => {
+                setModalError(null);
+                setEditingStrat(null);
+              }
+        }
+        ariaLabelledBy="edit-strat-modal-title"
+        maxWidthClass="max-w-md"
+        paddingClass="p-5"
+      >
+        {editingStrat && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!stratEditDraft.title.trim()) return;
               setSavingEdit(true);
+              setModalError(null);
               try {
+                const trimmedTitle = stratEditDraft.title.trim();
+                const trimmedSide = stratEditDraft.side.trim();
+                const trimmedNotes = stratEditDraft.notes.trim();
                 await updateStrat(editingStrat.id, {
-                  title: stratEditDraft.title.trim(),
+                  title: trimmedTitle,
                   mode: stratEditDraft.mode,
-                  side: stratEditDraft.side.trim() || null,
-                  notes: stratEditDraft.notes.trim() || null,
+                  side: trimmedSide || null,
+                  notes: trimmedNotes || null,
                 });
                 if (activeStratId === editingStrat.id) {
-                  setTitle(stratEditDraft.title.trim());
-                  setSide(stratEditDraft.side.trim());
-                  setNotes(stratEditDraft.notes.trim());
+                  setTitle(trimmedTitle);
+                  setModeFilter(stratEditDraft.mode);
+                  setSide(trimmedSide);
+                  setNotes(trimmedNotes);
+                  setBaselineDraft((b) => ({
+                    ...b,
+                    title: trimmedTitle,
+                    mode: stratEditDraft.mode,
+                    side: trimmedSide,
+                    notes: trimmedNotes,
+                  }));
                 }
                 setEditingStrat(null);
+                setModalError(null);
                 await loadMapData();
               } catch (err) {
-                setLoadError(err instanceof Error ? err.message : "Failed to update strat");
+                setModalError(err instanceof Error ? err.message : "Failed to update strat");
               } finally {
                 setSavingEdit(false);
               }
             }}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-[14px] md:rounded-xl border-t border-x md:border border-white/10 bg-[#101214] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:pb-5 space-y-4 shadow-2xl text-xs"
+            className="space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#f4f5f7]">Edit playbook strat</h2>
-              <button type="button" onClick={() => setEditingStrat(null)} className="text-[#6c7382] hover:text-[#f4f5f7]">
-                ×
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="edit-strat-modal-title" className="text-sm font-semibold text-[#f4f5f7]">
+                Edit playbook strat
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setModalError(null);
+                  setEditingStrat(null);
+                }}
+                aria-label="Close edit strat dialog"
+                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
+            {modalError && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+              >
+                {modalError}
+              </div>
+            )}
             <div className="space-y-2.5">
               <label className="block space-y-1">
                 <span className="text-[#a0a6b2]">Title</span>
                 <input
                   type="text"
                   required
+                  aria-label="Edit strat title"
                   value={stratEditDraft.title}
                   onChange={(e) => setStratEditDraft((d) => ({ ...d, title: e.target.value }))}
                   className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
@@ -1103,11 +1448,12 @@ export const PlaybookPage: React.FC = () => {
                 <label className="block space-y-1">
                   <span className="text-[#a0a6b2]">Mode</span>
                   <PrismSelect
+                    aria-label="Edit strat mode"
                     value={stratEditDraft.mode}
                     onChange={(e) =>
                       setStratEditDraft((d) => ({
                         ...d,
-                        mode: e.target.value as "hardpoint" | "snd" | "control" | "general",
+                        mode: e.target.value as PlaybookMode,
                       }))
                     }
                     className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
@@ -1122,6 +1468,7 @@ export const PlaybookPage: React.FC = () => {
                   <span className="text-[#a0a6b2]">Side</span>
                   <input
                     type="text"
+                    aria-label="Edit strat side"
                     value={stratEditDraft.side}
                     onChange={(e) => setStratEditDraft((d) => ({ ...d, side: e.target.value }))}
                     placeholder="ATK / DEF"
@@ -1133,6 +1480,7 @@ export const PlaybookPage: React.FC = () => {
                 <span className="text-[#a0a6b2]">Notes</span>
                 <textarea
                   rows={3}
+                  aria-label="Edit strat notes"
                   value={stratEditDraft.notes}
                   onChange={(e) => setStratEditDraft((d) => ({ ...d, notes: e.target.value }))}
                   className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
@@ -1142,63 +1490,95 @@ export const PlaybookPage: React.FC = () => {
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEditingStrat(null)}
-                className="px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2]"
+                disabled={savingEdit}
+                onClick={() => {
+                  setModalError(null);
+                  setEditingStrat(null);
+                }}
+                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !stratEditDraft.title.trim()}
-                className="px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </ModalDetent>
 
-      {editingCallout && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end md:items-center justify-center p-0 md:p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !savingEdit) setEditingCallout(null);
-          }}
-        >
+      <ModalDetent
+        open={Boolean(editingCallout)}
+        onClose={
+          savingEdit
+            ? undefined
+            : () => {
+                setModalError(null);
+                setEditingCallout(null);
+              }
+        }
+        ariaLabelledBy="edit-callout-modal-title"
+        maxWidthClass="max-w-sm"
+        paddingClass="p-5"
+      >
+        {editingCallout && (
           <form
             onSubmit={async (e) => {
               e.preventDefault();
               if (!calloutEditDraft.name.trim()) return;
               setSavingEdit(true);
+              setModalError(null);
               try {
                 await updateCallout(editingCallout.id, {
                   name: calloutEditDraft.name.trim(),
                   color: calloutEditDraft.color,
                 });
                 setEditingCallout(null);
+                setModalError(null);
                 await loadMapData();
               } catch (err) {
-                setLoadError(err instanceof Error ? err.message : "Failed to update callout");
+                setModalError(err instanceof Error ? err.message : "Failed to update callout");
               } finally {
                 setSavingEdit(false);
               }
             }}
-            className="w-full max-w-sm rounded-xl border border-white/10 bg-[#101214] p-5 space-y-4 shadow-2xl text-xs"
+            className="space-y-4 text-xs"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#f4f5f7]">Edit callout</h2>
-              <button type="button" onClick={() => setEditingCallout(null)} className="text-[#6c7382] hover:text-[#f4f5f7]">
-                ×
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="edit-callout-modal-title" className="text-sm font-semibold text-[#f4f5f7]">
+                Edit callout
+              </h2>
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={() => {
+                  setModalError(null);
+                  setEditingCallout(null);
+                }}
+                aria-label="Close edit callout dialog"
+                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
               </button>
             </div>
+            {modalError && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+              >
+                {modalError}
+              </div>
+            )}
             <label className="block space-y-1">
               <span className="text-[#a0a6b2]">Label</span>
               <input
                 type="text"
                 required
+                aria-label="Callout label"
                 value={calloutEditDraft.name}
                 onChange={(e) => setCalloutEditDraft((d) => ({ ...d, name: e.target.value }))}
                 className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
@@ -1206,40 +1586,49 @@ export const PlaybookPage: React.FC = () => {
             </label>
             <div className="space-y-1">
               <span className="text-[#a0a6b2]">Color</span>
-              <div className="flex gap-2">
+              <div className="flex gap-1.5">
                 {COLORS.map((c) => (
                   <button
                     key={c}
                     type="button"
                     onClick={() => setCalloutEditDraft((d) => ({ ...d, color: c }))}
-                    className={`w-6 h-6 rounded-full border-2 ${
-                      calloutEditDraft.color === c ? "border-[#f4f5f7]" : "border-transparent"
-                    }`}
-                    style={{ backgroundColor: c }}
                     aria-label={`Set color ${c}`}
-                  />
+                    aria-pressed={calloutEditDraft.color === c}
+                    className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-full"
+                  >
+                    <span
+                      className={`w-6 h-6 rounded-full border-2 ${
+                        calloutEditDraft.color === c ? "border-[#f4f5f7] scale-110" : "border-transparent"
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  </button>
                 ))}
               </div>
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setEditingCallout(null)}
-                className="px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2]"
+                disabled={savingEdit}
+                onClick={() => {
+                  setModalError(null);
+                  setEditingCallout(null);
+                }}
+                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !calloutEditDraft.name.trim()}
-                className="px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save"}
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </ModalDetent>
     </div>
   );
 };

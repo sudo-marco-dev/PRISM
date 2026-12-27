@@ -258,12 +258,18 @@ export function mergePovReplays(replays: MatchReplayV1[]): MatchReplayV1 {
         if (!existing || existing.length === 0) {
           mergedPos[pid] = shifted;
         } else {
-          // Preserve primary track verbatim and insert secondary samples outside any <20ms window
+          // Two-pointer O(N+M) merge preserving primary track verbatim
           const combined = [...existing];
+          let eIdx = 0;
           let lastInsertedT = -Infinity;
           for (const sample of shifted) {
             if (sample[0] - lastInsertedT < 20) continue;
-            const nearExisting = existing.some((e) => Math.abs(e[0] - sample[0]) < 20);
+            while (eIdx < existing.length && existing[eIdx][0] <= sample[0] - 20) {
+              eIdx++;
+            }
+            const nearExisting =
+              (eIdx < existing.length && Math.abs(existing[eIdx][0] - sample[0]) < 20) ||
+              (eIdx > 0 && Math.abs(existing[eIdx - 1][0] - sample[0]) < 20);
             if (nearExisting) continue;
             combined.push(sample);
             lastInsertedT = sample[0];
@@ -288,10 +294,16 @@ export function mergePovReplays(replays: MatchReplayV1[]): MatchReplayV1 {
           mergedView[pid] = shifted;
         } else {
           const combined = [...existing];
+          let eIdx = 0;
           let lastInsertedT = -Infinity;
           for (const sample of shifted) {
             if (sample[0] - lastInsertedT < 20) continue;
-            const nearExisting = existing.some((e) => Math.abs(e[0] - sample[0]) < 20);
+            while (eIdx < existing.length && existing[eIdx][0] <= sample[0] - 20) {
+              eIdx++;
+            }
+            const nearExisting =
+              (eIdx < existing.length && Math.abs(existing[eIdx][0] - sample[0]) < 20) ||
+              (eIdx > 0 && Math.abs(existing[eIdx - 1][0] - sample[0]) < 20);
             if (nearExisting) continue;
             combined.push(sample);
             lastInsertedT = sample[0];
@@ -390,6 +402,9 @@ export function mergePovReplays(replays: MatchReplayV1[]): MatchReplayV1 {
     }
 
     // Union bounds & duration
+    const maxYCandidates = [merged.meta.bounds.maxY, sec.meta.bounds.maxY].filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v),
+    );
     merged.meta.bounds = {
       minX: Math.min(merged.meta.bounds.minX, sec.meta.bounds.minX),
       maxX: Math.max(merged.meta.bounds.maxX, sec.meta.bounds.maxX),
@@ -398,7 +413,7 @@ export function mergePovReplays(replays: MatchReplayV1[]): MatchReplayV1 {
       ...(merged.meta.bounds.minY !== undefined && sec.meta.bounds.minY !== undefined
         ? {
             minY: Math.min(merged.meta.bounds.minY, sec.meta.bounds.minY),
-            maxY: Math.max(merged.meta.bounds.maxY ?? -Infinity, sec.meta.bounds.maxY ?? -Infinity),
+            ...(maxYCandidates.length > 0 ? { maxY: Math.max(...maxYCandidates) } : {}),
           }
         : {}),
     };

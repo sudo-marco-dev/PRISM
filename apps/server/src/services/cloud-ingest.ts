@@ -70,8 +70,14 @@ function encodeCrepCompressed(replay: MatchReplayV1): Uint8Array {
   return encodeCrepV1(replay, (raw) => new Uint8Array(zlib.gzipSync(raw, { level: 6 })));
 }
 
+const MAX_CREP_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
+
 function decodeCrepCompressed(bytes: Uint8Array): MatchReplayV1 {
-  return decodeCrepV1(bytes, (compressed) => new Uint8Array(zlib.gunzipSync(compressed)));
+  return decodeCrepV1(
+    bytes,
+    (compressed) =>
+      new Uint8Array(zlib.gunzipSync(compressed, { maxOutputLength: MAX_CREP_DECOMPRESSED_BYTES })),
+  );
 }
 
 async function shouldRetainRawArchive(): Promise<boolean> {
@@ -186,12 +192,26 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
     const sql = getPgPool();
 
     let uploadedNewCrepPath: string | null = null;
+    let staleCrepPathToRemove: string | null = null;
+    let pendingAudit: Parameters<typeof recordTeamAuditLog>[1] | null = null;
     let result: CloudIngestResult;
 
     try {
       result = await sql.begin(async (tx) => {
         // Serialize concurrent POV uploads for the exact same (team_id, match_session_id)
         await tx`SELECT public.acquire_match_ingest_lock(${input.teamId}::uuid, ${canonicalSessionId})`;
+
+        if (input.scrimId) {
+          const scrimRows = await tx<Array<{ id: string }>>`
+            SELECT id FROM public.scrims
+            WHERE id = ${input.scrimId}::uuid
+              AND team_id = ${input.teamId}::uuid
+            LIMIT 1
+          `;
+          if (scrimRows.length === 0) {
+            throw new ReplayDecodeError("Unknown scrimId for active team", "INVALID_SCRIM_ID");
+          }
+        }
 
         const existingPov = await tx<Array<{ match_id: string }>>`
           SELECT match_id
@@ -214,7 +234,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
             FROM public.matches
             WHERE id = ${existingPov[0].match_id}::uuid
           `;
-          await recordTeamAuditLog(admin, {
+          pendingAudit = {
             teamId: input.teamId,
             actorUserId: input.uploadedBy ?? null,
             action: "replay.duplicate",
@@ -228,7 +248,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
               existingMatchId: dupMatch.id,
               stage: "ingest",
             },
-          });
+          };
           return {
             duplicate: true,
             merged: false,
@@ -351,14 +371,22 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
           );
           mergedSummary.focusTeam = resolveReplayFocusTeam(mergedReplay);
 
+          // Write merged .crep to a new versioned path so a rollback never corrupts the live vN object
+          const versionedCrepPath = `${input.teamId}/${cur.id}_v${nextVersion}.crep`;
           const mergedCrepBytes = encodeCrepCompressed(mergedReplay);
-          await uploadCrepBytes(cur.crep_storage_path, mergedCrepBytes);
+          await uploadCrepBytes(versionedCrepPath, mergedCrepBytes);
+          uploadedNewCrepPath = versionedCrepPath;
+          staleCrepPathToRemove =
+            cur.crep_storage_path && cur.crep_storage_path !== versionedCrepPath
+              ? cur.crep_storage_path
+              : null;
 
           await writeNormalizedRows(cur.id, normalized, true);
 
           await tx`
             UPDATE public.matches
             SET
+              crep_storage_path = ${versionedCrepPath},
               crep_version = ${nextVersion},
               pov_count = ${nextPovCount},
               pov_player_uids = ${mergedReplay.meta.povPlayerIds},
@@ -386,7 +414,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
             )
           `;
 
-          await recordTeamAuditLog(admin, {
+          pendingAudit = {
             teamId: input.teamId,
             actorUserId: input.uploadedBy ?? null,
             action: "replay.merge_pov",
@@ -402,7 +430,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
               povCount: nextPovCount,
               qualityFlags: mergedQuality.qualityFlags,
             },
-          });
+          };
 
           return {
             duplicate: false,
@@ -410,7 +438,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
             matchId: cur.id,
             crepVersion: nextVersion,
             povCount: nextPovCount,
-            crepStoragePath: cur.crep_storage_path,
+            crepStoragePath: versionedCrepPath,
             qualityFlags: mergedQuality.qualityFlags,
             summary: mergedSummary,
             normalizedCounts: {
@@ -502,7 +530,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
           )
         `;
 
-        await recordTeamAuditLog(admin, {
+        pendingAudit = {
           teamId: input.teamId,
           actorUserId: input.uploadedBy ?? null,
           action: "replay.import",
@@ -520,7 +548,7 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
             finalScore: parsed.meta.finalScore,
             humanPlayerCount: quality.humanPlayerCount,
           },
-        });
+        };
 
         await writeNormalizedRows(matchId, normalized, false);
 
@@ -546,6 +574,14 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
         await admin.storage.from(REPLAYS_CREP_BUCKET).remove([uploadedNewCrepPath]).catch(() => {});
       }
       throw err;
+    }
+
+    // Post-commit cleanup & audit log (never leaves phantom rows on rolled-back tx)
+    if (staleCrepPathToRemove) {
+      await admin.storage.from(REPLAYS_CREP_BUCKET).remove([staleCrepPathToRemove]).catch(() => {});
+    }
+    if (pendingAudit) {
+      await recordTeamAuditLog(admin, pendingAudit);
     }
 
     // Post-commit raw .bin handling: optional Developer archive

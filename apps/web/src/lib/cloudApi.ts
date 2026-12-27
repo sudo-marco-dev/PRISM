@@ -4,12 +4,15 @@ import type { ReplaySummary } from "./api";
 import { computeFileSha256Hex, fetchAndDecodeCrep } from "./crepClient";
 import { supabase } from "./supabaseClient";
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const UPLOAD_INGEST_TIMEOUT_MS = 120_000;
+
 export interface HealthResponse {
   ok: boolean;
   brand?: string;
   runtime?: "cloud" | "local";
   cloudEnabled?: boolean;
-  nodeVersion: string;
+  nodeVersion?: string;
   dbReady: boolean;
 }
 
@@ -103,59 +106,122 @@ export interface CloudInviteRecord {
   created_at: string;
 }
 
-async function cloudJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const buildHeaders = (overrideToken?: string) => {
-    const headers = new Headers(init?.headers);
-    const auth = getPrismAuthHeaders();
-    for (const [k, v] of Object.entries(auth)) {
-      if (!headers.has(k)) headers.set(k, v);
-    }
-    if (overrideToken) {
-      headers.set("Authorization", `Bearer ${overrideToken}`);
-    }
-    return headers;
-  };
-  let res = await fetch(url, { ...init, headers: buildHeaders() });
-  if (res.status === 401) {
-    const freshToken = await refreshPrismAuthToken();
-    if (freshToken) {
-      res = await fetch(url, { ...init, headers: buildHeaders(freshToken) });
-    }
+function makeAbortError(): Error {
+  if (typeof DOMException !== "undefined") {
+    return new DOMException("The operation was aborted.", "AbortError");
   }
-  const text = await res.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-  if (!res.ok) {
-    const msg =
-      typeof parsed === "object" && parsed !== null && "error" in parsed
-        ? String((parsed as { error: unknown }).error)
-        : `HTTP ${res.status}`;
-    const errCode =
-      parsed && typeof parsed === "object" && "code" in parsed && typeof (parsed as { code: unknown }).code === "string"
-        ? (parsed as { code: string }).code
-        : undefined;
-    const errReasons =
-      parsed && typeof parsed === "object" && "reasons" in parsed && Array.isArray((parsed as { reasons: unknown }).reasons)
-        ? (parsed as { reasons: unknown[] }).reasons.filter((x): x is string => typeof x === "string")
-        : undefined;
-    throw new CloudHttpError(msg, res.status, errCode, errReasons);
-  }
-  return parsed as T;
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  return err;
 }
 
-export async function fetchHealthStatus(): Promise<HealthResponse> {
-  return cloudJson<HealthResponse>("/api/health");
+function extractApiErrorMessage(parsed: unknown, status: number): string {
+  if (typeof parsed === "object" && parsed !== null) {
+    if ("error" in parsed && (parsed as { error: unknown }).error) {
+      return String((parsed as { error: unknown }).error);
+    }
+    if ("message" in parsed && (parsed as { message: unknown }).message) {
+      return String((parsed as { message: unknown }).message);
+    }
+    if ("issues" in parsed && Array.isArray((parsed as { issues: unknown[] }).issues)) {
+      const first = (parsed as { issues: Array<{ message?: unknown; path?: unknown[] }> }).issues[0];
+      if (first?.message) {
+        const field = Array.isArray(first.path) && first.path.length > 0 ? `${first.path.join(".")}: ` : "";
+        return `${field}${String(first.message)}`;
+      }
+    }
+  }
+  return `HTTP ${status}`;
+}
+
+async function cloudJson<T>(
+  url: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const externalSignal = init?.signal ?? undefined;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) throw makeAbortError();
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer =
+    timeoutMs > 0
+      ? globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    const buildHeaders = (overrideToken?: string) => {
+      const headers = new Headers(init?.headers);
+      const auth = getPrismAuthHeaders();
+      for (const [k, v] of Object.entries(auth)) {
+        if (!headers.has(k)) headers.set(k, v);
+      }
+      if (overrideToken) {
+        headers.set("Authorization", `Bearer ${overrideToken}`);
+      }
+      return headers;
+    };
+
+    const { timeoutMs: _t, signal: _s, ...fetchInit } = init ?? {};
+    let res = await fetch(url, { ...fetchInit, signal: controller.signal, headers: buildHeaders() });
+    if (res.status === 401) {
+      const freshToken = await refreshPrismAuthToken();
+      if (freshToken) {
+        res = await fetch(url, {
+          ...fetchInit,
+          signal: controller.signal,
+          headers: buildHeaders(freshToken),
+        });
+      }
+    }
+    const text = await res.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+    if (!res.ok) {
+      const msg = extractApiErrorMessage(parsed, res.status);
+      const errCode =
+        parsed && typeof parsed === "object" && "code" in parsed && typeof (parsed as { code: unknown }).code === "string"
+          ? (parsed as { code: string }).code
+          : undefined;
+      const errReasons =
+        parsed && typeof parsed === "object" && "reasons" in parsed && Array.isArray((parsed as { reasons: unknown }).reasons)
+          ? (parsed as { reasons: unknown[] }).reasons.filter((x): x is string => typeof x === "string")
+          : undefined;
+      throw new CloudHttpError(msg, res.status, errCode, errReasons);
+    }
+    return parsed as T;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error("Request timed out. Check your connection and try again.");
+    }
+    throw err;
+  } finally {
+    if (timer !== null) globalThis.clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+  }
+}
+
+export async function fetchHealthStatus(signal?: AbortSignal): Promise<HealthResponse> {
+  return cloudJson<HealthResponse>("/api/health", signal ? { signal } : undefined);
 }
 
 /**
  * Direct-to-Supabase-Storage signed upload + decode-once ingest (bypasses Vercel's 4.5 MB limit).
- * Automatically skips exact SHA-256 duplicates and merges distinct teammate POVs server-side.
+ * Automatically skips exact SHA-256 duplicates, supports AbortSignal cancellation,
+ * matches signed slots by sha256/filename rather than raw index, and merges teammate POVs server-side.
  */
 export async function uploadCloudReplaysDirect(
   files: File[],
@@ -165,6 +231,7 @@ export async function uploadCloudReplaysDirect(
     targetTeamId?: string | null;
     region?: ReplayRegion;
     packageName?: string | null;
+    signal?: AbortSignal;
     onProgress?: (done: number, total: number, currentFile: string) => void;
   },
 ): Promise<CloudUploadFileResult[]> {
@@ -172,6 +239,8 @@ export async function uploadCloudReplaysDirect(
     throw new Error("Supabase client is not configured");
   }
   if (files.length === 0) return [];
+  const signal = opts?.signal;
+  if (signal?.aborted) throw makeAbortError();
 
   const batchId =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -182,14 +251,18 @@ export async function uploadCloudReplaysDirect(
     ? { "X-Team-Id": opts.targetTeamId }
     : {};
 
-  const fileMeta = await Promise.all(
-    files.map(async (file) => ({
+  // Hash sequentially so mobile browsers don't spike RAM by reading 20 full .bin files at once.
+  const fileMeta: Array<{ file: File; filename: string; sizeBytes: number; sha256: string }> = [];
+  for (const file of files) {
+    if (signal?.aborted) throw makeAbortError();
+    fileMeta.push({
       file,
       filename: file.name,
       sizeBytes: file.size,
       sha256: await computeFileSha256Hex(file),
-    })),
-  );
+    });
+  }
+  if (signal?.aborted) throw makeAbortError();
 
   const { uploads } = await cloudJson<{
     batchId?: string;
@@ -204,6 +277,8 @@ export async function uploadCloudReplaysDirect(
     }>;
   }>("/api/cloud/replays/upload-urls", {
     method: "POST",
+    signal,
+    timeoutMs: UPLOAD_INGEST_TIMEOUT_MS,
     headers: { "Content-Type": "application/json", ...teamHeaders },
     body: JSON.stringify({
       ...(batchId ? { batchId } : {}),
@@ -215,12 +290,23 @@ export async function uploadCloudReplaysDirect(
     }),
   });
 
+  const metaBySha = new Map<string, (typeof fileMeta)[number]>();
+  const metaByName = new Map<string, (typeof fileMeta)[number]>();
+  for (const meta of fileMeta) {
+    if (!metaBySha.has(meta.sha256)) metaBySha.set(meta.sha256, meta);
+    if (!metaByName.has(meta.filename)) metaByName.set(meta.filename, meta);
+  }
+
   const results: CloudUploadFileResult[] = [];
   let done = 0;
 
   for (let i = 0; i < uploads.length; i++) {
+    if (signal?.aborted) throw makeAbortError();
     const slot = uploads[i];
-    const meta = fileMeta[i];
+    const meta =
+      metaBySha.get(slot.sha256) ??
+      metaByName.get(slot.filename) ??
+      fileMeta[i];
     opts?.onProgress?.(done, uploads.length, slot.filename);
 
     if (slot.duplicate) {
@@ -234,6 +320,9 @@ export async function uploadCloudReplaysDirect(
     }
 
     try {
+      if (!meta) {
+        throw new Error(`Could not match upload slot for ${slot.filename}`);
+      }
       if (!slot.storagePath || !slot.token) {
         throw new Error("Server did not return a signed upload token");
       }
@@ -242,6 +331,7 @@ export async function uploadCloudReplaysDirect(
         .uploadToSignedUrl(slot.storagePath, slot.token, meta.file, {
           contentType: "application/octet-stream",
         });
+      if (signal?.aborted) throw makeAbortError();
       if (upErr) throw new Error(upErr.message);
 
       const ingested = await cloudJson<{
@@ -253,6 +343,8 @@ export async function uploadCloudReplaysDirect(
         qualityFlags?: string[];
       }>("/api/cloud/replays/ingest-uploaded", {
         method: "POST",
+        signal,
+        timeoutMs: UPLOAD_INGEST_TIMEOUT_MS,
         headers: { "Content-Type": "application/json", ...teamHeaders },
         body: JSON.stringify({
           ...(batchId ? { batchId } : {}),
@@ -275,6 +367,9 @@ export async function uploadCloudReplaysDirect(
         qualityFlags: ingested.qualityFlags,
       });
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw err;
+      }
       if (
         err instanceof CloudHttpError &&
         (err.code === "REPLAY_QUALITY_REJECTED" || err.code === "NON_CUSTOM_ROOM_REJECTED")
@@ -301,11 +396,11 @@ export async function uploadCloudReplaysDirect(
   return results;
 }
 
-export async function fetchCloudReplays(): Promise<{
+export async function fetchCloudReplays(signal?: AbortSignal): Promise<{
   flaggedCount?: number;
   replays: Array<ReplaySummary & { crepVersion?: number; povCount?: number }>;
 }> {
-  return cloudJson("/api/cloud/replays");
+  return cloudJson("/api/cloud/replays", signal ? { signal } : undefined);
 }
 
 export async function fetchCloudReplayInstant(
@@ -431,8 +526,14 @@ export async function updatePlatformSettings(retainRawBinArchive: boolean): Prom
   });
 }
 
-export async function fetchTeamInvites(teamId: string): Promise<{ invites: CloudInviteRecord[] }> {
-  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/invites`);
+export async function fetchTeamInvites(
+  teamId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<{ invites: CloudInviteRecord[] }> {
+  return cloudJson(
+    `/api/teams/${encodeURIComponent(teamId)}/invites`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+  );
 }
 
 export async function createTeamInvite(
@@ -469,7 +570,14 @@ export interface TeamAuditLogEntry {
 
 export async function fetchTeamAuditLogs(
   teamId: string,
-  params?: { actionPrefix?: string; entityType?: string; search?: string; limit?: number; offset?: number },
+  params?: {
+    actionPrefix?: string;
+    entityType?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  },
 ): Promise<{ logs: TeamAuditLogEntry[]; total: number }> {
   const sp = new URLSearchParams();
   if (params?.actionPrefix) sp.set("actionPrefix", params.actionPrefix);
@@ -478,7 +586,10 @@ export async function fetchTeamAuditLogs(
   if (params?.limit) sp.set("limit", String(params.limit));
   if (params?.offset) sp.set("offset", String(params.offset));
   const qs = sp.toString();
-  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/audit-logs${qs ? `?${qs}` : ""}`);
+  return cloudJson(
+    `/api/teams/${encodeURIComponent(teamId)}/audit-logs${qs ? `?${qs}` : ""}`,
+    params?.signal ? { signal: params.signal } : undefined,
+  );
 }
 
 export interface ImportHistoryActor {
@@ -494,6 +605,7 @@ export async function fetchReplayImportHistory(params?: {
   search?: string;
   limit?: number;
   offset?: number;
+  signal?: AbortSignal;
 }): Promise<{ logs: TeamAuditLogEntry[]; total: number; actors: ImportHistoryActor[] }> {
   const sp = new URLSearchParams();
   if (params?.action) sp.set("action", params.action);
@@ -503,7 +615,10 @@ export async function fetchReplayImportHistory(params?: {
   if (params?.limit) sp.set("limit", String(params.limit));
   if (params?.offset) sp.set("offset", String(params.offset));
   const qs = sp.toString();
-  return cloudJson(`/api/replays/import-history${qs ? `?${qs}` : ""}`);
+  return cloudJson(
+    `/api/replays/import-history${qs ? `?${qs}` : ""}`,
+    params?.signal ? { signal: params.signal } : undefined,
+  );
 }
 
 export async function updateTeamMemberRole(
@@ -680,8 +795,12 @@ export async function cancelTeamApplication(
 export async function fetchTeamApplications(
   teamId: string,
   status: "pending" | "all" = "pending",
+  opts?: { signal?: AbortSignal },
 ): Promise<{ pendingCount: number; applications: TeamApplicationRecord[] }> {
-  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/applications?status=${status}`);
+  return cloudJson(
+    `/api/teams/${encodeURIComponent(teamId)}/applications?status=${status}`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+  );
 }
 
 export async function reviewTeamApplication(
@@ -702,4 +821,3 @@ export async function reviewTeamApplication(
     },
   );
 }
-

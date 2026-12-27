@@ -559,7 +559,7 @@ export interface CachedReplayAnalysis {
 export function getCachedReplayAnalysis(replay: MatchReplayV1, includeBots?: boolean): CachedReplayAnalysis {
   const bots = shouldIncludeBots(replay, includeBots);
   return {
-    gunfights: analyzeGunfights(replay, { includeBots: bots, isolatedRadiusM: 15 }),
+    gunfights: analyzeGunfights(replay, { includeBots: bots, isolatedRadiusM: 12 }),
     rating: analyzeMatchRating(replay, { includeBots: bots }),
     utility: analyzeUtility(replay, { includeBots: bots }),
     hardpoint: replay.meta.mode === "hardpoint" ? analyzeHardpoint(replay, { includeBots: bots }) : null,

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { usePrismToast } from "../components/MotionPrimitives";
+import { usePrismDialog } from "../components/PrismDialog";
+import { useAuth } from "../context/AuthContext";
 import {
   AlertTriangle,
   Award,
@@ -18,7 +20,6 @@ import {
   Star,
   Target,
   Trash2,
-  Users,
 } from "lucide-react";
 import {
   InlineErrorBanner,
@@ -111,7 +112,12 @@ const ReviewRadarChart: React.FC<{
   };
 
   return (
-    <svg viewBox="0 0 200 192" className="w-44 h-44 mx-auto">
+    <svg
+      viewBox="0 0 200 192"
+      role="img"
+      aria-label={`Review radar chart: Comms ${comms}, Teamwork ${teamwork}, Mental ${mental}, Aim ${aim} out of 5`}
+      className="w-44 h-44 mx-auto"
+    >
       {[1, 2, 3, 4, 5].map((ring) => {
         const pts = axes.map((a) => pt(ring, a.angle)).join(" ");
         return (
@@ -173,6 +179,9 @@ const ReviewRadarChart: React.FC<{
 
 export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const pushToast = usePrismToast();
+  const { confirm } = usePrismDialog();
+  const { profile: authProfile } = useAuth();
+  const [roomType, setRoomType] = useState<"custom" | "ranked" | "all">("custom");
   const [focusSide, setFocusSide] = useState<"us" | "opponent">("us");
   const [sessions, setSessions] = useState<DebriefSessionItem[]>([]);
   const [selectedSessionKey, setSelectedSessionKey] = useState<string>("");
@@ -184,19 +193,21 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
       : "full",
   );
   const [exportingPdf, setExportingPdf] = useState<string | null>(null);
+  const [serverPngUnavailable, setServerPngUnavailable] = useState(false);
   const [pngChunks, setPngChunks] = useState<DebriefPngChunk[] | null>(null);
   const [data, setData] = useState<DebriefSessionResponse | null>(null);
   const [expandedMaps, setExpandedMaps] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [savedObjKeys, setSavedObjKeys] = useState<Record<string, boolean>>({});
+  const [savingObjKeys, setSavingObjKeys] = useState<Record<string, boolean>>({});
+  const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
 
   // Review form state
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [reviewerName, setReviewerName] = useState("Coach / Self");
+  const [reviewerName, setReviewerName] = useState(() => authProfile?.displayName ?? "");
   const [stars, setStars] = useState(4);
   const [comms, setComms] = useState(4);
   const [teamwork, setTeamwork] = useState(4);
@@ -206,9 +217,24 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const [savingReview, setSavingReview] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const selectedSessionKeyRef = useRef(selectedSessionKey);
   selectedSessionKeyRef.current = selectedSessionKey;
   useGlobalLoadingIndicator("debrief-fetch", loading || refreshing);
+
+  useEffect(() => {
+    if (!reviewerName && authProfile?.displayName) {
+      setReviewerName(authProfile.displayName);
+    }
+  }, [authProfile?.displayName, reviewerName]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadSessionsAndDebrief = useCallback(
     async (explicitSessionKey?: string, explicitPlayerId?: string) => {
@@ -219,7 +245,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
       setRefreshing(true);
       setErrorMsg(null);
       try {
-        const sRes = await fetchDebriefSessions({ roomType: "custom", signal: controller.signal });
+        const sRes = await fetchDebriefSessions({ roomType, signal: controller.signal });
         if (controller.signal.aborted) return;
         setSessions(sRes.sessions);
 
@@ -235,11 +261,12 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           setSelectedSessionKey(targetKey);
         }
 
+        const effectivePlayerId = explicitPlayerId !== undefined ? explicitPlayerId : focusPlayerId;
         const dRes = await fetchSessionDebrief({
           sessionKey: targetKey || undefined,
-          roomType: "custom",
+          roomType,
           focusSide,
-          focusPlayerId: (explicitPlayerId ?? focusPlayerId) || undefined,
+          focusPlayerId: effectivePlayerId || undefined,
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -254,7 +281,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         }
       }
     },
-    [focusSide, focusPlayerId],
+    [roomType, focusSide, focusPlayerId],
   );
 
   useEffect(() => {
@@ -282,6 +309,8 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     sug: NonNullable<DebriefSessionResponse["debrief"]["focusNext"][number]["suggestObjective"]>,
   ) => {
     const key = `${idx}:${sug.metricKey}`;
+    if (savingObjKeys[key] || savedObjKeys[key]) return;
+    setSavingObjKeys((prev) => ({ ...prev, [key]: true }));
     try {
       await createObjective({
         title: sug.title,
@@ -291,10 +320,15 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         scopeMode: sug.scopeMode,
       });
       setSavedObjKeys((prev) => ({ ...prev, [key]: true }));
-      setToastMsg(`Objective added: "${sug.title}"`);
-      setTimeout(() => setToastMsg(null), 3500);
+      pushToast(`Objective added: "${sug.title}"`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save objective");
+    } finally {
+      setSavingObjKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   };
 
@@ -307,18 +341,17 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
       await saveSessionReview({
         sessionKey: targetSessionKey,
         scrimId: data?.session?.scrimId ?? null,
-        reviewerName: reviewerName.trim(),
+        reviewerName: reviewerName.trim().slice(0, 80),
         focusPlayerId: focusPlayerId || null,
         stars,
         comms,
         teamwork,
         mental,
         aim,
-        notes: reviewNotes.trim() || null,
+        notes: reviewNotes.trim().slice(0, 2000) || null,
       });
       setReviewNotes("");
-      setToastMsg("Session review saved");
-      setTimeout(() => setToastMsg(null), 3000);
+      pushToast("Session review saved");
       await loadSessionsAndDebrief(targetSessionKey, focusPlayerId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save review");
@@ -327,12 +360,24 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     }
   };
 
-  const handleDeleteReview = async (id: string) => {
+  const handleDeleteReview = async (rev: SessionReviewRecord) => {
+    if (deletingReviewId) return;
+    const ok = await confirm({
+      title: "Delete session review",
+      message: `Permanently delete the review by "${rev.reviewerName}" (${rev.stars}★)?`,
+      confirmLabel: "Delete review",
+      tone: "danger",
+    });
+    if (!ok) return;
+    setDeletingReviewId(rev.id);
     try {
-      await deleteSessionReview(id);
+      await deleteSessionReview(rev.id);
+      pushToast("Review deleted");
       await loadSessionsAndDebrief(selectedSessionKey, focusPlayerId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to delete review");
+    } finally {
+      setDeletingReviewId(null);
     }
   };
 
@@ -345,37 +390,48 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         kind: "session" as const,
         preset,
         sessionKey: selectedSessionKey || data?.sessionKey || undefined,
-        roomType: "custom" as const,
+        roomType,
         focusPlayerId: focusPlayerId || undefined,
         focusSide,
       };
       if (format === "png") {
         const res = await downloadDebriefPngChunks(req);
         setPngChunks(res.chunks);
-        setToastMsg(
-          `Split ${preset === "one_page" ? "1-Page" : "Full"} debrief into ${res.chunks.length} Messenger HD PNG chunks`,
+        pushToast(
+          `Split ${preset === "one_page" ? "1-Page" : "Full"} debrief into ${res.chunks.length} HD PNG chunks`,
         );
-        setTimeout(() => setToastMsg(null), 3500);
         return;
       }
       const { blob, filename } = await downloadDebriefPdf({ ...req, format: "pdf" });
       triggerBlobDownload(blob, filename);
-      setToastMsg(
-        `Exported ${preset === "one_page" ? "1-Page" : "Full"} dark PDF (${filename})`,
-      );
-      setTimeout(() => setToastMsg(null), 3500);
+      pushToast(`Exported ${preset === "one_page" ? "1-Page" : "Full"} PDF (${filename})`);
     } catch (err) {
-      if (err instanceof DebriefPdfUnavailableError && format === "pdf") {
-        flushSync(() => setPdfPreset(preset));
-        triggerDebriefPdfPrint(
-          buildPdfDocumentTitle({
-            preset,
-            kind: "session",
-            label: data?.session?.date ?? data?.session?.label,
-            team: debrief?.focusTeamLabel,
-            opp: debrief?.opponentTeamLabel,
-          }),
-        );
+      if (err instanceof DebriefPdfUnavailableError) {
+        if (format === "pdf") {
+          flushSync(() => setPdfPreset(preset));
+          triggerDebriefPdfPrint(
+            buildPdfDocumentTitle({
+              preset,
+              kind: "session",
+              label: data?.session?.date ?? data?.session?.label,
+              team: debrief?.focusTeamLabel,
+              opp: debrief?.opponentTeamLabel,
+            }),
+          );
+        } else {
+          setServerPngUnavailable(true);
+          pushToast("PNG export needs local Chromium — opening Save-as-PDF print view instead");
+          flushSync(() => setPdfPreset(preset));
+          triggerDebriefPdfPrint(
+            buildPdfDocumentTitle({
+              preset,
+              kind: "session",
+              label: data?.session?.date ?? data?.session?.label,
+              team: debrief?.focusTeamLabel,
+              opp: debrief?.opponentTeamLabel,
+            }),
+          );
+        }
       } else {
         setErrorMsg(err instanceof Error ? err.message : `Failed to export ${format.toUpperCase()}`);
       }
@@ -384,15 +440,35 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     }
   };
 
+  const handleCopyBrief = async () => {
+    if (!data || !debrief) return;
+    const text = formatDebriefDiscordBrief(data, {
+      rosterName: debrief.focusTeamLabel,
+      url: typeof window !== "undefined" ? window.location.href : null,
+    });
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(text);
+      setCopiedBrief(true);
+      pushToast("Copied Discord debrief brief");
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopiedBrief(false), 2000);
+    } catch {
+      setErrorMsg("Could not copy to clipboard. Check browser clipboard permissions.");
+    }
+  };
+
   return (
     <div className={debrief && debrief.mapsCount > 0 ? "has-print-report" : ""}>
       <div className="print-screen-view space-y-5">
       {/* Header & Controls */}
-      <div className="prism-ticks rounded-[6px] border border-white/[0.08] bg-surface p-4 space-y-3 print-card">
+      <div className="rounded-[6px] border border-white/[0.08] bg-surface p-4 space-y-3 print-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-base font-semibold text-slate-100 flex items-center gap-2">
-              <Award className="w-4 h-4 text-prism" />
+              <Award className="w-4 h-4 text-prism" aria-hidden="true" />
               Scrim &amp; Match Debrief
             </h1>
             <p className="text-xs text-slate-400 print-muted">
@@ -406,67 +482,83 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
             <button
               type="button"
               disabled={!data || !debrief || debrief.mapsCount === 0}
-              onClick={() => {
-                if (!data || !debrief) return;
-                const text = formatDebriefDiscordBrief(data, { rosterName: debrief.focusTeamLabel });
-                void navigator.clipboard?.writeText(text).then(() => {
-                  setCopiedBrief(true);
-                  pushToast("Copied Discord debrief brief");
-                  window.setTimeout(() => setCopiedBrief(false), 2000);
-                });
-              }}
-              className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors"
+              onClick={() => void handleCopyBrief()}
+              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors"
               title="Copy formatted scrim debrief summary for Discord or group chat"
             >
-              {copiedBrief ? <Check className="w-3.5 h-3.5 text-prism" /> : <Copy className="w-3.5 h-3.5 text-[#a0a6b2]" />}
+              {copiedBrief ? <Check className="w-3.5 h-3.5 text-prism" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 text-[#a0a6b2]" aria-hidden="true" />}
               {copiedBrief ? "Copied" : "Copy Discord brief"}
             </button>
             <button
               type="button"
               disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
               onClick={() => void handleExportPdf("one_page", "pdf")}
-              className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40"
-              title="Download dark A4 1-page executive sheet PDF"
+              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 transition-colors"
+              title="Export 1-page dark A4 executive sheet PDF (uses Print-to-PDF in cloud)"
             >
-              <Printer className="w-3.5 h-3.5 text-prism-soft" />
+              <Printer className="w-3.5 h-3.5 text-prism-soft" aria-hidden="true" />
               {exportingPdf === "one_page:pdf" ? "Generating…" : "1-Page PDF"}
             </button>
             <button
               type="button"
               disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
               onClick={() => void handleExportPdf("full", "pdf")}
-              className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40"
-              title="Download dark full multi-page debrief PDF"
+              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40 transition-colors"
+              title="Export full multi-page dark debrief PDF (uses Print-to-PDF in cloud)"
             >
-              <Printer className="w-3.5 h-3.5 text-prism" />
+              <Printer className="w-3.5 h-3.5 text-prism" aria-hidden="true" />
               {exportingPdf === "full:pdf" ? "Generating…" : "Full PDF"}
             </button>
-            <button
-              type="button"
-              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-              onClick={() => void handleExportPdf("one_page", "png")}
-              className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors"
-              title="Download dark 2x retina 1-page executive PNG image"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-ink-2" />
-              {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
-            </button>
-            <button
-              type="button"
-              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-              onClick={() => void handleExportPdf("full", "png")}
-              className="no-print inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors"
-              title="Download full-length dark 2x retina debrief PNG image"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-ink-3" />
-              {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
-            </button>
+            {!serverPngUnavailable && (
+              <>
+                <button
+                  type="button"
+                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                  onClick={() => void handleExportPdf("one_page", "png")}
+                  className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors"
+                  title="Download 1-page HD PNG (local Chromium; falls back to Print-to-PDF in cloud)"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-ink-2" aria-hidden="true" />
+                  {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                  onClick={() => void handleExportPdf("full", "png")}
+                  className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors"
+                  title="Download full HD PNG chunks (local Chromium; falls back to Print-to-PDF in cloud)"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-ink-3" aria-hidden="true" />
+                  {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs no-print">
-          <div className="md:col-span-5">
-            <label className="block text-[11px] text-slate-400 mb-1">Scrim / Session Block</label>
+          <div className="md:col-span-2">
+            <label htmlFor="debrief-room-type" className="block text-[11px] text-slate-400 mb-1">Room type</label>
+            <PrismSelect
+              id="debrief-room-type"
+              aria-label="Room type"
+              value={roomType}
+              onChange={(e) => {
+                setRoomType(e.target.value as "custom" | "ranked" | "all");
+                setSelectedSessionKey("");
+                setFocusPlayerId("");
+                setSavedObjKeys({});
+                setExpandedMaps({});
+              }}
+              className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            >
+              <option value="custom">Custom scrims</option>
+              <option value="ranked">Ranked</option>
+              <option value="all">All rooms</option>
+            </PrismSelect>
+          </div>
+          <div className="md:col-span-4">
+            <label htmlFor="debrief-session-block" className="block text-[11px] text-slate-400 mb-1">Scrim / session block</label>
             <PrismSelect
               aria-label="Session block"
               value={selectedSessionKey}
@@ -521,13 +613,6 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           </div>
         </div>
       </div>
-
-      {toastMsg && (
-        <div className="rounded-md border border-prism/40 bg-prism/15 px-3 py-2 text-xs text-prism-hi flex items-center gap-2 no-print">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
 
       {errorMsg && (
         <InlineErrorBanner
@@ -1321,8 +1406,9 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                             <span className="text-amber-300 font-mono">{rev.stars}★</span>
                             <button
                               type="button"
-                              onClick={() => handleDeleteReview(rev.id)}
-                              className="text-slate-500 hover:text-rose-400 no-print"
+                              disabled={deletingReviewId === rev.id}
+                              onClick={() => handleDeleteReview(rev)}
+                              className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center text-slate-400 hover:text-rose-400 disabled:opacity-50 no-print"
                               aria-label="Delete review"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

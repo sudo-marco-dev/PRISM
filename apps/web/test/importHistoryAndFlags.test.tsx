@@ -128,4 +128,81 @@ describe("ImportHistoryPanel", () => {
     });
     expect(screen.getByText(/\(marco@team\.gg\)/i)).toBeInTheDocument();
   });
+
+  it("groups interleaved batch rows by batchId+actorUserId and renders humanized metadata chips", async () => {
+    mockFetchImportHistory.mockResolvedValue({
+      logs: [
+        {
+          id: "l-1",
+          teamId: "team-1",
+          actorUserId: "u-a",
+          actorName: "Alpha",
+          actorEmail: null,
+          actorRole: "captain",
+          action: "replay.import",
+          entityType: "replay",
+          entityId: "m-1",
+          summary: "Imported A1",
+          metadata: { batchId: "b-1", filename: "a1.bin", sizeBytes: 2048 },
+          createdAt: "2026-12-23T14:00:02.000Z",
+        },
+        {
+          id: "l-2",
+          teamId: "team-1",
+          actorUserId: "u-b",
+          actorName: "Beta",
+          actorEmail: null,
+          actorRole: "coach",
+          action: "replay.import",
+          entityType: "replay",
+          entityId: "m-2",
+          summary: "Imported B1",
+          metadata: { filename: "b1.bin" },
+          createdAt: "2026-12-23T14:00:01.000Z",
+        },
+        {
+          id: "l-3",
+          teamId: "team-1",
+          actorUserId: "u-a",
+          actorName: "Alpha Renamed",
+          actorEmail: null,
+          actorRole: "captain",
+          action: "replay.merge_pov",
+          entityType: "replay",
+          entityId: "m-1",
+          summary: "Merged A2",
+          metadata: { batchId: "b-1", filename: "a2.bin", sizeBytes: 4096 },
+          createdAt: "2026-12-23T14:00:00.000Z",
+        },
+      ],
+      total: 3,
+      actors: [],
+    });
+
+    render(<ImportHistoryPanel isCloudRuntime={true} />);
+    await waitFor(() => {
+      expect(screen.getByText(/BATCH · 2 files/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/1 added · 1 merged pov/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/BATCH · 2 files/i));
+    fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]);
+    expect(screen.getByText("a1.bin")).toBeInTheDocument();
+    expect(screen.getByText("2 KB")).toBeInTheDocument();
+    expect(screen.queryByText(/batchId/i)).not.toBeInTheDocument();
+  });
+
+  it("renders an alert banner with retry button when loading fails", async () => {
+    mockFetchImportHistory.mockRejectedValueOnce(new Error("Network down"));
+    render(<ImportHistoryPanel isCloudRuntime={true} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Network down");
+
+    mockFetchImportHistory.mockResolvedValueOnce({ logs: [], total: 0, actors: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => {
+      expect(screen.getByText(/No replay import events recorded/i)).toBeInTheDocument();
+    });
+  });
 });

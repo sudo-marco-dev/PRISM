@@ -35,6 +35,7 @@ interface AuthContextValue {
   teams: TeamMembership[];
   activeTeam: TeamMembership | null;
   error: string | null;
+  clearError?: () => void;
   needsPasswordSetup: boolean;
   clearPasswordSetup: () => void;
   setActiveTeam: (teamId: string) => void;
@@ -45,11 +46,12 @@ interface AuthContextValue {
     password: string,
     displayName: string,
   ) => Promise<{ error: string | null; needsEmailConfirmation: boolean }>;
+  resendConfirmationEmail?: (email: string) => Promise<{ error: string | null }>;
   sendPasswordReset: (email: string) => Promise<{ error: string | null }>;
   updatePassword: (newPassword: string) => Promise<{ error: string | null }>;
   signInWithOAuth: (provider: "discord" | "google") => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
-  redeemInviteCode: (code: string) => Promise<{ error: string | null; teamId?: string; teamName?: string }>;
+  redeemInviteCode: (code: string) => Promise<{ error: string | null; teamId?: string; teamName?: string; alreadyMember?: boolean }>;
   createTeamAsAdmin: (input: {
     name: string;
     slug: string;
@@ -68,8 +70,52 @@ function hasInviteOrRecoveryHash(): boolean {
   return type === "invite" || type === "recovery";
 }
 
+function consumeUrlAuthError(): string | null {
+  if (typeof window === "undefined") return null;
+  const hashParams = new URLSearchParams(
+    window.location.hash.startsWith("#") ? window.location.hash.slice(1) : window.location.hash,
+  );
+  const searchParams = new URLSearchParams(window.location.search);
+  const code = hashParams.get("error_code") ?? searchParams.get("error_code");
+  const err = hashParams.get("error") ?? searchParams.get("error");
+  const desc = hashParams.get("error_description") ?? searchParams.get("error_description");
+  if (!err && !code && !desc) return null;
+
+  try {
+    const url = new URL(window.location.href);
+    for (const key of ["error", "error_code", "error_description"]) {
+      url.searchParams.delete(key);
+    }
+    const nextHash = url.hash.includes("error") ? "" : url.hash;
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${nextHash}`);
+  } catch {
+    // ignore history errors
+  }
+
+  if (code === "otp_expired") {
+    return "That sign-in or reset link has expired. Request a new link and try again.";
+  }
+  if (err === "access_denied") {
+    return desc ? desc.replace(/\+/g, " ") : "Sign-in was cancelled or denied.";
+  }
+  return (desc ?? err ?? "Authentication failed.").replace(/\+/g, " ");
+}
+
+function getSafeRedirectUrl(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const { origin, pathname, search } = window.location;
+  const safePath = pathname.startsWith("/") && !pathname.startsWith("//") ? pathname : "/";
+  const searchParams = new URLSearchParams(search);
+  for (const key of ["error", "error_code", "error_description"]) {
+    searchParams.delete(key);
+  }
+  const cleanSearch = searchParams.toString();
+  return `${origin}${safePath}${cleanSearch ? `?${cleanSearch}` : ""}`;
+}
+
 // Capture before Supabase's detectSessionInUrl clears the URL hash asynchronously.
 const INITIAL_NEEDS_PASSWORD_SETUP = hasInviteOrRecoveryHash();
+const INITIAL_URL_AUTH_ERROR = consumeUrlAuthError();
 
 let currentAuthToken: string | null = null;
 let currentActiveTeamId: string | null = null;
@@ -144,11 +190,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return null;
     }
   });
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(INITIAL_URL_AUTH_ERROR);
   const [needsPasswordSetup, setNeedsPasswordSetup] = useState<boolean>(
     () => INITIAL_NEEDS_PASSWORD_SETUP || hasInviteOrRecoveryHash(),
   );
   const prevTeamIdRef = useRef<string | null>(null);
+  const loadSeqRef = useRef(0);
+  const initialUrlErrorPendingRef = useRef<boolean>(Boolean(INITIAL_URL_AUTH_ERROR));
+
+  const clearError = useCallback(() => {
+    initialUrlErrorPendingRef.current = false;
+    setError(null);
+  }, []);
 
   const clearPasswordSetup = useCallback(() => {
     setNeedsPasswordSetup(false);
@@ -177,16 +230,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loadAccountState = useCallback(
     async (activeSession: Session | null) => {
+      const seq = ++loadSeqRef.current;
       currentAuthToken = activeSession?.access_token ?? null;
       if (!supabase || !activeSession?.user) {
         setProfile(null);
         setTeams([]);
         applyActiveTeam(null);
-        setError(null);
+        if (!initialUrlErrorPendingRef.current) {
+          setError(null);
+        }
         setLoading(false);
         return;
       }
 
+      initialUrlErrorPendingRef.current = false;
       const uid = activeSession.user.id;
       try {
         setError(null);
@@ -201,6 +258,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             .select("role, team_id, teams!inner(id, slug, name, clan_tag, logo_url, default_roster_id)")
             .eq("user_id", uid),
         ]);
+
+        if (seq !== loadSeqRef.current) return;
 
         if (profileRes.error) {
           throw profileRes.error;
@@ -259,9 +318,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           null;
         applyActiveTeam(candidate);
       } catch (err) {
+        if (seq !== loadSeqRef.current) return;
         setError(err instanceof Error ? err.message : "Failed to load PRISM account");
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [applyActiveTeam],
@@ -274,14 +336,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     let cancelled = false;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (cancelled) return;
-      setSession(data.session ?? null);
-      void loadAccountState(data.session ?? null);
-    });
+    let initialSessionReceived = false;
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (cancelled) return;
+      if (event === "INITIAL_SESSION") {
+        initialSessionReceived = true;
+      }
       if (event === "PASSWORD_RECOVERY") {
         setNeedsPasswordSetup(true);
       } else if (event === "SIGNED_OUT") {
@@ -292,17 +353,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void loadAccountState(nextSession ?? null);
     });
 
+    // Fallback in case a mock or older client does not emit INITIAL_SESSION immediately
+    void supabase.auth.getSession().then(({ data }) => {
+      if (cancelled || initialSessionReceived) return;
+      setSession(data.session ?? null);
+      void loadAccountState(data.session ?? null);
+    });
+
     return () => {
       cancelled = true;
+      loadSeqRef.current += 1;
       sub.subscription.unsubscribe();
     };
   }, [loadAccountState]);
 
   const refreshAuth = useCallback(async () => {
     if (!supabase) return;
-    const { data } = await supabase.auth.getSession();
-    setSession(data.session ?? null);
-    await loadAccountState(data.session ?? null);
+    try {
+      const { data, error: sessErr } = await supabase.auth.getSession();
+      if (sessErr) {
+        setError(sessErr.message);
+        return;
+      }
+      setSession(data.session ?? null);
+      await loadAccountState(data.session ?? null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to refresh session");
+    }
   }, [loadAccountState]);
 
   const setActiveTeam = useCallback(
@@ -315,6 +392,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     if (!supabase) return { error: "Supabase is not configured" };
+    initialUrlErrorPendingRef.current = false;
+    setError(null);
     const { error: err } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
@@ -327,12 +406,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!supabase) {
         return { error: "Supabase is not configured", needsEmailConfirmation: false };
       }
+      initialUrlErrorPendingRef.current = false;
+      setError(null);
       const { data, error: err } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
           data: { full_name: displayName.trim() },
-          emailRedirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+          emailRedirectTo: getSafeRedirectUrl(),
         },
       });
       if (err) return { error: err.message, needsEmailConfirmation: false };
@@ -344,12 +425,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [],
   );
 
+  const resendConfirmationEmail = useCallback(async (email: string) => {
+    if (!supabase) return { error: "Supabase is not configured" };
+    const trimmed = email.trim();
+    if (!trimmed) return { error: "Enter your email address." };
+    try {
+      const { error: err } = await supabase.auth.resend({
+        type: "signup",
+        email: trimmed,
+        options: {
+          emailRedirectTo: getSafeRedirectUrl(),
+        },
+      });
+      return { error: err ? err.message : null };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Failed to resend email" };
+    }
+  }, []);
+
   const sendPasswordReset = useCallback(async (email: string) => {
     if (!supabase) return { error: "Supabase is not configured" };
     const trimmed = email.trim();
     if (!trimmed) return { error: "Enter your email address." };
     const { error: err } = await supabase.auth.resetPasswordForEmail(trimmed, {
-      redirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+      redirectTo: getSafeRedirectUrl(),
     });
     return { error: err ? err.message : null };
   }, []);
@@ -367,26 +466,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithOAuth = useCallback(async (provider: "discord" | "google") => {
     if (!supabase) return { error: "Supabase is not configured" };
+    initialUrlErrorPendingRef.current = false;
+    setError(null);
     const { error: err } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: typeof window !== "undefined" ? window.location.origin : undefined,
+        redirectTo: getSafeRedirectUrl(),
       },
     });
     return { error: err ? err.message : null };
   }, []);
 
   const signOut = useCallback(async () => {
+    loadSeqRef.current += 1;
+    initialUrlErrorPendingRef.current = false;
     invalidateClientCache("all");
     void clearCrepClientCache();
     currentAuthToken = null;
     applyActiveTeam(null);
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-    setTeams([]);
-    setNeedsPasswordSetup(false);
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+    } catch {
+      // Ensure local session clears even when offline or signOut fails remotely
+    } finally {
+      setSession(null);
+      setProfile(null);
+      setTeams([]);
+      setNeedsPasswordSetup(false);
+      setError(null);
+    }
   }, [applyActiveTeam]);
 
   const redeemInviteCode = useCallback(
@@ -401,6 +511,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const row = Array.isArray(data) ? data[0] : data;
       const joinedTeamId = row?.team_id as string | undefined;
       const joinedName = row?.name as string | undefined;
+      const alreadyMember = Boolean(row?.already_member);
       if (joinedTeamId) {
         try {
           window.localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, joinedTeamId);
@@ -409,7 +520,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
       await refreshAuth();
-      return { error: null, teamId: joinedTeamId, teamName: joinedName };
+      return { error: null, teamId: joinedTeamId, teamName: joinedName, alreadyMember };
     },
     [refreshAuth],
   );
@@ -442,16 +553,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user_id: profile.id,
         role: "captain",
       });
-      if (mErr) return { error: mErr.message };
-      try {
-        window.localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, teamRow.id);
-      } catch {
-        // ignore
+      if (mErr) {
+        // Compensating delete avoids leaving an orphan zero-member team row
+        await supabase.from("teams").delete().eq("id", teamRow.id);
+        return { error: mErr.message };
       }
+      applyActiveTeam(teamRow.id);
       await refreshAuth();
       return { error: null, teamId: teamRow.id };
     },
-    [profile, refreshAuth],
+    [applyActiveTeam, profile, refreshAuth],
   );
 
   const activeTeam = useMemo(
@@ -469,12 +580,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       teams,
       activeTeam,
       error,
+      clearError,
       needsPasswordSetup,
       clearPasswordSetup,
       setActiveTeam,
       refreshAuth,
       signInWithEmail,
       signUpWithEmail,
+      resendConfirmationEmail,
       sendPasswordReset,
       updatePassword,
       signInWithOAuth,
@@ -489,12 +602,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       teams,
       activeTeam,
       error,
+      clearError,
       needsPasswordSetup,
       clearPasswordSetup,
       setActiveTeam,
       refreshAuth,
       signInWithEmail,
       signUpWithEmail,
+      resendConfirmationEmail,
       sendPasswordReset,
       updatePassword,
       signInWithOAuth,

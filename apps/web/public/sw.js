@@ -1,7 +1,7 @@
 /* PRISM Service Worker — App shell precache + LRU map cache + strict API bypass */
 const SW_VERSION = "__SW_VERSION__";
 const SHELL_CACHE = `prism-shell-${SW_VERSION}`;
-const MAPS_CACHE = "prism-maps-v1";
+const MAPS_CACHE = `prism-maps-${SW_VERSION}`;
 const MAPS_MAX_ENTRIES = 24;
 
 /** @type {string[]} */
@@ -22,19 +22,19 @@ function classifyRequest(reqUrl, method, acceptHeader, origin, hasRange) {
   if (parsed.pathname.startsWith("/maps/") && /\.(webp|png)$/i.test(parsed.pathname)) {
     return "map-lru";
   }
-  if (acceptHeader && acceptHeader.includes("text/html")) {
-    return "navigation";
-  }
   if (parsed.pathname === "/manifest.webmanifest") {
     return "manifest";
   }
   if (
+    parsed.pathname === "/offline.html" ||
     parsed.pathname.startsWith("/assets/") ||
     parsed.pathname.startsWith("/icons/") ||
-    parsed.pathname === "/apple-touch-icon.png" ||
-    parsed.pathname === "/offline.html"
+    parsed.pathname === "/apple-touch-icon.png"
   ) {
     return "shell-static";
+  }
+  if (acceptHeader && acceptHeader.includes("text/html")) {
+    return "navigation";
   }
   return "bypass";
 }
@@ -53,13 +53,6 @@ async function handleMapLru(request) {
   const cache = await caches.open(MAPS_CACHE);
   const cached = await cache.match(request);
   if (cached) {
-    // Bump recency by reinserting the response at the tail of Cache keys
-    try {
-      await cache.delete(request);
-      await cache.put(request, cached.clone());
-    } catch {
-      // Non-fatal if cache write fails on low storage
-    }
     return cached;
   }
   const response = await fetch(request);
@@ -78,15 +71,22 @@ async function handleShellStatic(request) {
   const cache = await caches.open(SHELL_CACHE);
   const cached = await cache.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
-  if (response && response.ok && response.type === "basic") {
-    try {
-      await cache.put(request, response.clone());
-    } catch {
-      // Ignore quota errors
+  try {
+    const response = await fetch(request);
+    if (response && response.ok && response.type === "basic") {
+      try {
+        await cache.put(request, response.clone());
+      } catch {
+        // Ignore quota errors
+      }
     }
+    return response;
+  } catch {
+    const parsed = new URL(request.url);
+    const fallback = await cache.match(parsed.pathname);
+    if (fallback) return fallback;
+    return new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } });
   }
-  return response;
 }
 
 async function handleManifest(request) {
@@ -154,7 +154,11 @@ self.addEventListener("activate", (event) => {
       .then((names) =>
         Promise.all(
           names
-            .filter((name) => name.startsWith("prism-shell-") && name !== SHELL_CACHE)
+            .filter(
+              (name) =>
+                (name.startsWith("prism-shell-") && name !== SHELL_CACHE) ||
+                (name.startsWith("prism-maps-") && name !== MAPS_CACHE),
+            )
             .map((name) => caches.delete(name)),
         ),
       )

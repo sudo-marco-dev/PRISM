@@ -67,8 +67,9 @@ export function registerServiceWorker(handlers: SwUpdateHandlers = {}): () => vo
   }
 
   let refreshing = false;
+  let userRequestedReload = false;
   const onControllerChange = () => {
-    if (refreshing) return;
+    if (!userRequestedReload || refreshing) return;
     refreshing = true;
     window.location.reload();
   };
@@ -83,6 +84,7 @@ export function registerServiceWorker(handlers: SwUpdateHandlers = {}): () => vo
         const promptForWorker = (worker: ServiceWorker | null) => {
           if (!worker) return;
           handlers.onUpdateReady?.(() => {
+            userRequestedReload = true;
             worker.postMessage({ type: "SKIP_WAITING" });
           });
         };
