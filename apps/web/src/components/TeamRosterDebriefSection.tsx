@@ -59,7 +59,7 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
         type="button"
         aria-pressed={focusSide === "us"}
         onClick={() => onChangeSide("us")}
-        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 truncate ${
+        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 truncate ${
           focusSide === "us"
             ? "bg-prism/20 border border-prism/50 text-prism-hi font-semibold"
             : "border border-transparent text-slate-400 hover:text-slate-200"
@@ -72,7 +72,7 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
         type="button"
         aria-pressed={focusSide === "opponent"}
         onClick={() => onChangeSide("opponent")}
-        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 ${
+        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 ${
           focusSide === "opponent"
             ? "bg-rose-500/20 border border-rose-500/50 text-rose-200 font-semibold"
             : "border border-transparent text-slate-400 hover:text-slate-200"
@@ -84,7 +84,7 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
       <button
         type="button"
         onClick={() => onChangeSide(focusSide === "us" ? "opponent" : "us")}
-        className="inline-flex items-center justify-center gap-1 text-sm sm:text-xs min-h-[44px] h-11 min-w-[44px] sm:h-9 sm:min-h-0 sm:min-w-0 px-2.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition-colors shrink-0"
+        className="inline-flex items-center justify-center gap-1 text-sm sm:text-xs min-h-[38px] h-[38px] min-w-[44px] sm:h-9 sm:min-h-0 sm:min-w-0 px-2.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition-colors shrink-0"
         title="Flip active team perspective"
         aria-label="Flip active team perspective"
       >
@@ -415,7 +415,7 @@ const FeedbackRow: React.FC<{
             <button
               type="button"
               onClick={() => onWatchClip(item.clip!.replayId, item.clip!.tMs)}
-              className="no-print inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 sm:px-2 py-1 rounded bg-prism/20 border-0 sm:border sm:border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-sm sm:text-xs transition-colors"
+              className="no-print inline-flex items-center justify-center gap-1.5 min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 px-3 sm:px-2 py-1 rounded bg-prism/20 border-0 sm:border sm:border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-sm sm:text-xs transition-colors"
               title={`Jump to ${item.clip.mapName} ${item.clip.timeLabel}`}
               aria-label={`Jump to ${item.clip.mapName} at ${item.clip.timeLabel}`}
             >

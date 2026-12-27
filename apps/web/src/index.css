@@ -116,20 +116,22 @@
   -webkit-touch-callout: none;
 }
 
-/* Prevent iOS Safari / standalone PWA forced zoom on focused inputs under 16px */
-@media (pointer: coarse) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
-  select,
-  textarea {
-    font-size: 16px !important;
+/* Keep mobile inputs compact (14px / 38px) on Android & non-iOS; prevent iOS Safari forced zoom only on iOS */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
-/* Match custom PrismSelect / PrismDatePicker triggers to native inputs on mobile */
+/* Match custom PrismSelect / PrismDatePicker triggers to crisp compact mobile inputs */
 @media (max-width: 639px) {
   [data-prism-field="true"] {
-    font-size: 16px !important;
-    min-height: 44px !important;
+    font-size: 14px !important;
+    min-height: 38px !important;
     line-height: 1.25 !important;
   }
 }

@@ -42,6 +42,12 @@ import {
   PreImportTriageModal,
   type PreImportSelectionEntry,
 } from "../components/PreImportTriageModal";
+import {
+  ActiveFilterChips,
+  FloatingFilterButton,
+  MobileFilterSheet,
+  type ActiveFilterChip,
+} from "../components/MobileFilterSheet";
 import { TeamRosterModal } from "../components/TeamRosterModal";
 import { InstallInstructionsSheet, InstallPwaBanner } from "../components/InstallPwaBanner";
 import { SortableHeader, toggleSort, type SortState } from "../components/SortableHeader";
@@ -164,6 +170,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [flaggedCount, setFlaggedCount] = useState<number>(0);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [runtimeMode, setRuntimeMode] = useState<"unknown" | "cloud" | "local">("unknown");
   const [cloudBackendReady, setCloudBackendReady] = useState(false);
   const isCloudRuntime = runtimeMode === "cloud";
@@ -1302,7 +1309,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
 
   return (
     <div
-      className="space-y-4 sm:space-y-5"
+      className="space-y-3.5 sm:space-y-5 pb-14 md:pb-0"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
@@ -1330,31 +1337,33 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         }
       }}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex items-center justify-between gap-2 pb-0">
         <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-slate-100">My Matches</h1>
-          <p className="text-xs text-[#a0a6b2]">
+          <h1 className="text-base sm:text-lg font-semibold text-slate-100">My Matches</h1>
+          <p className="hidden sm:block text-xs text-[#a0a6b2]">
             Review Garena &amp; Global CODM custom scrims, organize sessions, or import new .bin files.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 w-full sm:w-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             disabled={isRefreshing}
+            aria-label="Refresh"
             onClick={() => void refreshAll({ forceHealth: true })}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-white/10 bg-[#101214] text-sm sm:text-xs font-medium text-slate-300 hover:text-white disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded-md border border-white/10 bg-[#101214] text-xs font-medium text-slate-300 hover:text-white disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
-            Refresh
+            <span className="hidden sm:inline">Refresh</span>
           </button>
           <button
             type="button"
             onClick={() => setImportDrawerOpen((v) => !v)}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3.5 rounded-[6px] bg-bone text-canvas text-sm sm:text-xs font-semibold hover:bg-white active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 min-h-[34px] h-[34px] sm:h-9 px-3 sm:px-3.5 rounded-[6px] bg-bone text-canvas text-xs font-semibold hover:bg-white active:scale-[0.98] transition-[background-color,transform] duration-150 whitespace-nowrap"
           >
             {importDrawerOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            Import Replays
+            <span className="sm:hidden">Import</span>
+            <span className="hidden sm:inline">Import Replays</span>
           </button>
         </div>
       </div>
@@ -1388,7 +1397,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             role="tab"
             aria-selected={libraryTab === "matches"}
             onClick={() => setLibraryTab("matches")}
-            className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3.5 rounded text-sm sm:text-xs font-medium inline-flex items-center justify-center transition-colors ${
+            className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 px-3.5 rounded text-sm sm:text-xs font-medium inline-flex items-center justify-center transition-colors ${
               libraryTab === "matches"
                 ? "prism-active-surface text-[#f4f5f7]"
                 : "text-slate-400 hover:text-slate-200"
@@ -1401,7 +1410,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             role="tab"
             aria-selected={libraryTab === "history"}
             onClick={() => setLibraryTab("history")}
-            className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 rounded text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 rounded text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
               libraryTab === "history"
                 ? "prism-active-surface text-[#f4f5f7]"
                 : "text-slate-400 hover:text-slate-200"
@@ -1505,7 +1514,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         aria-label="Upload region override"
                         value={uploadRegion}
                         onChange={(e) => setUploadRegion(e.target.value as "auto" | ReplayRegion)}
-                        className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-2.5 text-base sm:text-xs text-slate-200"
+                        className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-2.5 text-sm sm:text-xs text-slate-200"
                       >
                         <option value="auto">Auto-detect</option>
                         <option value="garena">Garena</option>
@@ -1519,7 +1528,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         value={uploadScrimId}
                         onChange={(e) => setUploadScrimId(e.target.value)}
                         disabled={scrims.length === 0}
-                        className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-2.5 text-base sm:text-xs text-slate-200 disabled:opacity-50"
+                        className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-2.5 text-sm sm:text-xs text-slate-200 disabled:opacity-50"
                       >
                         <option value="">{scrims.length === 0 ? "No scrims yet" : "No scrim"}</option>
                         {scrims.map((s) => (
@@ -1537,7 +1546,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                         aria-label="Team tag for imports"
                         value={uploadTeamTag}
                         onChange={(e) => setUploadTeamTag(e.target.value)}
-                        className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-slate-200"
+                        className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-3 text-sm sm:text-xs text-slate-200"
                       />
                     </label>
                   </div>
@@ -1571,7 +1580,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       type="button"
                       disabled={busyAction === "upload" || busyAction === "local-dir"}
                       onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md bg-prism text-slate-950 font-semibold text-sm sm:text-xs hover:bg-prism-soft disabled:opacity-50"
+                      className="min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 px-3 rounded-md bg-prism text-slate-950 font-semibold text-sm sm:text-xs hover:bg-prism-soft disabled:opacity-50"
                     >
                       {busyAction === "upload" && uploadProgress
                         ? `Uploading ${uploadProgress.done}/${uploadProgress.total}...`
@@ -1773,55 +1782,51 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <div className="lg:col-span-4 rounded-lg border border-white/10 bg-[#101214] p-4 flex items-center justify-between">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4">
+            <div className="lg:col-span-4 rounded-lg border border-white/10 bg-[#101214] p-2.5 sm:p-4">
               {initialLoading ? (
-                <>
-                  <div className="space-y-2">
-                    <SkeletonBlock className="h-3 w-24" />
-                    <SkeletonBlock className="h-7 w-16" />
-                  </div>
-                  <div className="space-y-2 flex flex-col items-end">
-                    <SkeletonBlock className="h-5 w-28" />
-                    <SkeletonBlock className="h-3 w-16" />
-                  </div>
-                </>
+                <div className="grid grid-cols-3 gap-2">
+                  <SkeletonBlock className="h-10 w-full" />
+                  <SkeletonBlock className="h-10 w-full" />
+                  <SkeletonBlock className="h-10 w-full" />
+                </div>
               ) : loadError && replays.length === 0 ? (
-                <>
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-[#a0a6b2]">Matches Shown</div>
-                    <div className="text-2xl font-semibold font-mono tabular-nums text-[#949ca8] mt-0.5">
-                      —
-                    </div>
+                    <div className="text-[11px] text-[#a0a6b2]">Matches</div>
+                    <div className="text-lg sm:text-2xl font-semibold font-mono tabular-nums text-[#949ca8]">—</div>
                   </div>
                   <div className="text-right font-mono text-xs text-[#949ca8]">
                     Stats unavailable offline
                   </div>
-                </>
+                </div>
               ) : (
-                <>
-                  <div>
-                    <div className="text-xs text-[#a0a6b2]">Matches Shown</div>
-                    <div className="text-2xl font-semibold font-mono tabular-nums text-slate-100 mt-0.5">
+                <div className="grid grid-cols-3 gap-2 sm:gap-3 items-center">
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] sm:text-xs text-[#a0a6b2]">Matches</div>
+                    <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-100 leading-tight">
                       {summaryStats.count}
                     </div>
                   </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div className="text-lg font-semibold text-prism">
+                  <div className="min-w-0 sm:text-right">
+                    <div className="text-[10.5px] sm:text-xs text-[#a0a6b2]">Win Rate</div>
+                    <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-prism leading-tight">
                       {summaryStats.wins + summaryStats.losses > 0
-                        ? `${summaryStats.winRate.toFixed(1)}% Win Rate`
+                        ? `${summaryStats.winRate.toFixed(1)}%`
                         : "—"}
                     </div>
-                    <div className="text-xs text-[#a0a6b2]">
-                      {summaryStats.wins}W – {summaryStats.losses}L
-                      {summaryStats.draws > 0 ? ` – ${summaryStats.draws}D` : ""}
+                  </div>
+                  <div className="min-w-0 text-right">
+                    <div className="text-[10.5px] sm:text-xs text-[#a0a6b2]">W – L – D</div>
+                    <div className="text-sm sm:text-base font-bold font-mono tabular-nums text-slate-100 whitespace-nowrap leading-tight">
+                      {summaryStats.wins}–{summaryStats.losses}–{summaryStats.draws}
                     </div>
                   </div>
-                </>
+                </div>
               )}
             </div>
 
-            <div className="lg:col-span-8 rounded-lg border border-white/10 bg-[#101214] p-3.5 sm:p-4 space-y-3 min-w-0 overflow-hidden">
+            <div className="hidden md:block lg:col-span-8 rounded-lg border border-white/10 bg-[#101214] p-3.5 sm:p-4 space-y-3 min-w-0 overflow-hidden">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                 <div className="flex items-center gap-2 text-xs font-medium text-slate-200 shrink-0">
                   <FolderOpen className="w-4 h-4 text-prism shrink-0" />
@@ -1835,7 +1840,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       placeholder="Scrim title"
                       value={newScrimName}
                       onChange={(e) => setNewScrimName(e.target.value)}
-                      className="col-span-2 sm:col-span-1 sm:w-36 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-200"
+                      className="col-span-2 sm:col-span-1 sm:w-36 h-8 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
                     />
                     <input
                       type="text"
@@ -1843,7 +1848,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       placeholder="Opponent"
                       value={newScrimOpponent}
                       onChange={(e) => setNewScrimOpponent(e.target.value)}
-                      className="sm:w-28 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-200"
+                      className="sm:w-28 h-8 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
                     />
                     <input
                       type="text"
@@ -1851,12 +1856,12 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       aria-label="Scrim team tag"
                       value={newScrimTeamTag}
                       onChange={(e) => setNewScrimTeamTag(e.target.value)}
-                      className="sm:w-20 min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-200"
+                      className="sm:w-20 h-8 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
                     />
                     <button
                       type="submit"
                       disabled={busyAction === "scrim" || !newScrimName.trim()}
-                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3 rounded-md border border-white/12 bg-[#08090a] text-sm sm:text-xs font-medium text-slate-200 hover:border-prism/60 disabled:opacity-40 whitespace-nowrap"
+                      className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md border border-white/12 bg-[#08090a] text-xs font-medium text-slate-200 hover:border-prism/60 disabled:opacity-40 whitespace-nowrap"
                     >
                       <Plus className="w-3.5 h-3.5 text-prism" />
                       Add
@@ -1869,7 +1874,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <button
                   type="button"
                   onClick={() => updateFilterImmediate({ scrimId: "" })}
-                  className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3 rounded-md border text-sm sm:text-xs transition-colors ${
+                  className={`h-8 px-3 rounded-md border text-xs transition-colors ${
                     appliedFilters.scrimId === ""
                       ? "bg-white/10 border-white/25 text-white font-medium"
                       : "bg-[#08090a] border-white/10 text-slate-400 hover:text-slate-200"
@@ -1897,7 +1902,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                             scrimId: active ? "" : s.id,
                           })
                         }
-                        className="min-w-0 min-h-[44px] sm:min-h-[30px] px-2.5 py-1 text-left text-xs break-words"
+                        className="min-w-0 min-h-[30px] px-2.5 py-1 text-left text-xs break-words"
                       >
                         <span className="break-words">{s.name}</span>
                         {s.teamTag ? <span className="text-[#949ca8]"> [{s.teamTag}]</span> : null}
@@ -1914,9 +1919,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                             onClick={() => openEditScrim(s)}
                             aria-label={`Edit scrim ${s.name}`}
                             title="Edit scrim session"
-                            className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center text-slate-400 hover:text-prism-soft hover:bg-white/[0.04] disabled:opacity-40"
+                            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center text-slate-400 hover:text-prism-soft hover:bg-white/[0.04] disabled:opacity-40"
                           >
-                            <Pencil className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                            <Pencil className="w-3 h-3" />
                           </button>
                           <button
                             type="button"
@@ -1924,9 +1929,9 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                             onClick={() => void handleDeleteScrim(s)}
                             aria-label={`Delete scrim ${s.name}`}
                             title="Delete scrim session"
-                            className="min-w-[44px] min-h-[44px] sm:min-w-[28px] sm:min-h-[28px] inline-flex items-center justify-center border-l border-white/10 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center border-l border-white/10 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
                           >
-                            <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                            <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
                       )}
@@ -1937,15 +1942,255 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
             </div>
           </div>
 
+          {(() => {
+            const chips: ActiveFilterChip[] = [];
+            if (appliedFilters.mode) {
+              chips.push({
+                key: "mode",
+                label: appliedFilters.mode === "hardpoint" ? "HP" : appliedFilters.mode === "snd" ? "S&D" : "Control",
+                onRemove: () => updateFilterImmediate({ mode: "" }),
+              });
+            }
+            if (appliedFilters.teamTag) {
+              const label = appliedFilters.teamTag.startsWith("roster:")
+                ? rosters.find((r) => `roster:${r.id}` === appliedFilters.teamTag)?.name ?? appliedFilters.teamTag
+                : appliedFilters.teamTag;
+              chips.push({ key: "team", label, onRemove: () => updateFilterImmediate({ teamTag: "" }) });
+            }
+            if (appliedFilters.scrimId) {
+              const sName = scrims.find((s) => s.id === appliedFilters.scrimId)?.name ?? "Scrim";
+              chips.push({ key: "scrim", label: sName, onRemove: () => updateFilterImmediate({ scrimId: "" }) });
+            }
+            if (tableSearch.trim()) {
+              chips.push({ key: "search", label: `"${tableSearch.trim()}"`, onRemove: () => setTableSearch("") });
+            }
+            if (flaggedView !== "clean") {
+              chips.push({
+                key: "flagged",
+                label: flaggedView === "only" ? "Flagged Only" : "Incl. Flagged",
+                onRemove: () => setFlaggedView("clean"),
+              });
+            }
+            const clearEverything = () => {
+              clearAllFilters();
+              setTableSearch("");
+              setFlaggedView("clean");
+            };
+            return (
+              <>
+                <ActiveFilterChips
+                  chips={chips}
+                  onClearAll={chips.length > 0 ? clearEverything : undefined}
+                />
+                <FloatingFilterButton
+                  onClick={() => setMobileFiltersOpen(true)}
+                  activeCount={chips.length}
+                  label="Filters"
+                />
+                <MobileFilterSheet
+                  open={mobileFiltersOpen}
+                  onClose={() => setMobileFiltersOpen(false)}
+                  title="Matches & Filters"
+                  mode="instant"
+                  onReset={clearEverything}
+                  resetLabel="Reset"
+                  canReset={chips.length > 0}
+                >
+                  <div className="space-y-3 text-xs">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={tableSearch}
+                        onChange={(e) => setTableSearch(e.target.value)}
+                        placeholder="Search map, player, scrim..."
+                        aria-label="Search matches"
+                        className="w-full min-h-[38px] h-[38px] pl-8 pr-3 rounded-md border border-white/10 bg-[#08090a] text-sm text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                      />
+                    </div>
+
+                    <div>
+                      <span className="h-5 flex items-center text-[11px] font-medium text-slate-400">Mode</span>
+                      <div className="grid grid-cols-4 gap-1 rounded-md border border-white/10 bg-[#08090a] p-1">
+                        {(
+                          [
+                            ["", "All"],
+                            ["hardpoint", "HP"],
+                            ["snd", "S&D"],
+                            ["control", "Control"],
+                          ] as const
+                        ).map(([m, label]) => (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => updateFilterImmediate({ mode: m })}
+                            className={`h-[34px] rounded text-xs font-medium transition-colors ${
+                              appliedFilters.mode === m
+                                ? "bg-prism/20 border border-prism/40 text-prism-hi"
+                                : "text-slate-400 hover:text-slate-200 border border-transparent"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="h-5 flex items-center text-[11px] font-medium text-slate-400">Team</label>
+                        <PrismSelect
+                          aria-label="Filter matches by team"
+                          value={appliedFilters.teamTag}
+                          onChange={(e) => updateFilterImmediate({ teamTag: e.target.value })}
+                          className="w-full min-h-[38px] h-[38px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-sm text-slate-200"
+                        >
+                          <option value="">All Teams</option>
+                          {(rosters ?? []).length > 0 && (
+                            <optgroup label="Combined Rosters">
+                              {rosters.map((r) => (
+                                <option key={r.id} value={`roster:${r.id}`}>
+                                  {r.name} ({r.memberIds.length})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {(teams ?? []).length > 0 && (
+                            <optgroup label="Tags">
+                              {teams.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </PrismSelect>
+                      </div>
+                      <div className="flex flex-col justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileFiltersOpen(false);
+                            setRosterModalOpen(true);
+                          }}
+                          className="w-full h-[38px] px-3 rounded-md border border-prism/35 bg-prism/10 text-prism-hi text-xs font-medium whitespace-nowrap inline-flex items-center justify-center"
+                        >
+                          {perspective.playerId || rosters.length > 0 ? "Team / IGN" : "+ Set My IGN"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 border-t border-white/[0.08]">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-slate-400">
+                        <span>Scrim Sessions</span>
+                        {(flaggedCount > 0 || flaggedView !== "clean") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFlaggedView((prev) =>
+                                prev === "clean" ? "only" : prev === "only" ? "include" : "clean",
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
+                              flaggedView !== "clean"
+                                ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                : "border-white/10 bg-[#08090a] text-slate-300"
+                            }`}
+                          >
+                            <Flag className="w-3 h-3" />
+                            {flaggedView === "clean" ? `Flagged (${flaggedCount})` : flaggedView === "only" ? `Only (${flaggedCount})` : `All (${flaggedCount})`}
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updateFilterImmediate({ scrimId: "" })}
+                          className={`h-[34px] px-2.5 rounded-md border text-xs ${
+                            appliedFilters.scrimId === ""
+                              ? "bg-white/10 border-white/25 text-white font-medium"
+                              : "bg-[#08090a] border-white/10 text-slate-400"
+                          }`}
+                        >
+                          All Scrims
+                        </button>
+                        {scrims.map((s) => {
+                          const active = appliedFilters.scrimId === s.id;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => updateFilterImmediate({ scrimId: active ? "" : s.id })}
+                              className={`h-[34px] px-2.5 rounded-md border text-xs ${
+                                active
+                                  ? "bg-prism/15 border-prism/50 text-prism-hi font-medium"
+                                  : "bg-[#08090a] border-white/10 text-slate-300"
+                              }`}
+                            >
+                              {s.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {canManageMatches && (
+                      <form onSubmit={handleCreateScrim} className="grid grid-cols-2 gap-2 pt-2 border-t border-white/[0.08]">
+                        <input
+                          type="text"
+                          aria-label="New scrim title"
+                          placeholder="New scrim title"
+                          value={newScrimName}
+                          onChange={(e) => setNewScrimName(e.target.value)}
+                          className="col-span-2 h-[38px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-sm text-slate-200"
+                        />
+                        <input
+                          type="text"
+                          aria-label="Scrim opponent"
+                          placeholder="Opponent"
+                          value={newScrimOpponent}
+                          onChange={(e) => setNewScrimOpponent(e.target.value)}
+                          className="h-[38px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-sm text-slate-200"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busyAction === "scrim" || !newScrimName.trim()}
+                          className="h-[38px] inline-flex items-center justify-center gap-1 rounded-md border border-prism/35 bg-prism/10 text-xs font-medium text-prism-hi disabled:opacity-40"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Scrim
+                        </button>
+                      </form>
+                    )}
+
+                    {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileFiltersOpen(false);
+                          setBulkDeleteOpen(true);
+                        }}
+                        className="w-full h-[38px] inline-flex items-center justify-center gap-1.5 rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-200 text-xs font-medium"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Flagged ({flaggedVisibleReplays.length})
+                      </button>
+                    )}
+                  </div>
+                </MobileFilterSheet>
+              </>
+            );
+          })()}
+
           <div className="rounded-lg border border-white/10 bg-[#101214] overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 border-b border-white/10 px-3.5 sm:px-4 py-3 sm:py-2.5">
-              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-xs w-full sm:w-auto">
-                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-1.5">
+            <div className="hidden md:flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-4 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex items-center gap-1.5">
                   <PrismSelect
                     aria-label="Filter matches by team"
                     value={appliedFilters.teamTag}
                     onChange={(e) => updateFilterImmediate({ teamTag: e.target.value })}
-                    className="w-full sm:w-auto min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
+                    className="h-8 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
                   >
                     <option value="">All Teams</option>
                     {(rosters ?? []).length > 0 && (
@@ -1970,14 +2215,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setRosterModalOpen(true)}
-                    className="w-full sm:w-auto min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3 rounded-md border border-prism/35 bg-prism/10 text-prism-hi hover:bg-prism/20 text-sm sm:text-[11px] font-medium whitespace-nowrap inline-flex items-center justify-center"
+                    className="h-8 px-3 rounded-md border border-prism/35 bg-prism/10 text-prism-hi hover:bg-prism/20 text-[11px] font-medium whitespace-nowrap inline-flex items-center justify-center"
                     title="Set your IGN and combine teammates/subs into a roster"
                   >
                     {perspective.playerId || rosters.length > 0 ? "Team / IGN" : "+ Set My IGN"}
                   </button>
                 </div>
 
-                <div className="grid grid-cols-4 sm:flex items-center gap-1 rounded-md border border-white/10 bg-[#08090a] p-1 sm:p-0 sm:border-0 sm:bg-transparent">
+                <div className="flex items-center gap-1">
                   {(
                     [
                       ["", "All"],
@@ -1991,10 +2236,10 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       type="button"
                       aria-label={m === "" ? "All Modes" : m === "hardpoint" ? "Hardpoint" : label}
                       onClick={() => updateFilterImmediate({ mode: m })}
-                      className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-2 sm:px-2.5 rounded sm:border text-sm sm:text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`h-8 px-2.5 rounded border text-xs font-medium whitespace-nowrap transition-colors ${
                         appliedFilters.mode === m
-                          ? "bg-white/12 sm:bg-white/10 sm:border-white/25 text-white"
-                          : "text-slate-400 hover:text-slate-200 sm:bg-[#08090a] sm:border-white/10"
+                          ? "bg-white/10 border-white/25 text-white"
+                          : "text-slate-400 hover:text-slate-200 bg-[#08090a] border-white/10"
                       }`}
                     >
                       {label}
@@ -2003,72 +2248,65 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 text-xs w-full sm:w-auto">
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <div className="relative flex-1 min-w-0 sm:w-52">
-                    <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="search"
-                      value={tableSearch}
-                      onChange={(e) => setTableSearch(e.target.value)}
-                      placeholder="Search map, player, scrim..."
-                      aria-label="Search matches"
-                      className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 pl-8 pr-3 rounded-md border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
-                    />
-                  </div>
-                  {(flaggedCount > 0 || flaggedView !== "clean") && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFlaggedView((prev) =>
-                          prev === "clean" ? "only" : prev === "only" ? "include" : "clean",
-                        )
-                      }
-                      className={`shrink-0 min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 px-3 rounded-md border text-sm sm:text-xs font-medium whitespace-nowrap transition-colors ${
-                        flaggedView !== "clean"
-                          ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                          : "border-white/10 bg-[#08090a] text-slate-300 hover:text-amber-200"
-                      }`}
-                      title="Cycle between Clean Scrims Only, Flagged Only, and All Including Flagged"
-                    >
-                      <Flag className="w-3.5 h-3.5" />
-                      <span className="sm:hidden">{flaggedView === "clean" ? `Flagged (${flaggedCount})` : flaggedView === "only" ? `Only (${flaggedCount})` : `All (${flaggedCount})`}</span>
-                      <span className="hidden sm:inline">
-                        {flaggedView === "clean"
-                          ? `Show Flagged (${flaggedCount})`
-                          : flaggedView === "only"
-                            ? `Flagged Only (${flaggedCount})`
-                            : `All incl. Flagged (${flaggedCount})`}
-                      </span>
-                    </button>
-                  )}
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="relative w-52">
+                  <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={tableSearch}
+                    onChange={(e) => setTableSearch(e.target.value)}
+                    placeholder="Search map, player, scrim..."
+                    aria-label="Search matches"
+                    className="w-full h-8 pl-8 pr-3 rounded-md border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                  />
                 </div>
+                {(flaggedCount > 0 || flaggedView !== "clean") && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFlaggedView((prev) =>
+                        prev === "clean" ? "only" : prev === "only" ? "include" : "clean",
+                      )
+                    }
+                    className={`shrink-0 h-8 inline-flex items-center gap-1.5 px-3 rounded-md border text-xs font-medium whitespace-nowrap transition-colors ${
+                      flaggedView !== "clean"
+                        ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                        : "border-white/10 bg-[#08090a] text-slate-300 hover:text-amber-200"
+                    }`}
+                    title="Cycle between Clean Scrims Only, Flagged Only, and All Including Flagged"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    {flaggedView === "clean"
+                      ? `Show Flagged (${flaggedCount})`
+                      : flaggedView === "only"
+                        ? `Flagged Only (${flaggedCount})`
+                        : `All incl. Flagged (${flaggedCount})`}
+                  </button>
+                )}
 
-                <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                  <span className="hidden sm:inline text-[11px] text-[#949ca8] px-1 whitespace-nowrap">
-                    Custom rooms only
-                  </span>
-                  {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setBulkDeleteOpen(true)}
-                      className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 px-3 rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 text-sm sm:text-xs font-medium transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete Flagged ({flaggedVisibleReplays.length})
-                    </button>
-                  )}
-                  {!initialLoading && isRefreshing && <UpdatingBadge />}
-                  {hasActiveFilters && (
-                    <button
-                      type="button"
-                      onClick={clearAllFilters}
-                      className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3 rounded-md border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
+                <span className="text-[11px] text-[#949ca8] px-1 whitespace-nowrap">
+                  Custom rooms only
+                </span>
+                {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setBulkDeleteOpen(true)}
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25 text-xs font-medium transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Flagged ({flaggedVisibleReplays.length})
+                  </button>
+                )}
+                {!initialLoading && isRefreshing && <UpdatingBadge />}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="h-8 px-3 rounded-md border border-white/10 bg-[#08090a] text-xs text-slate-300 hover:text-white"
+                  >
+                    Clear filters
+                  </button>
+                )}
               </div>
             </div>
 
@@ -2085,7 +2323,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       dir: prev.dir,
                     }))
                   }
-                  className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-[#f4f5f7]"
+                  className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#101214] px-3 text-sm sm:text-xs text-[#f4f5f7]"
                 >
                   <option value="date">Sort: Date</option>
                   <option value="map">Sort: Map</option>
@@ -2098,7 +2336,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                   onClick={() =>
                     setTableSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
                   }
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3.5 rounded-md border border-white/10 bg-[#101214] text-sm sm:text-xs font-medium text-[#d4d8df]"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 px-3.5 rounded-md border border-white/10 bg-[#101214] text-sm sm:text-xs font-medium text-[#d4d8df]"
                 >
                   {tableSort.dir === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
                   {tableSort.dir === "desc" ? "Desc" : "Asc"}
@@ -2197,7 +2435,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                               value={r.scrimId ?? ""}
                               disabled={rowBusy}
                               onChange={(e) => void handleInlineScrimAssign(r, e.target.value)}
-                              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-slate-200 disabled:opacity-50"
+                              className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-3 text-sm sm:text-xs text-slate-200 disabled:opacity-50"
                             >
                               <option value="">No scrim assigned</option>
                               {scrims.map((s) => (
@@ -2213,7 +2451,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                           <button
                             type="button"
                             onClick={() => onOpenReplay(r.id)}
-                            className="flex-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md bg-prism hover:bg-prism-soft text-slate-950 font-semibold text-sm sm:text-xs"
+                            className="flex-1 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md bg-prism hover:bg-prism-soft text-slate-950 font-semibold text-sm sm:text-xs"
                           >
                             <Play className="w-3.5 h-3.5" />
                             Watch

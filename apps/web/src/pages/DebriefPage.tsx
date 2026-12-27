@@ -57,6 +57,12 @@ import {
 } from "../components/DebriefPrintReport";
 import { formatDebriefDiscordBrief } from "../lib/discordBrief";
 import { formatModeLabel } from "../lib/telemetry";
+import {
+  ActiveFilterChips,
+  FloatingFilterButton,
+  MobileFilterSheet,
+  type ActiveFilterChip,
+} from "../components/MobileFilterSheet";
 import { PrismSelect } from "../components/PrismSelect";
 
 export interface DebriefPageProps {
@@ -181,7 +187,8 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const pushToast = usePrismToast();
   const { confirm } = usePrismDialog();
   const { profile: authProfile } = useAuth();
-  const [roomType, setRoomType] = useState<"custom" | "ranked" | "all">("custom");
+  const roomType = "custom" as const;
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [focusSide, setFocusSide] = useState<"us" | "opponent">("us");
   const [sessions, setSessions] = useState<DebriefSessionItem[]>([]);
   const [selectedSessionKey, setSelectedSessionKey] = useState<string>("");
@@ -464,111 +471,92 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     <div className={debrief && debrief.mapsCount > 0 ? "has-print-report" : ""}>
       <div className="print-screen-view space-y-5">
       {/* Header & Controls */}
-      <div className="rounded-[6px] border border-white/[0.08] bg-surface p-4 space-y-3 print-card">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-base font-semibold text-slate-100 flex items-center gap-2">
-              <Award className="w-4 h-4 text-prism" aria-hidden="true" />
-              Scrim &amp; Match Debrief
+      <div className="rounded-[6px] border border-white/[0.08] bg-surface p-3 sm:p-4 space-y-2.5 sm:space-y-3 print-card">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-sm sm:text-base font-semibold text-slate-100 flex items-center gap-1.5 sm:gap-2">
+              <Award className="w-4 h-4 text-prism shrink-0" aria-hidden="true" />
+              <span className="truncate">Scrim Debrief</span>
             </h1>
-            <p className="text-xs text-slate-400 print-muted">
+            <p className={`${data?.session ? "block" : "hidden sm:block"} text-[11px] sm:text-xs text-slate-400 mt-0.5 print-muted`}>
               {data?.session
-                ? `${data.session.label} · ${debrief?.mapsCount ?? 0} maps (${debrief?.wins ?? 0}W–${debrief?.losses ?? 0}L${debrief?.draws ? `–${debrief.draws}D` : ""}) · Focus: ${debrief?.focusIgn ?? "Team Overview"}`
+                ? `${data.session.label} · ${debrief?.mapsCount ?? 0} maps (${debrief?.wins ?? 0}W–${debrief?.losses ?? 0}L${debrief?.draws ? `–${debrief.draws}D` : ""}) · ${debrief?.focusIgn ?? "Team Overview"}`
                 : "Post-session coaching summary, death causes, fight distance W–L, and VOD clip jumps"}
             </p>
           </div>
-          <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-1.5 text-xs no-print">
+          <div className="flex items-center gap-1.5 text-xs no-print shrink-0">
             {refreshing && !loading && <UpdatingBadge />}
             <button
               type="button"
               disabled={!data || !debrief || debrief.mapsCount === 0}
               onClick={() => void handleCopyBrief()}
-              className="no-print order-2 sm:order-none w-full sm:w-auto inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 py-1.5 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors"
+              className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors whitespace-nowrap"
               title="Copy formatted scrim debrief summary for Discord or group chat"
             >
               {copiedBrief ? <Check className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 text-[#a0a6b2] shrink-0" aria-hidden="true" />}
-              {copiedBrief ? "Copied" : "Copy Discord brief"}
+              <span className="sm:hidden">{copiedBrief ? "Copied" : "Copy"}</span>
+              <span className="hidden sm:inline">{copiedBrief ? "Copied" : "Copy Discord brief"}</span>
             </button>
-            <div className="order-1 sm:order-none grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-1.5">
-              <button
-                type="button"
-                disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                onClick={() => void handleExportPdf("one_page", "pdf")}
-                className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 transition-colors"
-                title="Export 1-page dark A4 executive sheet PDF (uses Print-to-PDF in cloud)"
-              >
-                <Printer className="w-3.5 h-3.5 text-prism-soft shrink-0" aria-hidden="true" />
-                {exportingPdf === "one_page:pdf" ? "Generating…" : "1-Page PDF"}
-              </button>
-              <button
-                type="button"
-                disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                onClick={() => void handleExportPdf("full", "pdf")}
-                className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40 transition-colors"
-                title="Export full multi-page dark debrief PDF (uses Print-to-PDF in cloud)"
-              >
-                <Printer className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
-                {exportingPdf === "full:pdf" ? "Generating…" : "Full PDF"}
-              </button>
-              {!serverPngUnavailable && (
-                <>
-                  <button
-                    type="button"
-                    disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                    onClick={() => void handleExportPdf("one_page", "png")}
-                    className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors"
-                    title="Download 1-page HD PNG (local Chromium; falls back to Print-to-PDF in cloud)"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-ink-2 shrink-0" aria-hidden="true" />
-                    {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                    onClick={() => void handleExportPdf("full", "png")}
-                    className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors"
-                    title="Download full HD PNG chunks (local Chromium; falls back to Print-to-PDF in cloud)"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-ink-3 shrink-0" aria-hidden="true" />
-                    {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
-                  </button>
-                </>
-              )}
-            </div>
+            <button
+              type="button"
+              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+              onClick={() => void handleExportPdf("one_page", "pdf")}
+              className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 transition-colors whitespace-nowrap"
+              title="Export 1-page dark A4 executive sheet PDF (uses Print-to-PDF in cloud)"
+            >
+              <Printer className="w-3.5 h-3.5 text-prism-soft shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{exportingPdf === "one_page:pdf" ? "…" : "PDF"}</span>
+              <span className="hidden sm:inline">{exportingPdf === "one_page:pdf" ? "Generating…" : "1-Page PDF"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+              onClick={() => void handleExportPdf("full", "pdf")}
+              className="no-print hidden sm:inline-flex items-center justify-center gap-1.5 text-xs h-9 px-3 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40 transition-colors whitespace-nowrap"
+              title="Export full multi-page dark debrief PDF (uses Print-to-PDF in cloud)"
+            >
+              <Printer className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+              {exportingPdf === "full:pdf" ? "Generating…" : "Full PDF"}
+            </button>
+            {!serverPngUnavailable && (
+              <>
+                <button
+                  type="button"
+                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                  onClick={() => void handleExportPdf("one_page", "png")}
+                  className="no-print hidden sm:inline-flex items-center justify-center gap-1.5 text-xs h-9 px-3 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors whitespace-nowrap"
+                  title="Download 1-page HD PNG (local Chromium; falls back to Print-to-PDF in cloud)"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-ink-2 shrink-0" aria-hidden="true" />
+                  {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
+                </button>
+                <button
+                  type="button"
+                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                  onClick={() => void handleExportPdf("full", "png")}
+                  className="no-print hidden sm:inline-flex items-center justify-center gap-1.5 text-xs h-9 px-3 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors whitespace-nowrap"
+                  title="Download full HD PNG chunks (local Chromium; falls back to Print-to-PDF in cloud)"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-ink-3 shrink-0" aria-hidden="true" />
+                  {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs no-print">
-          <div className="md:col-span-2">
-            <label htmlFor="debrief-room-type" className="block text-[11px] text-slate-400 mb-1">Room type</label>
-            <PrismSelect
-              id="debrief-room-type"
-              aria-label="Room type"
-              value={roomType}
-              onChange={(e) => {
-                setRoomType(e.target.value as "custom" | "ranked" | "all");
-                setSelectedSessionKey("");
-                setFocusPlayerId("");
-                setSavedObjKeys({});
-                setExpandedMaps({});
-              }}
-              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
-            >
-              <option value="custom">Custom scrims</option>
-              <option value="ranked">Ranked</option>
-              <option value="all">All rooms</option>
-            </PrismSelect>
-          </div>
-          <div className="md:col-span-4">
+        <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-12 gap-2.5 text-xs no-print">
+          <div className="md:col-span-2 lg:col-span-5 min-w-0">
             <label htmlFor="debrief-session-block" className="block text-[11px] text-slate-400 mb-1">Scrim / session block</label>
             <PrismSelect
+              id="debrief-session-block"
               aria-label="Session block"
               value={selectedSessionKey}
               onChange={(e) => {
                 setSelectedSessionKey(e.target.value);
                 void loadSessionsAndDebrief(e.target.value, focusPlayerId);
               }}
-              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full text-xs h-9 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
             >
               {sessions.length === 0 ? (
                 <option value="">No matching sessions</option>
@@ -582,7 +570,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
             </PrismSelect>
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-1 lg:col-span-4 min-w-0">
             <label className="block text-[11px] text-slate-400 mb-1">Perspective (Player / Coach Overview)</label>
             <PrismSelect
               aria-label="Focus perspective"
@@ -590,7 +578,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
               onChange={(e) => {
                 setFocusPlayerId(e.target.value);
               }}
-              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full text-xs h-9 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
             >
               <option value="">Coach Team Overview (All Roster)</option>
               {(debrief?.availablePlayers ?? []).map((p) => (
@@ -601,8 +589,8 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
             </PrismSelect>
           </div>
 
-          <div className="md:col-span-3">
-            <label className="block text-[11px] text-slate-400 mb-1">Team View (Custom Scrims)</label>
+          <div className="md:col-span-1 lg:col-span-3 min-w-0 overflow-hidden">
+            <label className="block text-[11px] text-slate-400 mb-1">Team View</label>
             <TeamSideSwitcher
               focusSide={focusSide}
               focusTeamLabel={debrief?.focusTeamLabel ?? "Team 1"}
@@ -616,6 +604,150 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         </div>
       </div>
 
+      {(() => {
+        const chips: ActiveFilterChip[] = [];
+        if (focusSide === "opponent") {
+          chips.push({
+            key: "side",
+            label: `Opponent: ${debrief?.opponentTeamLabel ?? "Team 2"}`,
+            onRemove: () => {
+              setFocusSide("us");
+              setFocusPlayerId("");
+            },
+          });
+        }
+        if (focusPlayerId) {
+          const pName =
+            (debrief?.availablePlayers ?? []).find((p) => p.playerId === focusPlayerId)?.ign ??
+            debrief?.focusIgn ??
+            "Player";
+          chips.push({
+            key: "player",
+            label: pName,
+            onRemove: () => setFocusPlayerId(""),
+          });
+        }
+        return (
+          <>
+            <ActiveFilterChips
+              chips={chips}
+              onClearAll={
+                chips.length > 0
+                  ? () => {
+                      setFocusSide("us");
+                      setFocusPlayerId("");
+                    }
+                  : undefined
+              }
+            />
+            <FloatingFilterButton
+              onClick={() => setMobileFiltersOpen(true)}
+              activeCount={chips.length}
+              label="Filters"
+            />
+            <MobileFilterSheet
+              open={mobileFiltersOpen}
+              onClose={() => setMobileFiltersOpen(false)}
+              title="Debrief Options"
+              mode="instant"
+              onReset={
+                chips.length > 0
+                  ? () => {
+                      setFocusSide("us");
+                      setFocusPlayerId("");
+                    }
+                  : undefined
+              }
+              canReset={chips.length > 0}
+            >
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="h-5 flex items-center text-[11px] font-medium text-slate-400">Scrim / session block</label>
+                  <PrismSelect
+                    aria-label="Session block"
+                    value={selectedSessionKey}
+                    onChange={(e) => {
+                      setSelectedSessionKey(e.target.value);
+                      void loadSessionsAndDebrief(e.target.value, focusPlayerId);
+                    }}
+                    className="w-full min-h-[38px] h-[38px] rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-sm text-slate-200"
+                  >
+                    {sessions.length === 0 ? (
+                      <option value="">No matching sessions</option>
+                    ) : (
+                      sessions.map((s) => (
+                        <option key={s.sessionKey} value={s.sessionKey}>
+                          {s.label} ({s.wins}W-{s.losses}L · {s.mapCount} maps)
+                        </option>
+                      ))
+                    )}
+                  </PrismSelect>
+                </div>
+
+                <div>
+                  <label className="h-5 flex items-center text-[11px] font-medium text-slate-400">Perspective</label>
+                  <PrismSelect
+                    aria-label="Focus perspective"
+                    value={focusPlayerId}
+                    onChange={(e) => setFocusPlayerId(e.target.value)}
+                    className="w-full min-h-[38px] h-[38px] rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-sm text-slate-200"
+                  >
+                    <option value="">Coach Team Overview (All Roster)</option>
+                    {(debrief?.availablePlayers ?? []).map((p) => (
+                      <option key={p.playerId} value={p.playerId}>
+                        {p.ign} {p.isPov ? "★ POV" : ""} ({p.maps} maps)
+                      </option>
+                    ))}
+                  </PrismSelect>
+                </div>
+
+                <div>
+                  <label className="h-5 flex items-center text-[11px] font-medium text-slate-400">Team View</label>
+                  <TeamSideSwitcher
+                    focusSide={focusSide}
+                    focusTeamLabel={debrief?.focusTeamLabel ?? "Team 1"}
+                    opponentTeamLabel={debrief?.opponentTeamLabel ?? "Team 2"}
+                    onChangeSide={(side) => {
+                      setFocusSide(side);
+                      setFocusPlayerId("");
+                    }}
+                  />
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.08] grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                    onClick={() => {
+                      setMobileFiltersOpen(false);
+                      void handleExportPdf("full", "pdf");
+                    }}
+                    className="h-[38px] inline-flex items-center justify-center gap-1.5 rounded-md border border-white/[0.12] bg-[#171a1f] text-xs font-medium text-slate-200 disabled:opacity-40"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+                    Full PDF
+                  </button>
+                  {!serverPngUnavailable && (
+                    <button
+                      type="button"
+                      disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                      onClick={() => {
+                        setMobileFiltersOpen(false);
+                        void handleExportPdf("one_page", "png");
+                      }}
+                      className="h-[38px] inline-flex items-center justify-center gap-1.5 rounded-md border border-white/[0.14] bg-raised text-xs font-medium text-bone disabled:opacity-40"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-ink-2 shrink-0" aria-hidden="true" />
+                      1-Page PNG
+                    </button>
+                  )}
+                </div>
+              </div>
+            </MobileFilterSheet>
+          </>
+        );
+      })()}
+
       {errorMsg && (
         <InlineErrorBanner
           message={errorMsg}
@@ -625,9 +757,9 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
       )}
 
       {loading && !debrief ? (
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+        <div className="grid grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3">
           {Array.from({ length: 6 }).map((_, i) => (
-            <SkeletonBlock key={i} className="h-20 rounded-lg" />
+            <SkeletonBlock key={i} className="h-[72px] sm:h-20 rounded-lg" />
           ))}
         </div>
       ) : !debrief || debrief.mapsCount === 0 ? (
@@ -639,68 +771,68 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           <TeamBriefOverviewPanel teamBrief={debrief.teamBrief} />
 
           {/* 6 KPI Tiles */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 print:grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 md:grid-cols-3 lg:grid-cols-6 print:grid-cols-3 gap-2 sm:gap-3">
             {[
               {
-                label: "Match Rating",
+                label: "Rating",
                 value: debrief.kpis.rating.toFixed(2),
-                sub: formatDelta(debrief.kpis.ratingDelta, "", 2) ?? "1.00 = lobby avg",
+                sub: formatDelta(debrief.kpis.ratingDelta, "", 2) ?? "1.00 avg",
                 accent: debrief.kpis.rating >= 1.05 ? "text-prism-soft" : debrief.kpis.rating < 0.92 ? "text-rose-300" : "text-slate-100",
               },
               {
                 label: "K / D",
                 value: debrief.kpis.kd.toFixed(2),
-                sub: `${debrief.kpis.kills}K / ${debrief.kpis.deaths}D${debrief.kpis.kdDelta !== null ? ` (${debrief.kpis.kdDelta >= 0 ? "+" : ""}${debrief.kpis.kdDelta.toFixed(2)})` : ""}`,
+                sub: `${debrief.kpis.kills}K/${debrief.kpis.deaths}D${debrief.kpis.kdDelta !== null ? ` (${debrief.kpis.kdDelta >= 0 ? "+" : ""}${debrief.kpis.kdDelta.toFixed(2)})` : ""}`,
                 accent: debrief.kpis.kd >= 1 ? "text-prism-soft" : "text-amber-300",
               },
               {
-                label: debrief.kpis.hasSnd && debrief.kpis.sndAdr !== null ? "S&D ADR" : "Dmg / Map",
+                label: debrief.kpis.hasSnd && debrief.kpis.sndAdr !== null ? "S&D ADR" : "Dmg/Map",
                 value:
                   debrief.kpis.hasSnd && debrief.kpis.sndAdr !== null
                     ? `${Math.round(debrief.kpis.sndAdr)}`
                     : debrief.kpis.dmgPerMap !== null
                       ? `${Math.round(debrief.kpis.dmgPerMap)}`
                       : "—",
-                sub: debrief.kpis.dmgPerMap !== null ? `${Math.round(debrief.kpis.dmgPerMap)} total dmg/map` : "No damage telemetry",
+                sub: debrief.kpis.dmgPerMap !== null ? `${Math.round(debrief.kpis.dmgPerMap)} dmg` : "No dmg",
                 accent: "text-slate-100",
               },
               {
-                label: "Hill Time / Map",
+                label: "Hill / Map",
                 value: formatHillMmSs(debrief.kpis.hillTimeSecPerMap),
                 sub:
                   formatDelta(debrief.kpis.hillTimeDeltaSec, "s", 0) ??
-                  (debrief.kpis.hasHp ? "Hardpoint objective" : "No HP maps"),
+                  (debrief.kpis.hasHp ? "HP obj" : "No HP"),
                 accent: "text-sky-300",
               },
               {
-                label: "Deaths Traded",
+                label: "Traded",
                 value: debrief.kpis.deathsTradedPct !== null ? `${debrief.kpis.deathsTradedPct.toFixed(0)}%` : "—",
-                sub: `${debrief.whyYouDied.tradedPct.toFixed(0)}% lobby trade rate`,
+                sub: `${debrief.whyYouDied.tradedPct.toFixed(0)}% lobby`,
                 accent: (debrief.kpis.deathsTradedPct ?? 0) >= 45 ? "text-prism-soft" : "text-amber-300",
               },
               {
-                label: "Avg Alive / Life",
+                label: "Avg Alive",
                 value:
                   debrief.kpis.avgAliveSecPerLife !== null
                     ? `${debrief.kpis.avgAliveSecPerLife.toFixed(1)}s`
                     : "—",
-                sub: `${debrief.wins}W – ${debrief.losses}L session`,
+                sub: `${debrief.wins}W–${debrief.losses}L`,
                 accent: "text-slate-100",
               },
             ].map((tile) => (
               <div
                 key={tile.label}
-                className="rounded-lg border border-white/[0.08] bg-[#101214] p-3 print-card"
+                className="rounded-lg border border-white/[0.08] bg-[#101214] p-2.5 sm:p-3 min-w-0 print-card"
               >
-                <div className="text-[11px] text-slate-400 print-muted">{tile.label}</div>
-                <div className={`text-xl font-bold tabular-nums mt-0.5 ${tile.accent}`}>{tile.value}</div>
-                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug print-muted">{tile.sub}</div>
+                <div className="text-[10.5px] sm:text-[11px] text-slate-400 leading-tight whitespace-nowrap print-muted">{tile.label}</div>
+                <div className={`text-base sm:text-xl font-bold tabular-nums mt-0.5 leading-tight ${tile.accent}`}>{tile.value}</div>
+                <div className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 leading-snug print-muted">{tile.sub}</div>
               </div>
             ))}
           </div>
 
           {debrief.mechanics && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 print-card">
+            <div className="grid grid-cols-3 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5 print-card">
               {[
                 { label: "Slides / Map", value: debrief.mechanics.slidesPerMap.toFixed(1) },
                 { label: "Jumps / Map", value: debrief.mechanics.jumpsPerMap.toFixed(1) },
@@ -849,7 +981,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                                 key={`${clip.replayId}-${clip.tMs}-${cIdx}`}
                                 type="button"
                                 onClick={() => onOpenReplay(clip.replayId, clip.tMs)}
-                                className="inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded bg-[#08090a] border border-white/[0.1] text-prism-soft hover:border-prism"
+                                className="inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded bg-[#08090a] border border-white/[0.1] text-prism-soft hover:border-prism"
                               >
                                 <Play className="w-3 h-3 sm:w-2.5 sm:h-2.5 fill-current shrink-0" />
                                 {clip.mapName} {clip.timeLabel}
@@ -860,7 +992,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                                 type="button"
                                 disabled={alreadySaved}
                                 onClick={() => handleMakeObjective(idx, item.suggestObjective!)}
-                                className={`w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded border font-medium ${
+                                className={`w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded border font-medium ${
                                   alreadySaved
                                     ? "border-prism/40 bg-prism/20 text-prism-hi"
                                     : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
@@ -1108,7 +1240,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                               [m.replayId]: !prev[m.replayId],
                             }))
                           }
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 px-3 rounded border border-white/10 bg-[#08090a] text-sm text-slate-300"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] h-[38px] px-3 rounded border border-white/10 bg-[#08090a] text-sm text-slate-300"
                         >
                           {expanded ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
                           Rotations
@@ -1117,7 +1249,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                       <button
                         type="button"
                         onClick={() => onOpenReplay(m.replayId)}
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 px-4 rounded bg-prism/15 border border-prism/35 text-sm font-medium text-prism-hi"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] h-[38px] px-4 rounded bg-prism/15 border border-prism/35 text-sm font-medium text-prism-hi"
                       >
                         <Play className="w-3.5 h-3.5 fill-current shrink-0" />
                         Watch
@@ -1329,7 +1461,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                       value={reviewerName}
                       onChange={(e) => setReviewerName(e.target.value)}
                       placeholder="Reviewer / Player Name"
-                      className="w-full sm:flex-1 text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+                      className="w-full sm:flex-1 text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
                     />
                     <div className="flex items-center gap-0.5 sm:gap-1" aria-label="Star rating">
                       {[1, 2, 3, 4, 5].map((n) => (
@@ -1338,7 +1470,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                           type="button"
                           onClick={() => setStars(n)}
                           aria-label={`${n} stars`}
-                          className="min-w-[44px] min-h-[44px] h-11 sm:min-w-0 sm:min-h-0 sm:h-auto sm:p-0.5 inline-flex items-center justify-center rounded"
+                          className="min-w-[44px] min-h-[38px] h-[38px] sm:min-w-0 sm:min-h-0 sm:h-auto sm:p-0.5 inline-flex items-center justify-center rounded"
                         >
                           <Star
                             className={`w-5 h-5 sm:w-4 sm:h-4 ${
@@ -1369,7 +1501,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                           step={1}
                           value={axis.val}
                           onChange={(e) => axis.set(Number(e.target.value))}
-                          className="w-full accent-prism min-h-[44px] h-11 sm:min-h-0 sm:h-auto"
+                          className="w-full accent-prism min-h-[38px] h-[38px] sm:min-h-0 sm:h-auto"
                         />
                       </div>
                     ))}
@@ -1380,13 +1512,13 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                     placeholder="Key callout / discipline takeaways from this session..."
                     value={reviewNotes}
                     onChange={(e) => setReviewNotes(e.target.value)}
-                    className="w-full text-base sm:text-xs min-h-[88px] sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-2 sm:py-1.5 text-slate-200"
+                    className="w-full text-sm sm:text-xs min-h-[88px] sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-2 sm:py-1.5 text-slate-200"
                   />
 
                   <button
                     type="submit"
                     disabled={savingReview || !reviewerName.trim()}
-                    className="w-full sm:w-auto text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 sm:px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
+                    className="w-full sm:w-auto text-sm sm:text-xs min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 px-4 sm:px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
                   >
                     {savingReview ? "Saving..." : "Submit Session Review"}
                   </button>

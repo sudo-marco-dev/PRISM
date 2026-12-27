@@ -1567,6 +1567,54 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     expect(screen.getByText("83.3%")).toBeInTheDocument();
   });
 
+  it("removes Ranked / Room Type UI, opens MobileFilterSheet via floating button, and toggles Map breakdown cap", async () => {
+    mockFetchJson({
+      "GET /api/scrims": () => ({ scrims: [] }),
+      "GET /api/replays": () => ({ replays: [] }),
+      "GET /api/maps": () => ({ maps: [], calibrations: [] }),
+      "GET /api/teams": () => ({ teams: ["Alpha"] }),
+      "GET /api/analytics/my-stats": () => ({ roomType: "custom", profile: null }),
+      "POST /api/analytics/heatmap": () => ({ kind: "deaths", totalPoints: 0, clusteredPoints: 0, noisePoints: 0, clusters: [] }),
+      "GET /api/analytics/overview": () => ({
+        matchCount: 14,
+        wins: 8,
+        losses: 6,
+        draws: 0,
+        winRate: 57.1,
+        includeTraining: false,
+        includeBots: false,
+        modeBreakdown: [{ mode: "hardpoint", matches: 14, wins: 8, winRate: 57.1 }],
+        mapBreakdown: [
+          { mapId: 1, mapName: "Takeoff", matches: 2, wins: 2, winRate: 100 },
+          { mapId: 2, mapName: "Summit", matches: 2, wins: 1, winRate: 50 },
+          { mapId: 3, mapName: "Raid", matches: 2, wins: 1, winRate: 50 },
+          { mapId: 4, mapName: "Tunisia", matches: 2, wins: 1, winRate: 50 },
+          { mapId: 5, mapName: "Hacienda", matches: 2, wins: 1, winRate: 50 },
+          { mapId: 6, mapName: "Combine", matches: 2, wins: 1, winRate: 50 },
+          { mapId: 7, mapName: "Arsenal", matches: 2, wins: 1, winRate: 50 },
+        ],
+        players: [],
+      }),
+    });
+
+    render(<StatsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("57.1%")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole("button", { name: /Ranked/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /Room type filter/i })).not.toBeInTheDocument();
+
+    const showAllBtn = screen.getByRole("button", { name: "Show all (7)" });
+    fireEvent.click(showAllBtn);
+    expect(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("floating-filter-button"));
+    expect(screen.getByRole("dialog", { name: /Scrim Filters/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Close Scrim Filters/i }));
+    expect(screen.queryByRole("dialog", { name: /Scrim Filters/i })).not.toBeInTheDocument();
+  });
+
   it("orients LibraryPage WIN/LOSS badge by focusTeam and supports direct match switching in ReplayPage", async () => {
     const sumLoss = {
       ...makeSummary(),

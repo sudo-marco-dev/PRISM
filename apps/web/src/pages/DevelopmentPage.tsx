@@ -257,7 +257,7 @@ export const DevelopmentPage: React.FC = () => {
             type="button"
             onClick={() => setStatusMsg(null)}
             aria-label="Dismiss status message"
-            className="inline-flex items-center justify-center shrink-0 text-sm sm:text-xs text-prism-soft hover:text-white min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
+            className="inline-flex items-center justify-center shrink-0 text-sm sm:text-xs text-prism-soft hover:text-white min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
           >
             Dismiss
           </button>
@@ -296,7 +296,7 @@ export const DevelopmentPage: React.FC = () => {
             placeholder="Objective title (e.g. Stay tradeable)"
             value={objTitle}
             onChange={(e) => setObjTitle(e.target.value)}
-            className="md:col-span-2 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
+            className="md:col-span-2 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-sm sm:text-xs text-slate-200"
           />
           <PrismSelect
             aria-label="Objective metric"
@@ -311,7 +311,7 @@ export const DevelopmentPage: React.FC = () => {
                 setScopeMode(def.scopeMode);
               }
             }}
-            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+            className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
           >
             {Object.entries(METRIC_LABELS).map(([k, label]) => (
               <option key={k} value={k}>
@@ -324,7 +324,7 @@ export const DevelopmentPage: React.FC = () => {
               aria-label="Comparator"
               value={comparator}
               onChange={(e) => setComparator(e.target.value as "lte" | "gte")}
-              className="w-20 sm:w-16 shrink-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2 sm:px-1.5 text-base sm:text-xs text-slate-200 font-mono"
+              className="w-20 sm:w-16 shrink-0 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2 sm:px-1.5 text-sm sm:text-xs text-slate-200 font-mono"
             >
               <option value="lte">&lt;=</option>
               <option value="gte">&gt;=</option>
@@ -336,14 +336,14 @@ export const DevelopmentPage: React.FC = () => {
               aria-label="Target value"
               value={targetValue}
               onChange={(e) => setTargetValue(e.target.value)}
-              className="flex-1 min-w-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
+              className="flex-1 min-w-0 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200 font-mono"
             />
           </div>
           <PrismSelect
             aria-label="Scope mode"
             value={scopeMode}
             onChange={(e) => setScopeMode(e.target.value as typeof scopeMode)}
-            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
+            className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
           >
             <option value="all">All Modes</option>
             <option value="hardpoint">Hardpoint</option>
@@ -353,7 +353,7 @@ export const DevelopmentPage: React.FC = () => {
           <button
             type="submit"
             disabled={submittingObj || !objTitle.trim() || targetValue.trim() === ""}
-            className="inline-flex items-center justify-center gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold px-3 hover:bg-prism-soft disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold px-3 hover:bg-prism-soft disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
             {submittingObj ? "Adding..." : "Add Goal"}
@@ -394,7 +394,7 @@ export const DevelopmentPage: React.FC = () => {
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleToggleObjective(obj)}
-                        className="inline-flex items-center justify-center px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-[11px] text-slate-300 hover:text-white disabled:opacity-50"
+                        className="inline-flex items-center justify-center px-3 sm:px-2.5 min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-[11px] text-slate-300 hover:text-white disabled:opacity-50"
                       >
                         {obj.active ? "Pause" : "Resume"}
                       </button>
@@ -461,7 +461,7 @@ export const DevelopmentPage: React.FC = () => {
               allowClear={false}
               value={loggedDate}
               onChange={(e) => setLoggedDate(e.target.value)}
-              className="w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200 font-mono min-w-[132px]"
+              className="w-full sm:w-auto min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-sm sm:text-xs text-slate-200 font-mono min-w-[132px]"
             />
           </div>
 
@@ -477,7 +477,7 @@ export const DevelopmentPage: React.FC = () => {
                   setMood(existingLogForDate.mood);
                   setMentalNotes(existingLogForDate.notes ?? "");
                 }}
-                className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 sm:px-1.5 rounded border border-amber-400/40 sm:border-transparent bg-amber-500/10 sm:bg-transparent text-sm sm:text-[11px] sm:underline hover:text-white font-medium shrink-0"
+                className="inline-flex items-center justify-center min-h-[38px] h-[38px] sm:h-7 sm:min-h-0 px-3 sm:px-1.5 rounded border border-amber-400/40 sm:border-transparent bg-amber-500/10 sm:bg-transparent text-sm sm:text-[11px] sm:underline hover:text-white font-medium shrink-0"
               >
                 Load values
               </button>
@@ -514,7 +514,7 @@ export const DevelopmentPage: React.FC = () => {
                       max={10}
                       value={slider.val}
                       onChange={(e) => slider.set(Number(e.target.value))}
-                      className="w-full accent-prism min-h-[44px] h-11 sm:min-h-0 sm:h-8 py-2 cursor-pointer"
+                      className="w-full accent-prism min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 py-2 cursor-pointer"
                     />
                   </div>
                 </div>
@@ -530,13 +530,13 @@ export const DevelopmentPage: React.FC = () => {
             placeholder="Quick note (warmup, tilt trigger, focus cue)..."
             value={mentalNotes}
             onChange={(e) => setMentalNotes(e.target.value)}
-            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
+            className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-sm sm:text-xs text-slate-200"
           />
 
           <button
             type="submit"
             disabled={savingMental}
-            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50"
+            className="w-full min-h-[38px] h-[38px] sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50"
           >
             {savingMental
               ? "Saving..."
@@ -645,7 +645,7 @@ export const DevelopmentPage: React.FC = () => {
                         setMood(l.mood);
                         setMentalNotes(l.notes ?? "");
                       }}
-                      className="inline-flex items-center hover:text-prism-soft min-h-[44px] h-11 sm:h-6 sm:min-h-0 pl-2 pr-1.5 sm:px-1.5 text-sm sm:text-[11px]"
+                      className="inline-flex items-center hover:text-prism-soft min-h-[38px] h-[38px] sm:h-6 sm:min-h-0 pl-2 pr-1.5 sm:px-1.5 text-sm sm:text-[11px]"
                       title={`Load ${l.loggedDate} into form`}
                     >
                       {l.loggedDate}
@@ -666,7 +666,7 @@ export const DevelopmentPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowAllLogs((v) => !v)}
-                  className="inline-flex items-center text-sm sm:text-[11px] text-prism-soft hover:underline min-h-[44px] h-11 sm:h-6 sm:min-h-0 px-1"
+                  className="inline-flex items-center text-sm sm:text-[11px] text-prism-soft hover:underline min-h-[38px] h-[38px] sm:h-6 sm:min-h-0 px-1"
                 >
                   {showAllLogs ? "Show latest 7" : `Show all ${allLogs.length} check-ins`}
                 </button>
