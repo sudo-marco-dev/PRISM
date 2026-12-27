@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-import { MotionConfig, motion } from "motion/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   ArrowDown,
   BarChart3,
@@ -18,7 +18,15 @@ import {
   X,
 } from "lucide-react";
 import { CountUpStat } from "../components/CountUpStat";
-import { RevealBlock, TACTICAL_EASE, TacticalReticleBg } from "../components/MotionPrimitives";
+import { LandingReplayPreview } from "../components/LandingReplayPreview";
+import {
+  RevealBlock,
+  TACTICAL_EASE,
+  TacticalReticleBg,
+  useBodyScrollLock,
+  useEscapeTopmost,
+  useFocusTrap,
+} from "../components/MotionPrimitives";
 import { DiscordBrandIcon, GoogleBrandIcon } from "../components/OAuthIcons";
 import { TeamMarquee } from "../components/TeamMarquee";
 import { useAuth } from "../context/AuthContext";
@@ -50,164 +58,12 @@ function detectJoinRouteIntent(): boolean {
   return path.startsWith("/join") || params.has("code") || params.has("invite");
 }
 
-/** Interactive sample preview so visitors see PRISM's real layout before signing in */
-const ProductPreviewShowcase: React.FC = () => {
-  const [previewTab, setPreviewTab] = useState<"replay" | "debrief">("replay");
-
-  return (
-    <div className="rounded-[10px] border border-white/[0.1] bg-surface overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-[#0c0e11]">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-2 h-2 rounded-full bg-prism shrink-0" aria-hidden="true" />
-          <span className="text-xs font-medium text-bone truncate">
-            Sample preview · Standoff Hardpoint
-          </span>
-          <span className="hidden sm:inline font-mono text-[11px] text-[#9aa3b2] whitespace-nowrap">
-            Illustrative data
-          </span>
-        </div>
-        <div role="tablist" aria-label="Product preview mode" className="inline-flex rounded-md border border-white/10 bg-[#08090a] p-0.5 gap-0.5">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={previewTab === "replay"}
-            onClick={() => setPreviewTab("replay")}
-            className={`min-h-[44px] sm:min-h-[34px] px-3 rounded text-xs font-medium transition-colors whitespace-nowrap ${
-              previewTab === "replay" ? "bg-raised text-bone" : "text-[#9aa3b2] hover:text-bone"
-            }`}
-          >
-            2D replay
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={previewTab === "debrief"}
-            onClick={() => setPreviewTab("debrief")}
-            className={`min-h-[44px] sm:min-h-[34px] px-3 rounded text-xs font-medium transition-colors whitespace-nowrap ${
-              previewTab === "debrief" ? "bg-raised text-bone" : "text-[#9aa3b2] hover:text-bone"
-            }`}
-          >
-            Debrief sheet
-          </button>
-        </div>
-      </div>
-
-      {previewTab === "replay" ? (
-        <div className="grid grid-cols-1 md:grid-cols-[1.5fr_1fr] divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
-          <div className="p-4 bg-[#08090a]">
-            <svg
-              viewBox="0 0 420 210"
-              className="w-full h-auto rounded-md border border-white/[0.08] bg-[#0c0e11]"
-              role="img"
-              aria-label="Schematic 2D Hardpoint minimap preview showing lane geometry, rotation arrows, and kill trace"
-            >
-              {/* Subtle map grid */}
-              <path
-                d="M70 0V210M140 0V210M210 0V210M280 0V210M350 0V210M0 70H420M0 140H420"
-                stroke="rgba(244,245,247,0.05)"
-                strokeWidth="1"
-              />
-              {/* Building block geometry */}
-              <rect x="44" y="34" width="66" height="44" rx="3" fill="#171a1f" stroke="rgba(244,245,247,0.12)" />
-              <rect x="160" y="24" width="90" height="36" rx="3" fill="#171a1f" stroke="rgba(244,245,247,0.12)" />
-              <rect x="302" y="38" width="76" height="52" rx="3" fill="#171a1f" stroke="rgba(244,245,247,0.12)" />
-              <rect x="52" y="128" width="84" height="48" rx="3" fill="#171a1f" stroke="rgba(244,245,247,0.12)" />
-              <rect x="278" y="130" width="92" height="44" rx="3" fill="#171a1f" stroke="rgba(244,245,247,0.12)" />
-
-              {/* Active Hardpoint zone */}
-              <rect
-                x="166"
-                y="84"
-                width="82"
-                height="56"
-                rx="4"
-                fill="rgba(212,255,59,0.1)"
-                stroke="#d4ff3b"
-                strokeWidth="1.5"
-                strokeDasharray="5 4"
-              />
-              <text x="207" y="116" textAnchor="middle" fill="#e2ff70" fontSize="11" fontFamily="monospace" fontWeight="600">
-                P2 · 28s
-              </text>
-
-              {/* Early rotation vector */}
-              <path
-                d="M118 118 Q145 110 174 106"
-                fill="none"
-                stroke="#d4ff3b"
-                strokeWidth="1.5"
-                strokeDasharray="4 4"
-                opacity="0.85"
-              />
-
-              {/* Kill line trace */}
-              <line x1="234" y1="98" x2="292" y2="112" stroke="#fb7185" strokeWidth="1.5" opacity="0.9" />
-
-              {/* Team A markers */}
-              <circle cx="118" cy="118" r="6" fill="#d4ff3b" />
-              <circle cx="182" cy="100" r="6" fill="#d4ff3b" />
-              <circle cx="234" cy="98" r="6" fill="#d4ff3b" />
-              <circle cx="196" cy="134" r="6" fill="#d4ff3b" />
-
-              {/* Team B markers */}
-              <circle cx="292" cy="112" r="6" fill="#08090a" stroke="#fb7185" strokeWidth="2.5" />
-              <line x1="288" y1="108" x2="296" y2="116" stroke="#fb7185" strokeWidth="1.5" />
-              <line x1="296" y1="108" x2="288" y2="116" stroke="#fb7185" strokeWidth="1.5" />
-              <circle cx="332" cy="116" r="6" fill="#fb7185" />
-              <circle cx="268" cy="64" r="6" fill="#fb7185" />
-            </svg>
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[#9aa3b2] tabular-nums">
-              <span>02:14 / 08:42</span>
-              <span>Team A 164 — 142 Team B</span>
-              <span>Multi-POV synced</span>
-            </div>
-          </div>
-
-          <div className="p-4 space-y-3 text-xs">
-            <div className="font-medium text-bone">What the canvas tracks</div>
-            <ul className="space-y-2.5 text-[#b5bcc9]">
-              <li className="flex items-start gap-2">
-                <span className="w-2 h-2 rounded-full bg-prism mt-1.5 shrink-0" />
-                <span>Player trajectories, facing cones, and early rotation timings</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-2 h-2 rounded-full bg-opp mt-1.5 shrink-0" />
-                <span>Kill traces, trade windows, and utility impacts</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-2 h-2 rounded-full bg-bone mt-1.5 shrink-0" />
-                <span>Coach telestrator arrows and timestamped round notes</span>
-              </li>
-            </ul>
-            <p className="text-[11px] text-[#9aa3b2] pt-1 border-t border-white/[0.08]">
-              Sign in with your team invite to upload `.bin` scrim replays and inspect real matches.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#08090a]">
-          {[
-            { label: "Sample score", value: "250 – 218", meta: "Hardpoint win" },
-            { label: "Untraded deaths", value: "31%", meta: "Target under 25%" },
-            { label: "First blood win", value: "68%", meta: "Across 12 fights" },
-            { label: "Early rotate", value: "11.4s", meta: "Avg pre-unlock" },
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="rounded-md border border-white/[0.08] bg-surface p-3 space-y-1 min-w-0"
-            >
-              <div className="text-[11px] text-[#9aa3b2] truncate">{item.label}</div>
-              <div className="font-mono text-lg font-semibold text-bone tabular-nums whitespace-nowrap">
-                {item.value}
-              </div>
-              <div className="text-[11px] text-[#9aa3b2] truncate">{item.meta}</div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
+function detectAutoOpenAuthModal(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  const path = window.location.pathname.toLowerCase();
+  return (path.startsWith("/join") && (params.has("code") || params.has("invite"))) || params.has("code") || params.has("invite");
+}
 
 export const AuthGatePage: React.FC = () => {
   const {
@@ -225,6 +81,12 @@ export const AuthGatePage: React.FC = () => {
     profile,
     user,
   } = useAuth();
+
+  const isJoinIntent = detectJoinRouteIntent();
+  const isInAppWebView = detectInAppBrowser();
+  const isIosStandalone = detectIosDevice() && detectStandalone();
+
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => detectAutoOpenAuthModal());
   const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -241,12 +103,48 @@ export const AuthGatePage: React.FC = () => {
 
   const [publicStats, setPublicStats] = useState<PublicPrismStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(true);
-  const signInRef = useRef<HTMLElement | null>(null);
+  const modalRef = useRef<HTMLDivElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const openBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  const isJoinIntent = detectJoinRouteIntent();
-  const isInAppWebView = detectInAppBrowser();
-  const isIosStandalone = detectIosDevice() && detectStandalone();
+  const closeAuthModal = useCallback(() => {
+    if (busy !== null) return;
+    setAuthModalOpen(false);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    window.setTimeout(() => openBtnRef.current?.focus(), 0);
+  }, [busy]);
+
+  const openAuthModal = useCallback((initialMode: "signin" | "signup" = "signin") => {
+    setMode(initialMode);
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setShowResendEmail(false);
+    clearError?.();
+    setAuthModalOpen(true);
+  }, [clearError]);
+
+  useBodyScrollLock(authModalOpen && !needsPasswordSetup);
+  useFocusTrap(authModalOpen && !needsPasswordSetup, modalRef, { skipInitialFocus: true });
+  useEscapeTopmost(authModalOpen && !needsPasswordSetup, closeAuthModal);
+
+  // Focus email input cleanly when opening the modal (on desktop) or switching auth modes
+  useEffect(() => {
+    if (!authModalOpen || needsPasswordSetup) return;
+    const id = window.setTimeout(() => {
+      if (window.innerWidth >= 640) {
+        emailInputRef.current?.focus({ preventScroll: true });
+      }
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, [authModalOpen, needsPasswordSetup]);
+
+  // Surface OAuth or Supabase callback auth errors automatically inside the modal
+  useEffect(() => {
+    if (authError && !needsPasswordSetup) {
+      setAuthModalOpen(true);
+    }
+  }, [authError, needsPasswordSetup]);
 
   // Clear local banners when switching between password-setup and standard auth views
   useEffect(() => {
@@ -272,13 +170,6 @@ export const AuthGatePage: React.FC = () => {
       active = false;
     };
   }, [needsPasswordSetup]);
-
-  const scrollToSignIn = () => {
-    signInRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    window.setTimeout(() => {
-      emailInputRef.current?.focus({ preventScroll: true });
-    }, 300);
-  };
 
   const handlePasswordSetupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,7 +224,7 @@ export const AuthGatePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="min-h-[44px] px-3 rounded-md border border-white/10 text-xs font-medium text-[#d4d8df] hover:text-white inline-flex items-center gap-1.5 shrink-0"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-white/10 text-sm sm:text-xs font-medium text-[#d4d8df] hover:text-white inline-flex items-center gap-1.5 shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Sign out
@@ -354,7 +245,7 @@ export const AuthGatePage: React.FC = () => {
 
             <form onSubmit={(e) => void handlePasswordSetupSubmit(e)} className="space-y-3.5">
               <div className="space-y-1.5">
-                <label htmlFor="prism-new-password" className="text-xs text-slate-200">
+                <label htmlFor="prism-new-password" className="text-xs font-medium text-slate-200">
                   New password
                 </label>
                 <div className="relative">
@@ -367,7 +258,7 @@ export const AuthGatePage: React.FC = () => {
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Minimum 8 characters"
-                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                   />
                   <button
                     type="button"
@@ -381,7 +272,7 @@ export const AuthGatePage: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="prism-confirm-password" className="text-xs text-slate-200">
+                <label htmlFor="prism-confirm-password" className="text-xs font-medium text-slate-200">
                   Confirm password
                 </label>
                 <div className="relative">
@@ -394,7 +285,7 @@ export const AuthGatePage: React.FC = () => {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your new password"
-                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                   />
                   <button
                     type="button"
@@ -419,7 +310,7 @@ export const AuthGatePage: React.FC = () => {
               <button
                 type="submit"
                 disabled={busy !== null}
-                className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
               >
                 {busy === "password" ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -438,7 +329,7 @@ export const AuthGatePage: React.FC = () => {
                   setErrorMsg(null);
                   clearPasswordSetup();
                 }}
-                className="min-h-[44px] px-4 rounded-md text-[#d4d8df] hover:text-prism-soft transition-colors disabled:opacity-50 font-medium"
+                className="min-h-[44px] px-4 rounded-md text-sm sm:text-xs text-[#d4d8df] hover:text-prism-soft transition-colors disabled:opacity-50 font-medium"
               >
                 Skip for now
               </button>
@@ -550,7 +441,7 @@ export const AuthGatePage: React.FC = () => {
       <div className="prism-grid-bg relative min-h-screen text-bone overflow-x-clip">
         <TacticalReticleBg />
 
-        {/* Compact Sticky Top Bar */}
+        {/* Sticky Top Header with single primary Sign in trigger */}
         <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-canvas/85 backdrop-blur-md pt-[env(safe-area-inset-top)]">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 min-h-[56px] flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -567,15 +458,22 @@ export const AuthGatePage: React.FC = () => {
 
             <div className="flex items-center gap-2 shrink-0">
               <a
+                href="#preview"
+                className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-[#b5bcc9] hover:text-bone transition-colors"
+              >
+                Live preview
+              </a>
+              <a
                 href="#how-it-works"
-                className="hidden sm:inline-flex items-center min-h-[44px] px-3 rounded-md text-xs text-[#b5bcc9] hover:text-bone transition-colors"
+                className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-[#b5bcc9] hover:text-bone transition-colors"
               >
                 How it works
               </a>
               <button
+                ref={openBtnRef}
                 type="button"
-                onClick={scrollToSignIn}
-                className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-md border border-prism/40 bg-prism/10 hover:bg-prism/20 text-prism-hi text-xs font-medium transition-colors"
+                onClick={() => openAuthModal("signin")}
+                className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/45 bg-prism/12 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 Sign in
@@ -584,361 +482,117 @@ export const AuthGatePage: React.FC = () => {
           </div>
         </header>
 
-        <main className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-6 pb-[max(4rem,env(safe-area-inset-bottom))] sm:pt-10 lg:pt-12 space-y-12 sm:space-y-16">
-          {/* Hero + Sign-In Card + Product Preview + Live Stats */}
-          <section className="grid grid-cols-1 lg:grid-cols-[1.18fr_minmax(360px,420px)] gap-7 lg:gap-x-12 lg:gap-y-10 items-start">
-            {/* Hero Copy */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, ease: TACTICAL_EASE }}
-              className="order-1 lg:col-start-1 lg:row-start-1 space-y-5 lg:pt-2"
-            >
-              {isJoinIntent && (
-                <div
-                  role="status"
-                  className="rounded-lg border border-prism/35 bg-prism/10 px-3.5 py-2.5 text-xs text-prism-hi"
-                >
-                  Sign in or create an account to redeem your invite code and join your team.
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <h1 className="text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-[-0.035em] leading-[1.04] text-bone">
-                  Turn CODM replay files into{" "}
-                  <span className="text-prism">scrim intel</span>
-                </h1>
-                <p className="text-sm sm:text-base leading-relaxed text-ink-2 max-w-[54ch]">
-                  <strong className="text-bone font-semibold">PRISM</strong> (Packet Replay Intel &amp; Scrim Metrics) converts Call of Duty: Mobile <span className="font-mono text-bone">.bin</span> match files into top-down 2D replays, synced teammate POVs, and coach debrief sheets for Garena and Global teams.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5 lg:hidden">
+        <main className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-7 pb-[max(4rem,env(safe-area-inset-bottom))] sm:pt-11 lg:pt-14 space-y-10 sm:space-y-14">
+          {/* Calm Product-First Hero */}
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: TACTICAL_EASE }}
+            className="space-y-5 max-w-3xl"
+          >
+            {isJoinIntent && (
+              <div
+                role="status"
+                className="rounded-lg border border-prism/35 bg-prism/10 px-3.5 py-2.5 text-xs text-prism-hi flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>Sign in or create an account to redeem your invite code and join your team.</span>
                 <button
                   type="button"
-                  onClick={scrollToSignIn}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-md bg-prism text-prism-ink text-xs font-semibold hover:bg-prism-soft transition-colors active:scale-[0.98]"
+                  onClick={() => openAuthModal("signin")}
+                  className="min-h-[44px] sm:min-h-[32px] px-3 rounded-md bg-prism text-prism-ink text-sm sm:text-xs font-semibold hover:bg-prism-soft transition-colors"
                 >
-                  Sign in / Join team
-                  <ArrowDown className="w-3.5 h-3.5" />
-                </button>
-                <a
-                  href="#how-it-works"
-                  className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-md border border-white/12 bg-surface/80 text-xs font-medium text-[#d4d8df] hover:text-bone hover:border-white/25 transition-colors"
-                >
-                  How it works
-                </a>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 sm:gap-4 pt-4 border-t border-white/[0.08] max-w-xl">
-                <div className="min-w-0">
-                  <div className="text-[11px] text-[#9aa3b2]">Replay engine</div>
-                  <div className="font-mono text-xs text-bone mt-1 whitespace-nowrap">60fps 2D canvas</div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-[#9aa3b2]">Access control</div>
-                  <div className="font-mono text-xs text-bone mt-1 whitespace-nowrap">Private per team</div>
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-[#9aa3b2]">Exports</div>
-                  <div className="font-mono text-xs text-bone mt-1 whitespace-nowrap">PDF · PNG · Brief</div>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Sign-In Card — sits directly below hero on mobile (order-2), right col on desktop */}
-            <motion.section
-              ref={signInRef}
-              id="signin"
-              aria-label="Sign in to PRISM"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.05, ease: TACTICAL_EASE }}
-              className="order-2 lg:col-start-2 lg:row-start-1 scroll-mt-20 prism-ticks w-full max-w-md mx-auto lg:max-w-none rounded-[10px] border border-white/[0.12] bg-surface p-6 sm:p-7 space-y-5 shadow-2xl"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg border border-white/12 bg-[#08090a] p-1.5 flex items-center justify-center shrink-0">
-                  <PrismLogoMark className="w-full h-full" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold tracking-tight text-white leading-none">
-                    {mode === "signin"
-                      ? "Sign in to PRISM"
-                      : mode === "signup"
-                        ? "Create your account"
-                        : "Reset password"}
-                  </h2>
-                  <p className="text-xs text-[#9aa3b2] mt-1 leading-snug">
-                    {mode === "forgot"
-                      ? "We'll email you a link to pick a new password"
-                      : isJoinIntent
-                        ? "Sign in to continue joining your team"
-                        : "Enter with your team invite or apply inside"}
-                  </p>
-                </div>
-              </div>
-
-              {mode !== "forgot" && (
-                <>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void handleOAuth("discord")}
-                      className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                    >
-                      {busy === "discord" ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
-                      ) : (
-                        <DiscordBrandIcon className="w-4 h-4 shrink-0" />
-                      )}
-                      <span>Discord</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() => void handleOAuth("google")}
-                      className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                    >
-                      {busy === "google" ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
-                      ) : (
-                        <GoogleBrandIcon className="w-4 h-4 shrink-0" />
-                      )}
-                      <span>Google</span>
-                    </button>
-                  </div>
-
-                  {isIosStandalone && (
-                    <p className="text-[11px] leading-snug text-[#9aa3b2] text-center">
-                      On Home Screen app, use email login if Discord or Google opens in Safari.
-                    </p>
-                  )}
-
-                  {isInAppWebView && (
-                    <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-snug text-amber-100 text-center">
-                      Opening inside an in-app browser? Use email sign-in or open PRISM in Chrome/Safari if Google login is blocked.
-                    </p>
-                  )}
-
-                  <div className="relative flex items-center">
-                    <div className="flex-1 border-t border-white/10" />
-                    <span className="px-3 text-[11px] text-[#9aa3b2]">or email</span>
-                    <div className="flex-1 border-t border-white/10" />
-                  </div>
-                </>
-              )}
-
-              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
-                {mode === "forgot" && (
-                  <p className="text-xs text-[#b5bcc9]">
-                    Enter your account email and we&apos;ll send you a password reset link.
-                  </p>
-                )}
-
-                {mode === "signup" && (
-                  <div className="space-y-1.5">
-                    <label htmlFor="prism-name" className="text-xs text-slate-200">
-                      Player / IGN Name
-                    </label>
-                    <input
-                      id="prism-name"
-                      type="text"
-                      autoComplete="name"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Your in-game name"
-                      className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label htmlFor="prism-email" className="text-xs text-slate-200">
-                    Email
-                  </label>
-                  <input
-                    ref={emailInputRef}
-                    id="prism-email"
-                    type="email"
-                    autoComplete="email"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@team.gg"
-                    className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
-                  />
-                </div>
-
-                {mode !== "forgot" && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="prism-password" className="text-xs text-slate-200">
-                        Password
-                      </label>
-                      {mode === "signin" && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMode("forgot");
-                            setErrorMsg(null);
-                            setInfoMsg(null);
-                            clearError?.();
-                          }}
-                          className="min-h-[44px] -my-3 px-2 -mr-2 inline-flex items-center text-xs text-prism hover:text-prism-soft transition-colors"
-                        >
-                          Forgot password?
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <input
-                        id="prism-password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                        minLength={mode === "signup" ? 8 : undefined}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"}
-                        className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
-                      />
-                      <button
-                        type="button"
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                        onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-0 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-[#9aa3b2] hover:text-bone"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                    {mode === "signup" && (
-                      <p className="text-[11px] text-[#9aa3b2]">
-                        Use at least 8 characters.
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                {activeError && (
-                  <div
-                    role="alert"
-                    className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200 flex items-start justify-between gap-2"
-                  >
-                    <span>{activeError}</span>
-                    {authError && !errorMsg && clearError && (
-                      <button
-                        type="button"
-                        aria-label="Dismiss error"
-                        onClick={clearError}
-                        className="shrink-0 p-1 -m-1 text-rose-200 hover:text-white"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                )}
-                {infoMsg && (
-                  <div
-                    role="status"
-                    aria-live="polite"
-                    className="rounded-md border border-prism/30 bg-prism/10 px-3 py-2.5 text-xs text-prism-hi space-y-2"
-                  >
-                    <div>{infoMsg}</div>
-                    {showResendEmail && resendConfirmationEmail && email.trim() && (
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() => void handleResendConfirmation()}
-                        className="min-h-[44px] px-3 rounded border border-prism/40 bg-prism/10 hover:bg-prism/20 text-xs font-medium text-prism-hi transition-colors disabled:opacity-50"
-                      >
-                        {busy === "resend" ? "Sending…" : "Resend confirmation email"}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={busy !== null}
-                  className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
-                >
-                  {busy === "email" || busy === "forgot" ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : mode === "signin" ? (
-                    <LogIn className="w-4 h-4" />
-                  ) : mode === "forgot" ? (
-                    <Mail className="w-4 h-4" />
-                  ) : (
-                    <UserPlus className="w-4 h-4" />
-                  )}
-                  {mode === "signin"
-                    ? "Sign in to PRISM"
-                    : mode === "forgot"
-                      ? "Send reset link"
-                      : "Create account"}
-                </button>
-              </form>
-
-              <div className="flex items-center justify-center text-xs text-[#b5bcc9]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode((m) => (m === "signin" ? "signup" : "signin"));
-                    setErrorMsg(null);
-                    setInfoMsg(null);
-                    setShowResendEmail(false);
-                    clearError?.();
-                  }}
-                  className="min-h-[44px] px-3 rounded-md hover:text-prism-soft transition-colors text-center"
-                >
-                  {mode === "signin"
-                    ? "Need an account? Sign up to redeem a code or apply"
-                    : mode === "forgot"
-                      ? "Back to sign in"
-                      : "Already have an account? Sign in"}
+                  Open sign in
                 </button>
               </div>
-            </motion.section>
+            )}
 
-            {/* Product Preview + Live Stats + Team Directory Marquee */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: 0.08, ease: TACTICAL_EASE }}
-              className="order-3 lg:col-span-2 lg:row-start-2 space-y-6"
-            >
-              <ProductPreviewShowcase />
+            <div className="space-y-3">
+              <h1 className="text-3xl sm:text-5xl lg:text-[54px] font-bold tracking-[-0.035em] leading-[1.04] text-bone">
+                Turn CODM replay files into{" "}
+                <span className="text-prism">scrim intel</span>
+              </h1>
+              <p className="text-sm sm:text-base leading-relaxed text-ink-2 max-w-[58ch]">
+                <strong className="text-bone font-semibold">PRISM</strong> (Packet Replay Intel &amp; Scrim Metrics) converts Call of Duty: Mobile{" "}
+                <span className="font-mono text-bone">.bin</span> match files into top-down 2D replays, synced teammate POVs, and coach debrief sheets for Garena and Global teams.
+              </p>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-                <CountUpStat
-                  label="Replays imported"
-                  value={publicStats?.replaysImported ?? null}
-                  loading={statsLoading}
-                  helper="Verified scrim & custom maps"
-                />
-                <CountUpStat
-                  label="Teams registered"
-                  value={publicStats?.teamsCount ?? null}
-                  loading={statsLoading}
-                  helper="Isolated roster workspaces"
-                />
-                <CountUpStat
-                  label="Players tracked"
-                  value={publicStats?.playersTracked ?? null}
-                  loading={statsLoading}
-                  helper="Unique non-bot competitors"
-                />
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <a
+                href="#preview"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] h-11 px-5 rounded-md bg-bone hover:bg-white text-canvas text-sm font-semibold transition-colors active:scale-[0.98]"
+              >
+                Watch live preview
+                <ArrowDown className="w-4 h-4" />
+              </a>
+              <a
+                href="#how-it-works"
+                className="inline-flex items-center justify-center min-h-[44px] h-11 px-4 rounded-md border border-white/12 bg-surface/80 text-sm font-medium text-[#d4d8df] hover:text-bone hover:border-white/25 transition-colors"
+              >
+                How it works
+              </a>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 sm:gap-5 pt-4 border-t border-white/[0.08] max-w-xl">
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#9aa3b2]">Engine</div>
+                <div className="font-mono text-[11px] sm:text-xs text-bone mt-1 whitespace-nowrap">
+                  <span className="sm:hidden">60fps 2D</span>
+                  <span className="hidden sm:inline">60fps 2D canvas</span>
+                </div>
               </div>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#9aa3b2]">Access</div>
+                <div className="font-mono text-[11px] sm:text-xs text-bone mt-1 whitespace-nowrap">
+                  <span className="sm:hidden">Team-private</span>
+                  <span className="hidden sm:inline">Private per team</span>
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] text-[#9aa3b2]">Exports</div>
+                <div className="font-mono text-[11px] sm:text-xs text-bone mt-1 whitespace-nowrap">
+                  <span className="sm:hidden">PDF · PNG</span>
+                  <span className="hidden sm:inline">PDF · PNG · Brief</span>
+                </div>
+              </div>
+            </div>
+          </motion.section>
 
-              <TeamMarquee teams={publicStats?.teams ?? []} loading={statsLoading} />
-            </motion.div>
-          </section>
+          {/* Real Anonymized Takeoff P3 Live Replay Preview */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, delay: 0.06, ease: TACTICAL_EASE }}
+            className="space-y-5"
+          >
+            <LandingReplayPreview />
 
-          {/* Feature Highlights (asymmetric rhythm, sentence-case headings) */}
+            {/* Compact 3-column live stats strip on mobile & desktop */}
+            <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+              <CountUpStat
+                label="Replays imported"
+                value={publicStats?.replaysImported ?? null}
+                loading={statsLoading}
+                helper="Verified scrim maps"
+              />
+              <CountUpStat
+                label="Teams registered"
+                value={publicStats?.teamsCount ?? null}
+                loading={statsLoading}
+                helper="Isolated workspaces"
+              />
+              <CountUpStat
+                label="Players tracked"
+                value={publicStats?.playersTracked ?? null}
+                loading={statsLoading}
+                helper="Non-bot players"
+              />
+            </div>
+
+            <TeamMarquee teams={publicStats?.teams ?? []} loading={statsLoading} />
+          </motion.div>
+
+          {/* Feature Highlights */}
           <RevealBlock className="space-y-5">
             <div className="space-y-1">
               <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-bone">
@@ -982,9 +636,19 @@ export const AuthGatePage: React.FC = () => {
               id="how-it-works"
               className="scroll-mt-20 rounded-[10px] border border-white/[0.09] bg-surface/80 p-5 sm:p-7 space-y-5"
             >
-              <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-bone">
-                How joining works
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-bone">
+                  How joining works
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("signin")}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/40 bg-prism/10 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Sign in to get started
+                </button>
+              </div>
 
               <ol className="grid grid-cols-1 md:grid-cols-3 gap-4 list-none">
                 <li className="rounded-lg border border-white/[0.07] bg-canvas/80 p-4 space-y-1.5">
@@ -1046,7 +710,7 @@ export const AuthGatePage: React.FC = () => {
                   href={VOID_PORTFOLIO_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-[#d4d8df] transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
                 >
                   <span>Portfolio</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -1055,7 +719,7 @@ export const AuthGatePage: React.FC = () => {
                   href={VOID_GITHUB_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-[#d4d8df] transition-colors"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/12 bg-surface hover:border-prism/40 hover:text-bone text-sm sm:text-xs text-[#d4d8df] transition-colors"
                 >
                   <span>GitHub</span>
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -1067,6 +731,296 @@ export const AuthGatePage: React.FC = () => {
             </p>
           </footer>
         </main>
+
+        {/* Obsidian Zero Auth Modal — centered dialog on sm+, bottom sheet on mobile */}
+        <AnimatePresence>
+          {authModalOpen && (
+            <motion.div
+              key="auth-modal-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) closeAuthModal();
+              }}
+              className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            >
+              <motion.div
+                ref={modalRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="prism-auth-modal-title"
+                initial={{ opacity: 0, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 24, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: TACTICAL_EASE }}
+                className="prism-ticks w-full sm:max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-[16px] sm:rounded-[12px] border-t border-x sm:border border-white/[0.14] bg-surface p-5 sm:p-7 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-7 space-y-5 shadow-2xl"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-lg border border-white/12 bg-[#08090a] p-1.5 flex items-center justify-center shrink-0">
+                      <PrismLogoMark className="w-full h-full" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2
+                        id="prism-auth-modal-title"
+                        className="text-lg font-semibold tracking-tight text-white leading-tight"
+                      >
+                        {mode === "signin"
+                          ? "Sign in to PRISM"
+                          : mode === "signup"
+                            ? "Create your account"
+                            : "Reset password"}
+                      </h2>
+                      <p className="text-xs text-[#9aa3b2] mt-0.5 leading-snug">
+                        {mode === "forgot"
+                          ? "We'll email you a link to pick a new password"
+                          : isJoinIntent
+                            ? "Sign in to continue joining your team"
+                            : "Enter with your team invite or apply inside"}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={closeAuthModal}
+                    aria-label="Close sign in dialog"
+                    className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-md text-[#9aa3b2] hover:text-bone transition-colors disabled:opacity-40 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {mode !== "forgot" && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleOAuth("discord")}
+                        className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        {busy === "discord" ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
+                        ) : (
+                          <DiscordBrandIcon className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>Discord</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleOAuth("google")}
+                        className="min-h-[44px] h-11 rounded-md border border-white/12 bg-[#171a1f] hover:bg-[#1e2229] hover:border-white/25 text-sm sm:text-xs font-medium text-slate-100 flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      >
+                        {busy === "google" ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-slate-300" />
+                        ) : (
+                          <GoogleBrandIcon className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>Google</span>
+                      </button>
+                    </div>
+
+                    {isIosStandalone && (
+                      <p className="text-[11px] leading-snug text-[#9aa3b2] text-center">
+                        On Home Screen app, use email login if Discord or Google opens in Safari.
+                      </p>
+                    )}
+
+                    {isInAppWebView && (
+                      <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-snug text-amber-100 text-center">
+                        Opening inside an in-app browser? Use email sign-in or open PRISM in Chrome/Safari if Google login is blocked.
+                      </p>
+                    )}
+
+                    <div className="relative flex items-center">
+                      <div className="flex-1 border-t border-white/10" />
+                      <span className="px-3 text-[11px] text-[#9aa3b2]">or email</span>
+                      <div className="flex-1 border-t border-white/10" />
+                    </div>
+                  </>
+                )}
+
+                <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
+                  {mode === "forgot" && (
+                    <p className="text-xs text-[#b5bcc9]">
+                      Enter your account email and we&apos;ll send you a password reset link.
+                    </p>
+                  )}
+
+                  {mode === "signup" && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="prism-name" className="text-xs font-medium text-slate-200">
+                        Player / IGN Name
+                      </label>
+                      <input
+                        id="prism-name"
+                        type="text"
+                        autoComplete="name"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Your in-game name"
+                        className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="prism-email" className="text-xs font-medium text-slate-200">
+                      Email
+                    </label>
+                    <input
+                      ref={emailInputRef}
+                      id="prism-email"
+                      type="email"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@team.gg"
+                      className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                    />
+                  </div>
+
+                  {mode !== "forgot" && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="prism-password" className="text-xs font-medium text-slate-200">
+                          Password
+                        </label>
+                        {mode === "signin" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMode("forgot");
+                              setErrorMsg(null);
+                              setInfoMsg(null);
+                              clearError?.();
+                            }}
+                            className="min-h-[44px] -my-3 px-2 -mr-2 inline-flex items-center text-xs text-prism hover:text-prism-soft transition-colors"
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="prism-password"
+                          type={showPassword ? "text" : "password"}
+                          autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                          minLength={mode === "signup" ? 8 : undefined}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={mode === "signup" ? "At least 8 characters" : "Enter password"}
+                          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-3 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                        />
+                        <button
+                          type="button"
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                          onClick={() => setShowPassword((v) => !v)}
+                          className="absolute right-0 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-[#9aa3b2] hover:text-bone"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                      {mode === "signup" && (
+                        <p className="text-[11px] text-[#9aa3b2]">
+                          Use at least 8 characters.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {activeError && (
+                    <div
+                      role="alert"
+                      className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-200 flex items-start justify-between gap-2"
+                    >
+                      <span>{activeError}</span>
+                      {authError && !errorMsg && clearError && (
+                        <button
+                          type="button"
+                          aria-label="Dismiss error"
+                          onClick={clearError}
+                          className="shrink-0 p-1 -m-1 text-rose-200 hover:text-white"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {infoMsg && (
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="rounded-md border border-prism/30 bg-prism/10 px-3 py-2.5 text-xs text-prism-hi space-y-2"
+                    >
+                      <div>{infoMsg}</div>
+                      {showResendEmail && resendConfirmationEmail && email.trim() && (
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => void handleResendConfirmation()}
+                          className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded border border-prism/40 bg-prism/10 hover:bg-prism/20 text-sm sm:text-xs font-medium text-prism-hi transition-colors disabled:opacity-50"
+                        >
+                          {busy === "resend" ? "Sending…" : "Resend confirmation email"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy !== null}
+                    className="w-full min-h-[44px] h-11 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                  >
+                    {busy === "email" || busy === "forgot" ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : mode === "signin" ? (
+                      <LogIn className="w-4 h-4" />
+                    ) : mode === "forgot" ? (
+                      <Mail className="w-4 h-4" />
+                    ) : (
+                      <UserPlus className="w-4 h-4" />
+                    )}
+                    {mode === "signin"
+                      ? "Sign in to PRISM"
+                      : mode === "forgot"
+                        ? "Send reset link"
+                        : "Create account"}
+                  </button>
+                </form>
+
+                <div className="flex items-center justify-center text-xs text-[#b5bcc9]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode((m) => (m === "signin" ? "signup" : "signin"));
+                      setErrorMsg(null);
+                      setInfoMsg(null);
+                      setShowResendEmail(false);
+                      clearError?.();
+                    }}
+                    className="min-h-[44px] px-3 rounded-md hover:text-prism-soft transition-colors text-center text-sm sm:text-xs"
+                  >
+                    {mode === "signin"
+                      ? "Need an account? Sign up to redeem a code or apply"
+                      : mode === "forgot"
+                        ? "Back to sign in"
+                        : "Already have an account? Sign in"}
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

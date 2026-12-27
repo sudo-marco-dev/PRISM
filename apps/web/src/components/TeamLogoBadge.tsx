@@ -9,9 +9,7 @@ const SIZE_CLASSES: Record<TeamLogoSize, { box: string; text: string }> = {
   lg: { box: "w-14 h-14 rounded-[10px]", text: "text-sm" },
 };
 
-function computeInitials(name: string, clanTag?: string | null): string {
-  const tag = (clanTag ?? "").trim().replace(/[^a-zA-Z0-9]/g, "");
-  if (tag.length > 0) return tag.slice(0, 3).toUpperCase();
+function computeInitials(name: string): string {
   const words = name
     .trim()
     .split(/\s+/)
@@ -24,7 +22,6 @@ function computeInitials(name: string, clanTag?: string | null): string {
 
 export interface TeamLogoBadgeProps {
   name: string;
-  clanTag?: string | null;
   logoUrl?: string | null;
   size?: TeamLogoSize;
   className?: string;
@@ -32,7 +29,6 @@ export interface TeamLogoBadgeProps {
 
 export const TeamLogoBadge: React.FC<TeamLogoBadgeProps> = ({
   name,
-  clanTag,
   logoUrl,
   size = "sm",
   className = "",
@@ -62,7 +58,7 @@ export const TeamLogoBadge: React.FC<TeamLogoBadgeProps> = ({
         />
       ) : (
         <span className={`font-mono font-semibold leading-none tracking-tight text-prism select-none ${dims.text}`}>
-          {computeInitials(name, clanTag)}
+          {computeInitials(name)}
         </span>
       )}
     </span>

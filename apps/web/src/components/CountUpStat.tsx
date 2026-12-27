@@ -65,32 +65,32 @@ export const CountUpStat: React.FC<CountUpStatProps> = ({
     });
 
   return (
-    <div className="rounded-lg border border-white/[0.09] bg-surface/90 px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col gap-1 min-w-0">
-      <div className="font-mono text-[11px] tracking-[0.02em] text-ink-3 truncate">
+    <div className="rounded-lg border border-white/[0.09] bg-surface/90 px-3 py-2.5 sm:px-5 sm:py-4 flex flex-col gap-0.5 sm:gap-1 min-w-0">
+      <div className="font-mono text-[10.5px] sm:text-[11px] leading-tight tracking-[0.01em] text-ink-3 truncate">
         {label}
       </div>
       {loading ? (
         <div
           aria-label={`Loading ${label}`}
-          className="h-8 sm:h-9 w-20 rounded bg-white/[0.06] animate-pulse mt-0.5"
+          className="h-7 sm:h-9 w-16 sm:w-20 rounded bg-white/[0.06] animate-pulse mt-0.5"
         />
       ) : !isValid ? (
         <div
           aria-label={`${label}: unavailable`}
-          className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-ink-3 leading-tight"
+          className="font-mono tabular-nums text-xl sm:text-3xl font-semibold text-ink-3 leading-tight"
         >
           —
         </div>
       ) : (
         <div
           aria-label={`${label}: ${formatNum(target)}`}
-          className="font-mono tabular-nums text-2xl sm:text-3xl font-semibold text-bone leading-tight tracking-tight"
+          className="font-mono tabular-nums text-xl sm:text-3xl font-semibold text-bone leading-tight tracking-tight"
         >
           {formatNum(displayValue)}
         </div>
       )}
       {helper && (
-        <div className="text-[11px] text-ink-3 truncate">{helper}</div>
+        <div className="hidden sm:block text-[11px] text-ink-3 truncate">{helper}</div>
       )}
     </div>
   );

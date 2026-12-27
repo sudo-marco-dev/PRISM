@@ -477,62 +477,64 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                 : "Post-session coaching summary, death causes, fight distance W–L, and VOD clip jumps"}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-xs no-print">
+          <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-1.5 text-xs no-print">
             {refreshing && !loading && <UpdatingBadge />}
             <button
               type="button"
               disabled={!data || !debrief || debrief.mapsCount === 0}
               onClick={() => void handleCopyBrief()}
-              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors"
+              className="no-print order-2 sm:order-none w-full sm:w-auto inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 py-1.5 rounded border border-white/[0.12] bg-[#101214] text-[#f4f5f7] hover:bg-[#171a1f] disabled:opacity-40 transition-colors"
               title="Copy formatted scrim debrief summary for Discord or group chat"
             >
-              {copiedBrief ? <Check className="w-3.5 h-3.5 text-prism" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 text-[#a0a6b2]" aria-hidden="true" />}
+              {copiedBrief ? <Check className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 text-[#a0a6b2] shrink-0" aria-hidden="true" />}
               {copiedBrief ? "Copied" : "Copy Discord brief"}
             </button>
-            <button
-              type="button"
-              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-              onClick={() => void handleExportPdf("one_page", "pdf")}
-              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 transition-colors"
-              title="Export 1-page dark A4 executive sheet PDF (uses Print-to-PDF in cloud)"
-            >
-              <Printer className="w-3.5 h-3.5 text-prism-soft" aria-hidden="true" />
-              {exportingPdf === "one_page:pdf" ? "Generating…" : "1-Page PDF"}
-            </button>
-            <button
-              type="button"
-              disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-              onClick={() => void handleExportPdf("full", "pdf")}
-              className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40 transition-colors"
-              title="Export full multi-page dark debrief PDF (uses Print-to-PDF in cloud)"
-            >
-              <Printer className="w-3.5 h-3.5 text-prism" aria-hidden="true" />
-              {exportingPdf === "full:pdf" ? "Generating…" : "Full PDF"}
-            </button>
-            {!serverPngUnavailable && (
-              <>
-                <button
-                  type="button"
-                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                  onClick={() => void handleExportPdf("one_page", "png")}
-                  className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors"
-                  title="Download 1-page HD PNG (local Chromium; falls back to Print-to-PDF in cloud)"
-                >
-                  <ImageIcon className="w-3.5 h-3.5 text-ink-2" aria-hidden="true" />
-                  {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
-                </button>
-                <button
-                  type="button"
-                  disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
-                  onClick={() => void handleExportPdf("full", "png")}
-                  className="no-print inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors"
-                  title="Download full HD PNG chunks (local Chromium; falls back to Print-to-PDF in cloud)"
-                >
-                  <ImageIcon className="w-3.5 h-3.5 text-ink-3" aria-hidden="true" />
-                  {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
-                </button>
-              </>
-            )}
+            <div className="order-1 sm:order-none grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-1.5">
+              <button
+                type="button"
+                disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                onClick={() => void handleExportPdf("one_page", "pdf")}
+                className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 transition-colors"
+                title="Export 1-page dark A4 executive sheet PDF (uses Print-to-PDF in cloud)"
+              >
+                <Printer className="w-3.5 h-3.5 text-prism-soft shrink-0" aria-hidden="true" />
+                {exportingPdf === "one_page:pdf" ? "Generating…" : "1-Page PDF"}
+              </button>
+              <button
+                type="button"
+                disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                onClick={() => void handleExportPdf("full", "pdf")}
+                className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded border border-white/[0.12] bg-[#171a1f] text-slate-200 hover:text-white hover:border-prism/40 disabled:opacity-40 transition-colors"
+                title="Export full multi-page dark debrief PDF (uses Print-to-PDF in cloud)"
+              >
+                <Printer className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+                {exportingPdf === "full:pdf" ? "Generating…" : "Full PDF"}
+              </button>
+              {!serverPngUnavailable && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                    onClick={() => void handleExportPdf("one_page", "png")}
+                    className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-[6px] border border-white/[0.14] bg-raised text-bone hover:border-prism/45 disabled:opacity-40 transition-colors"
+                    title="Download 1-page HD PNG (local Chromium; falls back to Print-to-PDF in cloud)"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-ink-2 shrink-0" aria-hidden="true" />
+                    {exportingPdf === "one_page:png" ? "Rendering…" : "1-Page PNG"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!debrief || debrief.mapsCount === 0 || exportingPdf !== null}
+                    onClick={() => void handleExportPdf("full", "png")}
+                    className="no-print inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 py-1.5 rounded-[6px] border border-white/[0.12] bg-raised text-ink-2 hover:text-bone hover:border-white/[0.24] disabled:opacity-40 transition-colors"
+                    title="Download full HD PNG chunks (local Chromium; falls back to Print-to-PDF in cloud)"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-ink-3 shrink-0" aria-hidden="true" />
+                    {exportingPdf === "full:png" ? "Rendering…" : "Full PNG"}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
 
@@ -550,7 +552,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                 setSavedObjKeys({});
                 setExpandedMaps({});
               }}
-              className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
             >
               <option value="custom">Custom scrims</option>
               <option value="ranked">Ranked</option>
@@ -566,7 +568,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                 setSelectedSessionKey(e.target.value);
                 void loadSessionsAndDebrief(e.target.value, focusPlayerId);
               }}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
             >
               {sessions.length === 0 ? (
                 <option value="">No matching sessions</option>
@@ -588,7 +590,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
               onChange={(e) => {
                 setFocusPlayerId(e.target.value);
               }}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
             >
               <option value="">Coach Team Overview (All Roster)</option>
               {(debrief?.availablePlayers ?? []).map((p) => (
@@ -717,17 +719,26 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                       ? `${Math.round(debrief.mechanics.avgTtkMs)} ms`
                       : "—",
                 },
-              ].map((m) => (
+              ].map((m) => {
+                const isMobileHero = m.label === "Avg TTK";
+                return (
                 <div
                   key={m.label}
-                  className="rounded-lg border border-white/[0.08] bg-[#101214] px-3 py-2"
+                  className={`rounded-lg border border-white/[0.08] bg-[#101214] px-3 py-2 ${
+                    isMobileHero ? "col-span-2 sm:col-span-1 flex items-center justify-between sm:block" : ""
+                  }`}
                 >
                   <div className="text-[10px] text-slate-400">{m.label}</div>
-                  <div className="text-sm font-semibold font-mono tabular-nums text-slate-100 mt-0.5">
+                  <div
+                    className={`text-sm font-semibold font-mono tabular-nums text-slate-100 ${
+                      isMobileHero ? "sm:mt-0.5" : "mt-0.5"
+                    }`}
+                  >
                     {m.value}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -790,7 +801,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                   {debrief.whatWorked.map((item, idx) => (
                     <div
                       key={idx}
-                      className="rounded border border-prism/20 bg-prism/[0.05] p-2.5 space-y-0.5"
+                      className="rounded border-0 sm:border sm:border-prism/20 bg-prism/[0.05] p-2.5 space-y-0.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-100">
                         <span>{item.title}</span>
@@ -822,7 +833,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                     return (
                       <div
                         key={idx}
-                        className="rounded border border-amber-500/25 bg-amber-500/[0.05] p-2.5 space-y-2"
+                        className="rounded border-0 sm:border sm:border-amber-500/25 bg-amber-500/[0.05] p-2.5 space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-100">
                           <span>{item.title}</span>
@@ -832,15 +843,15 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                         </div>
                         <p className="text-[11px] text-slate-300 print-muted">{item.tip}</p>
                         {(item.clips.length > 0 || item.suggestObjective) && (
-                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 no-print">
+                          <div className="flex flex-wrap items-center gap-2 sm:gap-1.5 pt-0.5 no-print">
                             {item.clips.map((clip, cIdx) => (
                               <button
                                 key={`${clip.replayId}-${clip.tMs}-${cIdx}`}
                                 type="button"
                                 onClick={() => onOpenReplay(clip.replayId, clip.tMs)}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#08090a] border border-white/[0.1] text-[11px] text-prism-soft hover:border-prism"
+                                className="inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded bg-[#08090a] border border-white/[0.1] text-prism-soft hover:border-prism"
                               >
-                                <Play className="w-2.5 h-2.5 fill-current" />
+                                <Play className="w-3 h-3 sm:w-2.5 sm:h-2.5 fill-current shrink-0" />
                                 {clip.mapName} {clip.timeLabel}
                               </button>
                             ))}
@@ -849,13 +860,13 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                                 type="button"
                                 disabled={alreadySaved}
                                 onClick={() => handleMakeObjective(idx, item.suggestObjective!)}
-                                className={`ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
+                                className={`w-full sm:w-auto sm:ml-auto inline-flex items-center justify-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-auto sm:min-h-0 px-3 sm:px-2 py-1.5 sm:py-0.5 rounded border font-medium ${
                                   alreadySaved
                                     ? "border-prism/40 bg-prism/20 text-prism-hi"
                                     : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
                                 }`}
                               >
-                                <Target className="w-3 h-3" />
+                                <Target className="w-3.5 h-3.5 sm:w-3 sm:h-3 shrink-0" />
                                 {alreadySaved ? "Objective Added" : "Make it an objective"}
                               </button>
                             )}
@@ -1090,24 +1101,25 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                       {hasRot ? (
                         <button
                           type="button"
+                          aria-expanded={expanded}
                           onClick={() =>
                             setExpandedMaps((prev) => ({
                               ...prev,
                               [m.replayId]: !prev[m.replayId],
                             }))
                           }
-                          className="inline-flex items-center gap-1 h-9 px-2.5 rounded border border-white/10 bg-[#08090a] text-[11px] text-slate-300"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 px-3 rounded border border-white/10 bg-[#08090a] text-sm text-slate-300"
                         >
-                          {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                          {expanded ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
                           Rotations
                         </button>
                       ) : <span />}
                       <button
                         type="button"
                         onClick={() => onOpenReplay(m.replayId)}
-                        className="inline-flex items-center gap-1 h-9 px-3 rounded bg-prism/15 border border-prism/35 text-[11px] font-medium text-prism-hi"
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 px-4 rounded bg-prism/15 border border-prism/35 text-sm font-medium text-prism-hi"
                       >
-                        <Play className="w-3 h-3 fill-current" />
+                        <Play className="w-3.5 h-3.5 fill-current shrink-0" />
                         Watch
                       </button>
                     </div>
@@ -1288,12 +1300,13 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           <div className={`rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 ${reviews.length > 0 ? "print-section" : "no-print"}`}>
             <button
               type="button"
+              aria-expanded={reviewOpen || reviews.length > 0}
               onClick={() => setReviewOpen((o) => !o)}
-              className="w-full flex items-center justify-between text-left"
+              className="w-full min-h-[44px] sm:min-h-0 py-1 sm:py-0 flex items-center justify-between gap-2 text-left text-sm sm:text-xs"
             >
-              <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                <Star className="w-4 h-4 text-amber-400" />
-                Rate This Session &amp; Team Reviews ({reviews.length})
+              <div className="text-sm sm:text-xs font-semibold text-slate-100 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                <Star className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Rate This Session &amp; Team Reviews ({reviews.length})</span>
                 {avgReviewScores && (
                   <span className="text-[11px] font-normal text-amber-300">
                     Avg {avgReviewScores.stars}★ · Comms {avgReviewScores.comms} · TW {avgReviewScores.teamwork} · Mental {avgReviewScores.mental} · Aim {avgReviewScores.aim}
@@ -1301,34 +1314,34 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                 )}
               </div>
               {reviewOpen ? (
-                <ChevronDown className="w-4 h-4 text-slate-400" />
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               ) : (
-                <ChevronRight className="w-4 h-4 text-slate-400" />
+                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
               )}
             </button>
 
             {(reviewOpen || reviews.length > 0) && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-white/[0.06]">
                 <form onSubmit={handleSaveReview} className="lg:col-span-5 space-y-2.5 text-xs no-print">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <input
                       type="text"
                       value={reviewerName}
                       onChange={(e) => setReviewerName(e.target.value)}
                       placeholder="Reviewer / Player Name"
-                      className="flex-1 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+                      className="w-full sm:flex-1 text-base sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
                     />
-                    <div className="flex items-center gap-1" aria-label="Star rating">
+                    <div className="flex items-center gap-0.5 sm:gap-1" aria-label="Star rating">
                       {[1, 2, 3, 4, 5].map((n) => (
                         <button
                           key={n}
                           type="button"
                           onClick={() => setStars(n)}
                           aria-label={`${n} stars`}
-                          className="p-0.5"
+                          className="min-w-[44px] min-h-[44px] h-11 sm:min-w-0 sm:min-h-0 sm:h-auto sm:p-0.5 inline-flex items-center justify-center rounded"
                         >
                           <Star
-                            className={`w-4 h-4 ${
+                            className={`w-5 h-5 sm:w-4 sm:h-4 ${
                               n <= stars ? "text-amber-400 fill-amber-400" : "text-slate-600"
                             }`}
                           />
@@ -1356,7 +1369,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                           step={1}
                           value={axis.val}
                           onChange={(e) => axis.set(Number(e.target.value))}
-                          className="w-full accent-prism"
+                          className="w-full accent-prism min-h-[44px] h-11 sm:min-h-0 sm:h-auto"
                         />
                       </div>
                     ))}
@@ -1367,13 +1380,13 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                     placeholder="Key callout / discipline takeaways from this session..."
                     value={reviewNotes}
                     onChange={(e) => setReviewNotes(e.target.value)}
-                    className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+                    className="w-full text-base sm:text-xs min-h-[88px] sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-2 sm:py-1.5 text-slate-200"
                   />
 
                   <button
                     type="submit"
                     disabled={savingReview || !reviewerName.trim()}
-                    className="px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
+                    className="w-full sm:w-auto text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 sm:px-3 py-1.5 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
                   >
                     {savingReview ? "Saving..." : "Submit Session Review"}
                   </button>

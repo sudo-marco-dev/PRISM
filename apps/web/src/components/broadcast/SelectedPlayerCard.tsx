@@ -317,7 +317,7 @@ export const CompactSelectedPlayerStrip: React.FC<{
         type="button"
         onClick={onExpand}
         aria-label={`Expand ${snap.ign} card`}
-        className="flex-1 min-w-0 min-h-[40px] flex items-center gap-2 text-left"
+        className="flex-1 min-w-0 min-h-[44px] flex items-center gap-2 text-left"
       >
         <span
           className={`inline-flex items-center justify-center w-5 h-5 rounded text-[11px] font-mono font-bold shrink-0 ${
@@ -379,20 +379,20 @@ export const CompactSelectedPlayerStrip: React.FC<{
         type="button"
         aria-pressed={isFollowing}
         onClick={onToggleFollow}
-        className={`inline-flex items-center gap-1 px-2.5 min-h-[36px] rounded-[5px] border text-[11px] font-medium shrink-0 whitespace-nowrap ${
+        className={`inline-flex items-center gap-1 px-2.5 min-h-[44px] h-11 rounded-[5px] border text-xs font-medium shrink-0 whitespace-nowrap ${
           isFollowing
             ? "border-amber-400/70 bg-amber-400/20 text-amber-200"
             : "border-white/15 bg-raised text-ink-2"
         }`}
       >
-        <Eye className="w-3 h-3" />
+        <Eye className="w-3.5 h-3.5" />
         {isFollowing ? "Lock" : "Follow"}
       </button>
       <button
         type="button"
         onClick={onClose}
         aria-label="Hide selected player strip"
-        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded text-ink-3 hover:text-bone shrink-0"
+        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded text-ink-3 hover:text-bone shrink-0"
       >
         <X className="w-4 h-4" />
       </button>

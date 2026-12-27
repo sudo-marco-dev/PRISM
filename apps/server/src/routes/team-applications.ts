@@ -190,7 +190,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
 
     let teamsQuery = admin
       .from("teams")
-      .select("id, name, slug, clan_tag, logo_url")
+      .select("id, name, slug, logo_url")
       .order("name", { ascending: true });
 
     if (offset > 0 && typeof (teamsQuery as { range?: unknown }).range === "function") {
@@ -200,7 +200,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     if (safeQ) {
-      teamsQuery = teamsQuery.or(`name.ilike.%${safeQ}%,slug.ilike.%${safeQ}%,clan_tag.ilike.%${safeQ}%`);
+      teamsQuery = teamsQuery.or(`name.ilike.%${safeQ}%,slug.ilike.%${safeQ}%`);
     }
 
     const { data: teams, error: teamsErr } = await teamsQuery;
@@ -213,7 +213,6 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
       id: string;
       name: string;
       slug: string;
-      clan_tag: string | null;
       logo_url: string | null;
     }>;
     const truncated = rawTeamRows.length > DIRECTORY_PAGE_SIZE;
@@ -299,7 +298,6 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           teamId: t.id,
           name: t.name,
           slug: t.slug,
-          clanTag: t.clan_tag,
           logoUrl: sanitizeLogoUrl(t.logo_url),
           memberCount: memberCountByTeam.get(t.id) ?? 0,
           captainNames: captainsByTeam.get(t.id) ?? [],
@@ -347,15 +345,15 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
     const truncated = rawApps.length > MINE_PAGE_LIMIT;
     const apps = truncated ? rawApps.slice(0, MINE_PAGE_LIMIT) : rawApps;
     const teamIds = Array.from(new Set(apps.map((a) => a.team_id)));
-    const teamMap = new Map<string, { name: string; slug: string; clan_tag: string | null; logo_url: string | null }>();
+    const teamMap = new Map<string, { name: string; slug: string; logo_url: string | null }>();
 
     if (teamIds.length > 0) {
       const { data: teams } = await admin
         .from("teams")
-        .select("id, name, slug, clan_tag, logo_url")
+        .select("id, name, slug, logo_url")
         .in("id", teamIds);
-      for (const t of (teams ?? []) as Array<{ id: string; name: string; slug: string; clan_tag: string | null; logo_url?: string | null }>) {
-        teamMap.set(t.id, { name: t.name, slug: t.slug, clan_tag: t.clan_tag, logo_url: t.logo_url ?? null });
+      for (const t of (teams ?? []) as Array<{ id: string; name: string; slug: string; logo_url?: string | null }>) {
+        teamMap.set(t.id, { name: t.name, slug: t.slug, logo_url: t.logo_url ?? null });
       }
     }
 
@@ -368,7 +366,6 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
           teamId: a.team_id,
           teamName: team?.name ?? "Team",
           teamSlug: team?.slug ?? "",
-          teamClanTag: team?.clan_tag ?? null,
           teamLogoUrl: sanitizeLogoUrl(team?.logo_url ?? null),
           ign: a.ign,
           requestedRole: a.requested_role,
@@ -395,7 +392,7 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
 
     const { data: team } = await admin
       .from("teams")
-      .select("id, name, slug, clan_tag")
+      .select("id, name, slug")
       .eq("id", teamId)
       .maybeSingle();
     if (!team) return reply.code(404).send({ error: "Team not found" });
@@ -477,7 +474,6 @@ export const teamApplicationsRoutes: FastifyPluginAsync = async (fastify) => {
         teamId: row.team_id,
         teamName: team.name,
         teamSlug: team.slug,
-        teamClanTag: team.clan_tag,
         ign: row.ign,
         requestedRole: row.requested_role,
         note: row.note,

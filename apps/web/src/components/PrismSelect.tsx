@@ -465,6 +465,7 @@ export const PrismSelect: React.FC<PrismSelectProps> = ({
         id={id}
         type="button"
         role="combobox"
+        data-prism-field="true"
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}

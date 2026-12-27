@@ -1458,46 +1458,48 @@ export const StatsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Sub-navigation bar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-2 text-xs font-medium">
-        {(
-          [
-            { id: "overview", label: "Team Overview", Icon: BarChart3 },
-            { id: "heatmaps", label: "Team Heatmaps", Icon: Flame },
-            { id: "profile", label: "Player Profile", Icon: Award },
-            { id: "utility", label: "Utility Meta", Icon: Shield },
-            { id: "spawns", label: "HP Spawns", Icon: Target },
-            { id: "scouting", label: "Opponent Scouting", Icon: Compass },
-          ] as const
-        ).map(({ id, label, Icon }) => {
-          const active = subTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setLoadError(null);
-                setSubTab(id);
-              }}
-              className={`relative min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border transition-colors ${
-                active
-                  ? "border-transparent text-prism-soft"
-                  : "bg-raised border-white/[0.08] text-ink-2 hover:text-bone hover:border-white/[0.16]"
-              }`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="prism-stats-subtab"
-                  transition={{ duration: 0.2, ease: TACTICAL_EASE }}
-                  className="absolute inset-0 rounded-[6px] bg-prism/12 border border-prism/50 pointer-events-none"
-                />
-              )}
-              <Icon className="relative z-10 w-3.5 h-3.5" />
-              <span className="relative z-10">{label}</span>
-            </button>
-          );
-        })}
+      <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-2 font-medium">
+        <div className="prism-scroll-pills items-center gap-2 min-w-0 flex-1">
+          {(
+            [
+              { id: "overview", label: "Team Overview", Icon: BarChart3 },
+              { id: "heatmaps", label: "Team Heatmaps", Icon: Flame },
+              { id: "profile", label: "Player Profile", Icon: Award },
+              { id: "utility", label: "Utility Meta", Icon: Shield },
+              { id: "spawns", label: "HP Spawns", Icon: Target },
+              { id: "scouting", label: "Opponent Scouting", Icon: Compass },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = subTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setLoadError(null);
+                  setSubTab(id);
+                }}
+                className={`relative min-h-[44px] h-11 sm:min-h-0 sm:h-9 inline-flex items-center gap-1.5 px-3.5 sm:px-3 rounded-[6px] border text-sm sm:text-xs whitespace-nowrap transition-colors ${
+                  active
+                    ? "border-transparent text-prism-soft"
+                    : "bg-raised border-white/[0.08] text-ink-2 hover:text-bone hover:border-white/[0.16]"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="prism-stats-subtab"
+                    transition={{ duration: 0.2, ease: TACTICAL_EASE }}
+                    className="absolute inset-0 rounded-[6px] bg-prism/12 border border-prism/50 pointer-events-none"
+                  />
+                )}
+                <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
+        </div>
         {(loadingOverview || loadingSubTab) && (
-          <div className="ml-auto">
+          <div className="shrink-0 pl-1">
             <UpdatingBadge />
           </div>
         )}
@@ -1543,14 +1545,14 @@ export const StatsPage: React.FC = () => {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full sm:w-auto flex items-center gap-2">
             {hasNonDefaultFilters && (
               <button
                 type="button"
                 onClick={handleClearAllFilters}
-                className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-slate-300 hover:text-white transition-colors"
+                className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                 Clear filters
               </button>
             )}
@@ -1558,7 +1560,7 @@ export const StatsPage: React.FC = () => {
               type="button"
               onClick={() => setFiltersExpanded((v) => !v)}
               aria-expanded={filtersExpanded}
-              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded border border-prism/40 bg-prism/10 text-prism-soft hover:bg-prism/20 font-medium transition-colors"
+              className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-prism/40 bg-prism/10 text-sm sm:text-xs text-prism-soft hover:bg-prism/20 font-medium whitespace-nowrap transition-colors"
             >
               {filtersExpanded ? (
                 <>
@@ -1578,91 +1580,122 @@ export const StatsPage: React.FC = () => {
 
       {/* Filters Bar */}
       {showFullFilterPanel && (
-        <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+        <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="order-1 w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3">
+            <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
+              <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2 whitespace-nowrap">
                 <Filter className="w-4 h-4 text-prism" />
                 Multi-Match Filters
               </h2>
-              <div
-                role="group"
-                aria-label="Room type filter"
-                className="inline-flex flex-wrap rounded border border-white/[0.08] bg-[#08090a] p-0.5 text-xs"
+              <button
+                type="button"
+                onClick={() => setRosterModalOpen(true)}
+                className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-prism/30 bg-prism/10 text-sm sm:text-xs font-medium text-prism-soft hover:text-prism-hi hover:bg-prism/15 whitespace-nowrap transition-colors"
               >
-                {(
-                  [
-                    { id: "custom", label: "Custom Scrims", count: overview?.roomCounts?.custom },
-                    { id: "ranked", label: "Ranked", count: overview?.roomCounts?.ranked },
-                    {
-                      id: "all",
-                      label: "All",
-                      count: overview?.roomCounts
-                        ? overview.roomCounts.custom +
-                          overview.roomCounts.ranked +
-                          (draftFilters.includeTraining ? overview.roomCounts.training : 0)
-                        : undefined,
-                    },
-                  ] as const
-                ).map(({ id, label, count }) => {
-                  const active = draftFilters.roomType === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setDraftFilters((prev) => ({ ...prev, roomType: id }))}
-                      className={`min-h-[44px] md:min-h-0 px-2.5 py-1 rounded font-medium transition-colors ${
-                        active
-                          ? "bg-prism/20 text-prism-hi border border-prism/40"
-                          : "text-slate-400 hover:text-slate-200 border border-transparent"
-                      }`}
-                    >
-                      {label}
-                      {count !== undefined ? ` · ${count}` : ""}
-                    </button>
-                  );
-                })}
-              </div>
+                {perspective.playerId || rosters.length > 0 ? "Edit IGN/Roster" : "Set My IGN"}
+              </button>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <label className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 cursor-pointer text-slate-200 px-1">
+            <div
+              role="group"
+              aria-label="Room type filter"
+              className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex rounded border border-white/[0.08] bg-[#08090a] p-0.5 text-sm sm:text-xs"
+            >
+              {(
+                [
+                  {
+                    id: "custom",
+                    label: "Custom",
+                    desktopSuffix: " Scrims",
+                    count: overview?.roomCounts?.custom,
+                  },
+                  {
+                    id: "ranked",
+                    label: "Ranked",
+                    desktopSuffix: "",
+                    count: overview?.roomCounts?.ranked,
+                  },
+                  {
+                    id: "all",
+                    label: "All",
+                    desktopSuffix: "",
+                    count: overview?.roomCounts
+                      ? overview.roomCounts.custom +
+                        overview.roomCounts.ranked +
+                        (draftFilters.includeTraining ? overview.roomCounts.training : 0)
+                      : undefined,
+                  },
+                ] as const
+              ).map(({ id, label, desktopSuffix, count }) => {
+                const active = draftFilters.roomType === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDraftFilters((prev) => ({ ...prev, roomType: id }))}
+                    className={`min-h-[44px] h-11 sm:min-h-0 sm:h-8 min-w-0 inline-flex items-center justify-center px-1 sm:px-2.5 rounded text-sm sm:text-xs font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? "bg-prism/20 text-prism-hi border border-prism/40"
+                        : "text-slate-400 hover:text-slate-200 border border-transparent"
+                    }`}
+                  >
+                    <span>
+                      {label}
+                      {desktopSuffix && <span className="hidden sm:inline">{desktopSuffix}</span>}
+                    </span>
+                    {count !== undefined && (
+                      <span className="ml-0.5 sm:ml-1 tabular-nums opacity-80">· {count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="order-3 sm:order-2 w-full sm:w-auto flex flex-wrap items-center gap-2 sm:gap-2.5 text-sm sm:text-xs pt-2 sm:pt-0 border-t border-white/[0.06] sm:border-t-0">
+            {(isFiltersDirty || hasNonDefaultFilters) && (
+              <div className="order-1 sm:order-2 w-full sm:w-auto flex items-center gap-2">
+                {isFiltersDirty && (
+                  <span className="px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200 font-medium whitespace-nowrap">
+                    Pending changes
+                  </span>
+                )}
+                {isFiltersDirty && (
+                  <button
+                    type="button"
+                    onClick={handleDiscardFilterChanges}
+                    className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
+                  >
+                    Discard changes
+                  </button>
+                )}
+                {!isFiltersDirty && hasNonDefaultFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearAllFilters}
+                    className="flex-1 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-xs text-slate-300 hover:text-white whitespace-nowrap transition-colors"
+                  >
+                    Clear filters
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="order-2 sm:contents grid grid-cols-2 gap-2 w-full">
+              <label className="sm:order-1 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center sm:justify-start gap-2 sm:gap-1.5 cursor-pointer text-sm sm:text-xs text-slate-200 px-3 sm:px-1 rounded border border-white/[0.08] sm:border-transparent bg-[#08090a] sm:bg-transparent select-none whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={draftFilters.includeBots}
                   onChange={(e) =>
                     setDraftFilters((prev) => ({ ...prev, includeBots: e.target.checked }))
                   }
+                  className="w-4 h-4 sm:w-3.5 sm:h-3.5 accent-[#d4ff3b]"
                 />
                 Include Bots
               </label>
-              {isFiltersDirty && (
-                <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200 font-medium">
-                  Pending changes
-                </span>
-              )}
-              {isFiltersDirty && (
-                <button
-                  type="button"
-                  onClick={handleDiscardFilterChanges}
-                  className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded border border-white/[0.08] bg-[#08090a] text-slate-300 hover:text-white"
-                >
-                  Discard changes
-                </button>
-              )}
-              {!isFiltersDirty && hasNonDefaultFilters && (
-                <button
-                  type="button"
-                  onClick={handleClearAllFilters}
-                  className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded border border-white/[0.08] bg-[#08090a] text-slate-300 hover:text-white"
-                >
-                  Clear filters
-                </button>
-              )}
               <button
                 type="button"
                 onClick={handleApplyFilters}
-                className={`min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1 rounded font-semibold transition-colors ${
+                className={`sm:order-3 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 sm:gap-1 px-3 rounded text-sm sm:text-xs font-semibold whitespace-nowrap transition-colors ${
                   isFiltersDirty
                     ? "bg-prism text-prism-ink hover:bg-prism-soft"
                     : "border border-white/[0.08] bg-[#171a1f] text-slate-300 hover:text-white"
@@ -1674,23 +1707,14 @@ export const StatsPage: React.FC = () => {
             </div>
           </div>
 
-          <div className={`grid ${filterGridColsClass} gap-2 text-xs`}>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-slate-400">Team</span>
-                <button
-                  type="button"
-                  onClick={() => setRosterModalOpen(true)}
-                  className="min-h-[44px] md:min-h-0 inline-flex items-center text-[10px] text-prism-soft hover:text-prism-hi underline"
-                >
-                  {perspective.playerId || rosters.length > 0 ? "Edit IGN/Roster" : "Set My IGN"}
-                </button>
-              </div>
+          <div className={`order-2 sm:order-3 w-full grid ${filterGridColsClass} gap-2.5 sm:gap-2 text-xs`}>
+            <label className="order-1 sm:order-none block min-w-0 space-y-1">
+              <span className="h-6 flex items-center text-slate-400">Team</span>
               <PrismSelect
                 aria-label="Filter by team"
                 value={draftFilters.teamTag}
                 onChange={(e) => setDraftFilters((prev) => ({ ...prev, teamTag: e.target.value }))}
-                className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 <option value="">All Teams</option>
                 {(rosters ?? []).length > 0 && (
@@ -1712,16 +1736,16 @@ export const StatsPage: React.FC = () => {
                   </optgroup>
                 )}
               </PrismSelect>
-            </div>
+            </label>
 
             {showTopMapFilter && (
-              <label className="space-y-1">
-                <span className="text-slate-400">Map</span>
+              <label className="order-2 sm:order-none block min-w-0 space-y-1">
+                <span className="h-6 flex items-center text-slate-400">Map</span>
                 <PrismSelect
                   aria-label="Filter by map"
                   value={draftFilters.mapId}
                   onChange={(e) => setDraftFilters((prev) => ({ ...prev, mapId: e.target.value }))}
-                  className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                  className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
                 >
                   <option value="">All Maps</option>
                   {mapOptions.map((m) => (
@@ -1734,13 +1758,13 @@ export const StatsPage: React.FC = () => {
             )}
 
             {showTopModeFilter && (
-              <label className="space-y-1">
-                <span className="text-slate-400">Mode</span>
+              <label className="order-3 sm:order-none block min-w-0 space-y-1">
+                <span className="h-6 flex items-center text-slate-400">Mode</span>
                 <PrismSelect
                   aria-label="Filter by mode"
                   value={draftFilters.mode}
                   onChange={(e) => setDraftFilters((prev) => ({ ...prev, mode: e.target.value }))}
-                  className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                  className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
                 >
                   <option value="">All Modes</option>
                   <option value="hardpoint">Hardpoint</option>
@@ -1750,13 +1774,17 @@ export const StatsPage: React.FC = () => {
               </label>
             )}
 
-            <label className="space-y-1">
-              <span className="text-slate-400">Scrim</span>
+            <label
+              className={`order-4 sm:order-none block min-w-0 space-y-1 ${
+                !showTopMapFilter && showTopModeFilter ? "col-span-2 sm:col-span-1" : ""
+              }`}
+            >
+              <span className="h-6 flex items-center text-slate-400">Scrim</span>
               <PrismSelect
                 aria-label="Filter by scrim"
                 value={draftFilters.scrimId}
                 onChange={(e) => setDraftFilters((prev) => ({ ...prev, scrimId: e.target.value }))}
-                className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 <option value="">All Scrims</option>
                 {scrims.map((s) => (
@@ -1767,34 +1795,34 @@ export const StatsPage: React.FC = () => {
               </PrismSelect>
             </label>
 
-            <label className="space-y-1">
-              <span className="text-slate-400">Opponent</span>
+            <label className="order-7 col-span-2 sm:col-span-1 sm:order-none block min-w-0 space-y-1">
+              <span className="h-6 flex items-center text-slate-400">Opponent</span>
               <input
                 type="text"
                 placeholder="Team tag..."
                 value={draftFilters.opponent}
                 onChange={(e) => setDraftFilters((prev) => ({ ...prev, opponent: e.target.value }))}
-                className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               />
             </label>
 
-            <label className="space-y-1 min-w-0 block">
-              <span className="text-slate-400">From Date</span>
+            <label className="order-5 sm:order-none block min-w-0 space-y-1">
+              <span className="h-6 flex items-center text-slate-400">From Date</span>
               <PrismDatePicker
                 value={draftFilters.fromDate}
                 sheetTitle="From Date"
                 onChange={(e) => setDraftFilters((prev) => ({ ...prev, fromDate: e.target.value }))}
-                className="w-full min-w-0 rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-[11px] text-slate-200 font-mono"
+                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
               />
             </label>
 
-            <label className="space-y-1 min-w-0 block">
-              <span className="text-slate-400">To Date</span>
+            <label className="order-6 sm:order-none block min-w-0 space-y-1">
+              <span className="h-6 flex items-center text-slate-400">To Date</span>
               <PrismDatePicker
                 value={draftFilters.toDate}
                 sheetTitle="To Date"
                 onChange={(e) => setDraftFilters((prev) => ({ ...prev, toDate: e.target.value }))}
-                className="w-full min-w-0 rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-[11px] text-slate-200 font-mono"
+                className="w-full min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
               />
             </label>
           </div>
@@ -1920,24 +1948,24 @@ export const StatsPage: React.FC = () => {
               )
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 text-sm sm:text-xs">
+            <div className="relative w-full sm:w-auto">
+              <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2.5 sm:left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
                 value={playerSearch}
                 onChange={(e) => setPlayerSearch(e.target.value)}
                 placeholder="Search player or UID..."
                 aria-label="Search player stats"
-                className="w-48 pl-7 pr-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                className="w-full sm:w-48 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2.5 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
               />
             </div>
             {rosterPlayerIdSet.size > 0 && (
-              <div className="inline-flex rounded border border-white/10 bg-[#08090a] p-0.5">
+              <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex rounded border border-white/10 bg-[#08090a] p-0.5">
                 <button
                   type="button"
                   onClick={() => setRosterOnly(false)}
-                  className={`min-h-[44px] md:min-h-0 px-2.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                     !rosterOnly ? "bg-white/10 text-[#f4f5f7]" : "text-[#6c7382] hover:text-[#f4f5f7]"
                   }`}
                 >
@@ -1946,7 +1974,7 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRosterOnly(true)}
-                  className={`min-h-[44px] md:min-h-0 px-2.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 px-3 sm:px-2.5 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                     rosterOnly ? "bg-prism/20 text-prism-soft" : "text-[#6c7382] hover:text-[#f4f5f7]"
                   }`}
                 >
@@ -1958,7 +1986,7 @@ export const StatsPage: React.FC = () => {
               type="button"
               onClick={handleCopyOverviewBrief}
               disabled={!overview || overview.players.length === 0}
-              className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[#f4f5f7] hover:bg-white/[0.06] disabled:opacity-40 transition-colors"
+              className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#f4f5f7] hover:bg-white/[0.06] disabled:opacity-40 whitespace-nowrap transition-colors"
               title="Copy formatted stats summary for Discord"
             >
               {copiedBrief ? (
@@ -1977,7 +2005,7 @@ export const StatsPage: React.FC = () => {
         </div>
         {/* Mobile player cards (< 640px) */}
         <div className="sm:hidden divide-y divide-white/[0.06]">
-          <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[#0c0e11] text-xs">
+          <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[#0c0e11] text-sm">
             <PrismSelect
               aria-label="Sort player stats on mobile"
               sheetTitle="Sort player stats"
@@ -1985,7 +2013,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setPlayerSort((prev) => ({ key: e.target.value as PlayerSortKey, dir: prev.dir }))
               }
-              className="rounded border border-white/10 bg-[#101214] px-2 py-1 text-[11px] text-[#f4f5f7]"
+              className="flex-1 min-w-0 min-h-[44px] h-11 rounded border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-[#f4f5f7]"
             >
               <option value="rating">Sort: Rating</option>
               <option value="matches">Sort: Matches</option>
@@ -2004,9 +2032,9 @@ export const StatsPage: React.FC = () => {
               onClick={() =>
                 setPlayerSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
               }
-              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#101214] text-[11px] text-[#a0a6b2]"
+              className="min-h-[44px] h-11 min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
             >
-              {playerSort.dir === "desc" ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />}
+              {playerSort.dir === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
               {playerSort.dir === "desc" ? "Desc" : "Asc"}
             </button>
           </div>
@@ -2058,7 +2086,7 @@ export const StatsPage: React.FC = () => {
                               })
                             }
                             aria-label={`Edit IGN for ${p.ign}`}
-                            className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 inline-flex items-center justify-center rounded text-[#6c7382] hover:text-prism-soft"
+                            className="min-h-[44px] h-11 w-11 min-w-[44px] sm:min-h-0 sm:h-auto sm:w-auto sm:min-w-0 inline-flex items-center justify-center rounded text-sm sm:text-xs text-[#6c7382] hover:text-prism-soft"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -2245,7 +2273,7 @@ export const StatsPage: React.FC = () => {
                               }
                               aria-label={`Edit IGN for ${p.ign}`}
                               title="Edit player display IGN"
-                              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 inline-flex items-center justify-center opacity-70 group-hover:opacity-100 p-1 rounded text-[#6c7382] hover:text-prism-soft transition-opacity"
+                              className="min-h-[44px] h-11 min-w-[44px] sm:min-h-0 sm:h-auto sm:min-w-0 inline-flex items-center justify-center opacity-70 group-hover:opacity-100 p-1 rounded text-[#6c7382] hover:text-prism-soft transition-opacity"
                             >
                               <Pencil className="w-3 h-3" />
                             </button>
@@ -2355,7 +2383,7 @@ export const StatsPage: React.FC = () => {
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="w-full sm:w-auto grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 text-sm sm:text-xs">
             <PrismSelect
               aria-label="Heatmap map"
               value={draftHeatmap.mapId}
@@ -2363,7 +2391,7 @@ export const StatsPage: React.FC = () => {
                 setRenameMapInput("");
                 setDraftHeatmap((prev) => ({ ...prev, mapId: e.target.value }));
               }}
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200"
+              className="order-1 sm:order-none w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
             >
               {mapOptions.map((m) => (
                 <option key={m.mapId} value={m.mapId}>
@@ -2375,13 +2403,13 @@ export const StatsPage: React.FC = () => {
               Number(draftHeatmap.mapId) > 0 &&
               (mapOptions.find((m) => String(m.mapId) === draftHeatmap.mapId)?.mapName.startsWith("Map #") ??
                 false) && (
-                <div className="inline-flex items-center gap-1">
+                <div className="order-3 col-span-2 sm:col-span-1 sm:order-none flex items-center gap-2 sm:gap-1">
                   <input
                     type="text"
                     placeholder="Name this map..."
                     value={renameMapInput}
                     onChange={(e) => setRenameMapInput(e.target.value)}
-                    className="rounded border border-white/[0.1] bg-[#08090a] px-2 py-1 text-slate-200 w-32"
+                    className="flex-1 min-w-0 sm:flex-none sm:w-32 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.1] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
                   />
                   <button
                     type="button"
@@ -2403,20 +2431,20 @@ export const StatsPage: React.FC = () => {
                         setSavingMapName(false);
                       }
                     }}
-                    className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded bg-prism/20 text-prism-hi border border-prism/40 hover:bg-prism/30 disabled:opacity-40"
+                    className="shrink-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism/20 text-prism-hi border border-prism/40 hover:bg-prism/30 disabled:opacity-40 text-sm sm:text-xs whitespace-nowrap"
                   >
                     Save Name
                   </button>
                 </div>
               )}
 
-            <div className="flex rounded border border-white/[0.08] bg-[#08090a] p-0.5">
+            <div className="order-4 col-span-2 sm:col-span-1 sm:order-none w-full sm:w-auto grid grid-cols-3 sm:inline-flex rounded border border-white/[0.08] bg-[#08090a] p-0.5">
               {(["deaths", "kills", "positions"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => setDraftHeatmap((prev) => ({ ...prev, kind: k }))}
-                  className={`min-h-[44px] md:min-h-0 px-2.5 py-1 rounded capitalize ${
+                  className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-2 sm:px-2.5 rounded text-sm sm:text-xs capitalize whitespace-nowrap ${
                     draftHeatmap.kind === k
                       ? "bg-prism/20 text-prism-soft font-semibold"
                       : "text-slate-400 hover:text-slate-200"
@@ -2433,7 +2461,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setDraftHeatmap((prev) => ({ ...prev, team: e.target.value as "" | "0" | "1" }))
               }
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200"
+              className="order-2 sm:order-none w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
             >
               <option value="">All Teams</option>
               <option value="0">Us (Lime)</option>
@@ -2441,7 +2469,7 @@ export const StatsPage: React.FC = () => {
             </PrismSelect>
 
             {isHeatmapDirty && (
-              <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200">
+              <span className="order-5 col-span-2 sm:col-span-1 sm:order-none justify-self-start px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200">
                 Pending
               </span>
             )}
@@ -2467,7 +2495,7 @@ export const StatsPage: React.FC = () => {
                   setAppliedHeatmap(draftHeatmap);
                 }
               }}
-              className="min-h-[44px] md:min-h-0 px-3 py-1 rounded bg-prism text-slate-950 font-semibold hover:bg-prism-soft disabled:opacity-50"
+              className="order-6 col-span-2 sm:col-span-1 sm:order-none w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
             >
               {loadingHeatmap ? "Computing..." : "Update Heatmap"}
             </button>
@@ -2638,12 +2666,12 @@ export const StatsPage: React.FC = () => {
                 const items = current.items.slice(0, 12);
                 return (
                   <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
                       <div className="font-semibold text-[#f4f5f7]">{current.heading}</div>
                       <div
                         role="tablist"
                         aria-label="Loadout meta category"
-                        className="inline-flex flex-wrap rounded border border-white/10 bg-[#08090a] p-0.5"
+                        className="prism-scroll-pills w-full sm:w-auto items-center gap-1 sm:gap-0 rounded border border-white/10 bg-[#08090a] p-0.5"
                       >
                         {loadoutTabs.map((tab) => {
                           const active = tab.id === current.id;
@@ -2654,7 +2682,7 @@ export const StatsPage: React.FC = () => {
                               role="tab"
                               aria-selected={active}
                               onClick={() => setUtilityLoadoutTab(tab.id)}
-                              className={`min-h-[44px] md:min-h-0 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                              className={`min-h-[44px] h-11 sm:min-h-0 sm:h-7 inline-flex items-center justify-center px-3 sm:px-2 rounded text-sm sm:text-[11px] font-medium whitespace-nowrap transition-colors ${
                                 active
                                   ? "bg-prism/20 text-prism-soft"
                                   : "text-[#6c7382] hover:text-[#f4f5f7]"
@@ -2702,21 +2730,21 @@ export const StatsPage: React.FC = () => {
                 <div className="font-semibold text-[#f4f5f7]">
                   Utility Specialists ({visibleThrowers.length})
                 </div>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="relative w-full sm:w-auto">
+                  <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2.5 sm:left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
                     value={utilSearch}
                     onChange={(e) => setUtilSearch(e.target.value)}
                     placeholder="Search player..."
                     aria-label="Search utility specialists"
-                    className="w-40 pl-7 pr-2 py-1 rounded border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                    className="w-full sm:w-40 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
                   />
                 </div>
               </div>
         {/* Mobile utility cards (< 640px) */}
         <div className="sm:hidden divide-y divide-white/[0.06]">
-          <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[#0c0e11] text-xs">
+          <div className="px-3 py-2 flex items-center justify-between gap-2 bg-[#0c0e11] text-sm">
             <PrismSelect
               aria-label="Sort utility specialists on mobile"
               sheetTitle="Sort utility specialists"
@@ -2724,7 +2752,7 @@ export const StatsPage: React.FC = () => {
               onChange={(e) =>
                 setUtilSort((prev) => ({ key: e.target.value as UtilSortKey, dir: prev.dir }))
               }
-              className="rounded border border-white/10 bg-[#101214] px-2 py-1 text-[11px] text-[#f4f5f7]"
+              className="flex-1 min-w-0 min-h-[44px] h-11 rounded border border-white/10 bg-[#101214] px-3 text-base sm:text-xs text-[#f4f5f7]"
             >
               <option value="pressurePct">Sort: Eff %</option>
               <option value="throws">Sort: Throws</option>
@@ -2739,9 +2767,9 @@ export const StatsPage: React.FC = () => {
               onClick={() =>
                 setUtilSort((prev) => ({ ...prev, dir: prev.dir === "desc" ? "asc" : "desc" }))
               }
-              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#101214] text-[11px] text-[#a0a6b2]"
+              className="min-h-[44px] h-11 min-w-[84px] shrink-0 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#101214] text-sm sm:text-xs text-[#a0a6b2]"
             >
-              {utilSort.dir === "desc" ? <ArrowDown className="w-3 h-3" /> : <ArrowUp className="w-3 h-3" />}
+              {utilSort.dir === "desc" ? <ArrowDown className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
               {utilSort.dir === "desc" ? "Desc" : "Asc"}
             </button>
           </div>
@@ -2756,7 +2784,7 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setUtilSearch("")}
-                  className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:text-white"
+                  className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-slate-200 hover:text-white"
                 >
                   Clear search
                 </button>
@@ -2892,17 +2920,17 @@ export const StatsPage: React.FC = () => {
 
       {subTab === "spawns" && (
         <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-2 text-sm sm:text-xs">
             <div className="font-semibold text-slate-100 flex items-center gap-2">
               <Target className="w-4 h-4 text-prism" />
               Hardpoint Spawn Probability Map
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="w-full sm:w-auto grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
               <PrismSelect
                 aria-label="Spawn map"
                 value={draftSpawn.mapId}
                 onChange={(e) => setDraftSpawn((prev) => ({ ...prev, mapId: e.target.value }))}
-                className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 {mapOptions.map((m) => (
                   <option key={m.mapId} value={m.mapId}>
@@ -2914,7 +2942,7 @@ export const StatsPage: React.FC = () => {
                 aria-label="Spawn hill filter"
                 value={draftSpawn.hillFilter}
                 onChange={(e) => setDraftSpawn((prev) => ({ ...prev, hillFilter: e.target.value }))}
-                className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200"
+                className="w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 <option value="">All Hills</option>
                 {(spawnAnalysis?.availableHills ?? [1, 2, 3, 4]).map((h) => (
@@ -2929,7 +2957,7 @@ export const StatsPage: React.FC = () => {
                 onChange={(e) =>
                   setDraftSpawn((prev) => ({ ...prev, timing: e.target.value as SpawnTimingBucket }))
                 }
-                className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200"
+                className="w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 <option value="all">Full Hill</option>
                 <option value="first_15s">First 15s</option>
@@ -2937,7 +2965,7 @@ export const StatsPage: React.FC = () => {
                 <option value="last_15s">Last 15s (Anchor Window)</option>
               </PrismSelect>
               {isSpawnDirty && (
-                <span className="px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200">
+                <span className="col-span-2 sm:col-span-1 justify-self-start px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200">
                   Pending
                 </span>
               )}
@@ -2962,7 +2990,7 @@ export const StatsPage: React.FC = () => {
                     setAppliedSpawn(draftSpawn);
                   }
                 }}
-                className="min-h-[44px] md:min-h-0 px-2.5 py-1 rounded bg-prism text-slate-950 font-semibold hover:bg-prism-soft disabled:opacity-50"
+                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
               >
                 Apply Spawns
               </button>
@@ -3027,7 +3055,7 @@ export const StatsPage: React.FC = () => {
 
       {subTab === "scouting" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-4 text-xs">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-4 text-sm sm:text-xs">
             <div className="font-semibold text-slate-100 flex items-center gap-2">
               <Shield className="w-4 h-4 text-amber-400" />
               Opponent Scouting Engine
@@ -3036,7 +3064,7 @@ export const StatsPage: React.FC = () => {
               aria-label="Select opponent squad"
               value={activeOpponent?.opponentKey ?? ""}
               onChange={(e) => setSelectedOpponentKey(e.target.value)}
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2.5 text-base sm:text-xs text-slate-200"
             >
               {(scouting?.opponents ?? []).map((o) => (
                 <option key={o.opponentKey} value={o.opponentKey}>
@@ -3101,7 +3129,7 @@ export const StatsPage: React.FC = () => {
                 </div>
 
                 <div className="lg:col-span-6 rounded-lg border border-white/[0.08] bg-[#101214] p-3 space-y-2 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
                     <div className="font-semibold text-slate-200">
                       Opening 25s Opponent Routes ({scopedScoutRoutes.length})
                     </div>
@@ -3109,7 +3137,7 @@ export const StatsPage: React.FC = () => {
                       aria-label="Scouting route map"
                       value={effectiveScoutMapId}
                       onChange={(e) => setScoutMapId(e.target.value)}
-                      className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 text-xs"
+                      className="w-full sm:w-auto min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-3 sm:px-2 text-base sm:text-xs text-slate-200"
                     >
                       {scoutMapOptions.map((m) => (
                         <option key={m.mapId} value={m.mapId}>
@@ -3148,16 +3176,16 @@ export const StatsPage: React.FC = () => {
                   <div className="font-semibold text-[#f4f5f7]">
                     Standout Enemy Players &amp; Loadouts ({visibleStandouts.length})
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+                    <div className="relative w-full sm:w-auto">
+                      <Search className="w-3.5 h-3.5 text-[#6c7382] absolute left-2.5 sm:left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="search"
                         value={scoutSearch}
                         onChange={(e) => setScoutSearch(e.target.value)}
                         placeholder="Search player or weapon..."
                         aria-label="Search standout enemy players"
-                        className="w-44 pl-7 pr-2 py-1 rounded border border-white/10 bg-[#08090a] text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
+                        className="w-full sm:w-44 min-h-[44px] h-11 sm:min-h-0 sm:h-8 pl-8 sm:pl-7 pr-3 sm:pr-2 rounded border border-white/10 bg-[#08090a] text-base sm:text-xs text-[#f4f5f7] placeholder-[#6c7382] focus:outline-none focus:border-prism/60"
                       />
                     </div>
                     <PrismSelect
@@ -3169,7 +3197,7 @@ export const StatsPage: React.FC = () => {
                           dir: prev.dir,
                         }))
                       }
-                      className="rounded border border-white/10 bg-[#08090a] px-2 py-1 text-xs text-[#f4f5f7]"
+                      className="flex-1 min-w-0 sm:flex-none min-h-[44px] h-11 sm:min-h-0 sm:h-8 rounded border border-white/10 bg-[#08090a] px-3 sm:px-2 text-base sm:text-xs text-[#f4f5f7]"
                     >
                       <option value="avgRating">Sort: Rating</option>
                       <option value="matches">Sort: Matches</option>
@@ -3187,14 +3215,14 @@ export const StatsPage: React.FC = () => {
                       }
                       aria-label={scoutSort.dir === "desc" ? "Sort ascending" : "Sort descending"}
                       title={scoutSort.dir === "desc" ? "Highest first (click for lowest)" : "Lowest first (click for highest)"}
-                      className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded border border-white/10 bg-[#08090a] text-[#a0a6b2] hover:text-[#f4f5f7]"
+                      className="min-h-[44px] h-11 min-w-[84px] shrink-0 sm:min-h-0 sm:h-8 sm:min-w-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-white/10 bg-[#08090a] text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7]"
                     >
                       {scoutSort.dir === "desc" ? (
                         <ArrowDown className="w-3.5 h-3.5" />
                       ) : (
                         <ArrowUp className="w-3.5 h-3.5" />
                       )}
-                      <span className="text-[11px]">{scoutSort.dir === "desc" ? "Desc" : "Asc"}</span>
+                      <span className="text-sm sm:text-[11px]">{scoutSort.dir === "desc" ? "Desc" : "Asc"}</span>
                     </button>
                   </div>
                 </div>
@@ -3214,9 +3242,9 @@ export const StatsPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setScoutSearch("")}
-                        className="min-h-[44px] md:min-h-0 inline-flex items-center gap-1 px-3 py-1 rounded border border-white/10 bg-[#171a1f] text-slate-200 hover:text-white"
+                        className="min-h-[44px] h-11 sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 rounded border border-white/10 bg-[#171a1f] text-sm sm:text-xs text-slate-200 hover:text-white"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                         Clear search
                       </button>
                     )}

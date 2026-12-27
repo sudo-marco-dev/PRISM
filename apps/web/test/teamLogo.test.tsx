@@ -31,16 +31,15 @@ vi.mock("../src/lib/teamLogo", () => ({
 import { removeTeamLogo, uploadTeamLogo } from "../src/lib/cloudApi";
 
 describe("TeamLogoBadge", () => {
-  it("renders clanTag initials when no logoUrl is provided", () => {
-    render(<TeamLogoBadge name="AE NERIOUS RV" clanTag="NER" logoUrl={null} />);
-    expect(screen.getByText("NER")).toBeInTheDocument();
+  it("renders team-name initials when no logoUrl is provided", () => {
+    render(<TeamLogoBadge name="AE NERIOUS RV" logoUrl={null} />);
+    expect(screen.getByText("AN")).toBeInTheDocument();
   });
 
   it("renders team image and falls back to initials on load error", () => {
     const { container } = render(
       <TeamLogoBadge
         name="RV LUMIELLE"
-        clanTag="LUMI"
         logoUrl="https://cdn.example.com/lumielle.webp"
       />,
     );
@@ -48,7 +47,7 @@ describe("TeamLogoBadge", () => {
     expect(img).not.toBeNull();
     expect(img).toHaveAttribute("src", "https://cdn.example.com/lumielle.webp");
     fireEvent.error(img!);
-    expect(screen.getByText("LUM")).toBeInTheDocument();
+    expect(screen.getByText("RL")).toBeInTheDocument();
   });
 });
 
@@ -64,7 +63,6 @@ describe("TeamLogoManager", () => {
         <TeamLogoManager
           teamId="team-1"
           teamName="RV LUMIELLE"
-          clanTag="LUMI"
           logoUrl={null}
           onChanged={onChanged}
         />
@@ -92,7 +90,6 @@ describe("TeamLogoManager", () => {
         <TeamLogoManager
           teamId="team-1"
           teamName="RV LUMIELLE"
-          clanTag="LUMI"
           logoUrl={null}
           onChanged={vi.fn()}
         />
@@ -114,7 +111,6 @@ describe("TeamLogoManager", () => {
         <TeamLogoManager
           teamId="team-1"
           teamName="RV LUMIELLE"
-          clanTag="LUMI"
           logoUrl="https://cdn.example.com/lumielle.webp"
           onChanged={onChanged}
         />
@@ -152,7 +148,6 @@ describe("TeamLogoManager", () => {
         <TeamLogoManager
           teamId="team-1"
           teamName="RV LUMIELLE"
-          clanTag="LUMI"
           logoUrl={null}
           onChanged={onChanged}
         />

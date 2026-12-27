@@ -319,8 +319,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
 
   const teamLabel = (teamId: string): string => {
     const t = teams.find((x) => x.teamId === teamId);
-    if (!t) return "Team";
-    return t.clanTag ? `[${t.clanTag}] ${t.name}` : t.name;
+    return t ? t.name : "Team";
   };
 
   const visibleItems = useMemo(() => {
@@ -494,7 +493,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                             : "border-white/10 text-slate-400 hover:text-slate-200"
                         }`}
                       >
-                        {t.clanTag ? `[${t.clanTag}]` : t.name}
+                        {t.name}
                       </button>
                     );
                   })}
@@ -504,14 +503,14 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setVisibleSelected(true)}
-                  className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
+                  className="min-h-[44px] sm:min-h-[28px] px-3 rounded-lg sm:rounded border border-white/10 bg-[#101214] text-sm sm:text-[11px] text-slate-300 hover:text-white"
                 >
                   Select visible
                 </button>
                 <button
                   type="button"
                   onClick={() => setVisibleSelected(false)}
-                  className="min-h-[40px] sm:min-h-[28px] px-2.5 rounded border border-white/10 bg-[#101214] text-slate-300 hover:text-white"
+                  className="min-h-[44px] sm:min-h-[28px] px-3 rounded-lg sm:rounded border border-white/10 bg-[#101214] text-sm sm:text-[11px] text-slate-300 hover:text-white"
                 >
                   Unselect visible
                 </button>
@@ -565,7 +564,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                 <span className="font-semibold text-white">{item.mapName}</span>
                                 {item.mode && (
-                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-slate-300">
+                                  <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[11px] text-slate-300">
                                     {formatModeLabel(item.mode)}
                                   </span>
                                 )}
@@ -575,28 +574,28 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                                   </span>
                                 )}
                                 {bestTeam && (
-                                  <span className="px-1.5 py-0.5 rounded border border-prism/30 bg-prism/10 text-[10px] font-medium text-prism-hi">
-                                    Match: {bestTeam.clanTag ? `[${bestTeam.clanTag}]` : bestTeam.name} ({bestCount}/5)
+                                  <span className="px-1.5 py-0.5 rounded border border-prism/30 bg-prism/10 text-[11px] font-medium text-prism-hi">
+                                    Match: {bestTeam.name} ({bestCount}/5)
                                   </span>
                                 )}
                                 {needsTeamReview && (
-                                  <span className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-[10px] text-amber-200">
+                                  <span className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-[11px] text-amber-200">
                                     Needs team review
                                   </span>
                                 )}
                                 {item.status === "non_custom" && (
-                                  <span className="px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-200 inline-flex items-center gap-1">
+                                  <span className="px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-200 inline-flex items-center gap-1">
                                     <AlertTriangle className="w-2.5 h-2.5" />
                                     Skipped ({item.roomType})
                                   </span>
                                 )}
                                 {item.status === "error" && (
-                                  <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-200 break-words max-w-full">
+                                  <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[11px] text-rose-200 break-words max-w-full">
                                     Unreadable: {item.error}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] font-mono text-[#949ca8] truncate mt-0.5">
+                              <div className="text-[11px] font-mono text-[#949ca8] truncate mt-0.5">
                                 {formatShortDate(item.recordedAt)}
                                 {item.durationMs > 0 ? ` · ${formatDurationCompact(item.durationMs)}` : ""}
                                 {" · "}
@@ -605,17 +604,16 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                             </div>
 
                             {isOk && teams.length > 1 && (
-                              <label className="flex items-center gap-1.5 text-[11px] shrink-0">
+                              <label className="flex items-center gap-1.5 text-xs shrink-0">
                                 <span className="text-[#949ca8]">Send to</span>
                                 <PrismSelect
                                   aria-label={`Target team for ${item.file.name}`}
                                   value={item.targetTeamId}
                                   onChange={(e) => setItemTargetTeam(item.key, e.target.value)}
-                                  className="min-h-[44px] sm:min-h-[30px] rounded border border-white/10 bg-[#08090a] px-2 text-[11px] text-slate-100 focus:outline-none focus:border-prism/60"
+                                  className="min-h-[44px] sm:min-h-[30px] rounded-lg sm:rounded border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-[11px] text-slate-100 focus:outline-none focus:border-prism/60"
                                 >
                                   {teams.map((t) => (
                                     <option key={t.teamId} value={t.teamId}>
-                                      {t.clanTag ? `[${t.clanTag}] ` : ""}
                                       {t.name}
                                     </option>
                                   ))}

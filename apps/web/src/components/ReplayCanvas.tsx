@@ -119,6 +119,9 @@ export interface ReplayCanvasHandle {
   enterFullscreen: () => void;
   toggleFullscreen: () => void;
   exportSnapshotPng: () => void;
+  togglePlay: () => void;
+  setPlaying: (playing: boolean) => void;
+  resetCamera: () => void;
 }
 
 export interface ReplayCanvasProps {
@@ -141,6 +144,11 @@ export interface ReplayCanvasProps {
   onSelectPlayer?: (playerId: string | null) => void;
   broadcastSnapshots?: Map<string, BroadcastPlayerSnapshot>;
   hideInternalScoreboard?: boolean;
+  previewMode?: boolean;
+  autoPlay?: boolean;
+  loop?: boolean;
+  initialSpeed?: number;
+  onPlayingChange?: (playing: boolean) => void;
   swapTeams?: boolean;
   onSwapTeamsChange?: (next: boolean) => void;
   onCreateAnnotation?: (payload: {
@@ -320,6 +328,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   onSelectPlayer,
   broadcastSnapshots,
   hideInternalScoreboard = false,
+  previewMode = false,
+  autoPlay = false,
+  loop = false,
+  initialSpeed,
+  onPlayingChange,
   swapTeams: swapTeamsProp,
   onSwapTeamsChange,
   onCreateAnnotation,
@@ -351,8 +364,27 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const copiedLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deletingIdsRef = useRef<Set<string>>(new Set());
 
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<number>(loadInitialPlaybackSpeed);
+  const [playing, setPlaying] = useState(() => {
+    if (!autoPlay) return false;
+    try {
+      if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+        return false;
+      }
+    } catch {
+      // Ignore matchMedia issues
+    }
+    return true;
+  });
+  const [speed, setSpeed] = useState<number>(() =>
+    initialSpeed !== undefined && VALID_PLAYBACK_SPEEDS.has(initialSpeed)
+      ? initialSpeed
+      : loadInitialPlaybackSpeed(),
+  );
+  const onPlayingChangeRef = useRef(onPlayingChange);
+  onPlayingChangeRef.current = onPlayingChange;
+  useEffect(() => {
+    onPlayingChangeRef.current?.(playing);
+  }, [playing]);
   const handleSpeedChange = useCallback((nextSpeed: number) => {
     setSpeed(nextSpeed);
     try {
@@ -1282,6 +1314,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
   // Keyboard shortcuts
   useEffect(() => {
+    if (previewMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -1379,6 +1412,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    previewMode,
     activePopover,
     alignOpen,
     cleanFeed,
@@ -2810,6 +2844,12 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         }
       }
       if (next >= durationMs) {
+        if (loop) {
+          timeRef.current = windowStartMs;
+          onTimeChangeRef.current(Math.round(windowStartMs));
+          rafId = requestAnimationFrame(step);
+          return;
+        }
         setPlaying(false);
         return;
       }
@@ -2818,7 +2858,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, speed, durationMs, renderFrame, computeFocusCameraTarget]);
+  }, [playing, speed, durationMs, loop, windowStartMs, renderFrame, computeFocusCameraTarget]);
 
   const clientToLogical = (clientX: number, clientY: number): { x: number; y: number } => {
     const c = canvasRef.current!;
@@ -3540,8 +3580,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       },
       toggleFullscreen,
       exportSnapshotPng,
+      togglePlay: togglePlaySafe,
+      setPlaying,
+      resetCamera,
     }),
-    [isFullscreen, toggleFullscreen, exportSnapshotPng],
+    [isFullscreen, toggleFullscreen, exportSnapshotPng, togglePlaySafe, resetCamera],
   );
 
   // Kept strictly for backwards compatibility if a caller still increments fullscreenRequestNonce
@@ -3587,9 +3630,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       className={`flex flex-col bg-[#08090a] overflow-hidden ${
         isFullscreen
           ? "fixed inset-0 z-[75] w-full h-dvh rounded-none border-0 prism-fs-safe"
-          : fillMobileViewport
-            ? "flex-1 min-h-0 relative border-0 lg:border lg:border-white/10 lg:rounded-lg"
-            : "relative rounded-lg border border-white/10"
+          : previewMode
+            ? "relative w-full h-full border-0 rounded-none"
+            : fillMobileViewport
+              ? "flex-1 min-h-0 relative border-0 lg:border lg:border-white/10 lg:rounded-lg"
+              : "relative rounded-lg border border-white/10"
       }`}
     >
       {/* CODM-Style Horizontal Spectator Top Bar (hidden in Clean Feed OBS capture mode) */}
@@ -3616,9 +3661,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         className={`relative w-full bg-[#08090a] flex items-center justify-center overflow-hidden prism-touch-stage ${
           isFullscreen
             ? "flex-1 min-h-0"
-            : fillMobileViewport
-              ? "flex-1 min-h-0 lg:min-h-[340px]"
-              : "h-[clamp(380px,calc(100dvh-260px),640px)]"
+            : previewMode
+              ? "w-full h-full min-h-0"
+              : fillMobileViewport
+                ? "flex-1 min-h-0 lg:min-h-[340px]"
+                : "h-[clamp(380px,calc(100dvh-260px),640px)]"
         }`}
       >
         <canvas
@@ -3783,8 +3830,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           </div>
         )}
 
-        {/* Live Kill Feed Strip (Top-Left quiet — hidden during Draw, Align & Clean Feed) */}
-        {recentFeedKills.length > 0 && !showDrawMenu && !alignOpen && !cleanFeed && (
+        {/* Live Kill Feed Strip (Top-Left quiet — hidden during Draw, Align, Preview & Clean Feed) */}
+        {recentFeedKills.length > 0 && !showDrawMenu && !alignOpen && !cleanFeed && !previewMode && (
           <div className="pointer-events-none absolute top-3 left-3 flex flex-col gap-1 items-start max-w-[235px]">
             {recentFeedKills.map((ev, idx) => {
               const killer = ev.actorId ? playerMap.get(ev.actorId) : undefined;
@@ -3810,7 +3857,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         )}
 
         {/* Top-Right Rail: collapsed behind a single >=44px Tools toggle on <lg so P2 stays unobstructed; expanded vertical rail on lg+ */}
-        {!cleanFeed && !(isFullscreen && immersiveHud) && (
+        {!cleanFeed && !previewMode && !(isFullscreen && immersiveHud) && (
           <div
             className={`absolute top-2.5 lg:top-3 right-2.5 lg:right-3 flex flex-col items-end gap-1.5 text-xs ${
               activePopover !== "none" ? "z-[65]" : "z-20"
@@ -4538,7 +4585,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
               {activeVectorMeta.displayName}
             </div>
             {/* Zoom & Fullscreen Controls (anchored bottom-left to leave bottom-right free for Broadcast Selected Player card) */}
-            <div className="pointer-events-auto flex items-center gap-1 rounded-md border border-white/10 bg-[#101214]/90 p-1 backdrop-blur-md text-xs">
+            <div className={`pointer-events-auto items-center gap-0.5 sm:gap-1 rounded-md border border-white/10 bg-[#101214]/90 p-1 backdrop-blur-md text-xs ${previewMode ? "hidden sm:flex" : "flex"}`}>
               <button
                 type="button"
                 onClick={() =>
@@ -4549,16 +4596,16 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 }
                 aria-label="Zoom out"
                 title="Zoom out"
-                className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/5"
+                className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-1 inline-flex items-center justify-center rounded text-slate-300 hover:text-white hover:bg-white/5"
               >
-                <Minus className="w-3.5 h-3.5" />
+                <Minus className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={resetCamera}
                 aria-label="Reset zoom"
                 title="Reset zoom & pan (Fit)"
-                className="px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums text-slate-200 hover:bg-white/5 inline-flex items-center gap-1"
+                className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 px-2 lg:px-1.5 py-0.5 rounded font-mono text-xs lg:text-[11px] tabular-nums text-slate-200 hover:bg-white/5 inline-flex items-center justify-center gap-1"
               >
                 {camera.zoom > 1.02 && <RotateCcw className="w-3 h-3 text-prism" />}
                 {camera.zoom.toFixed(1)}×
@@ -4568,19 +4615,21 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(6, c.zoom * 1.25) }))}
                 aria-label="Zoom in"
                 title="Zoom in"
-                className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/5"
+                className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-1 inline-flex items-center justify-center rounded text-slate-300 hover:text-white hover:bg-white/5"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                title="Toggle fullscreen"
-                className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/5 border-l border-white/10 pl-1.5 ml-0.5"
-              >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              </button>
+              {!previewMode && (
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+                  title="Toggle fullscreen"
+                  className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 p-1 inline-flex items-center justify-center rounded text-slate-300 hover:text-white hover:bg-white/5 border-l border-white/10 pl-1.5 ml-0.5"
+                >
+                  {isFullscreen ? <Minimize2 className="w-4 h-4 lg:w-3.5 lg:h-3.5" /> : <Maximize2 className="w-4 h-4 lg:w-3.5 lg:h-3.5" />}
+                </button>
+              )}
             </div>
             {followedPlayerId && (
               <div className="pointer-events-auto flex items-center gap-1.5 rounded border border-amber-400/40 bg-[#101214]/90 px-2 py-1 text-amber-300">
@@ -4612,7 +4661,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         </div>
 
         {/* Bottom-Right Selected Player Live Broadcast Card (lifted above floating scrubber on short landscape FS; hidden in Immersive) */}
-        {selectedBroadcastSnap && !alignOpen && !(isFullscreen && immersiveHud) && (
+        {selectedBroadcastSnap && !alignOpen && !previewMode && !(isFullscreen && immersiveHud) && (
           <div
             className={`${
               isFullscreen ? "hidden sm:block bottom-[58px] lg:bottom-3 right-2.5 lg:right-3" : "hidden lg:block bottom-3 right-3"
@@ -4655,7 +4704,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 });
               }}
               aria-label={playing ? "Pause" : "Play"}
-              className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-bone text-canvas hover:bg-white shrink-0"
+              className="inline-flex items-center justify-center w-9 h-9 sm:w-7 sm:h-7 rounded-full bg-bone text-canvas hover:bg-white shrink-0"
             >
               {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5" />}
             </button>
@@ -4696,7 +4745,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       </div>
 
       {/* Mobile (<lg) compact selected player strip docked directly above scrubber (normal mode only) */}
-      {!isFullscreen && selectedBroadcastSnap && !alignOpen && (
+      {!isFullscreen && !previewMode && selectedBroadcastSnap && !alignOpen && (
         <CompactSelectedPlayerStrip
           snap={selectedBroadcastSnap}
           displaySlot={selectedDisplaySlot}
@@ -4719,7 +4768,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       )}
 
       {/* Mobile (<lg) expanded player telemetry sheet */}
-      {selectedBroadcastSnap && (
+      {selectedBroadcastSnap && !previewMode && (
         <MobileSheet
           open={mobilePlayerExpanded}
           onClose={() => setMobilePlayerExpanded(false)}
@@ -4745,8 +4794,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         </MobileSheet>
       )}
 
-      {/* Multi-Track Hill / Round / Kill Scrubber & Transport (hidden in Fullscreen; floating pill takes over) */}
-      {!isFullscreen && (
+      {/* Multi-Track Hill / Round / Kill Scrubber & Transport (hidden in Fullscreen and Preview; floating pill takes over) */}
+      {!isFullscreen && !previewMode && (
         <TimelineScrubber
           durationMs={durationMs}
           timeMs={timeMs}

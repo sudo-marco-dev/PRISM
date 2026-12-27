@@ -151,7 +151,7 @@ describe.skipIf(!HAS_CLOUD_ENV)("PRISM concurrent 5-POV multi-upload lock test (
     const slug = `race-${crypto.randomBytes(4).toString("hex")}`;
     const { data, error } = await admin
       .from("teams")
-      .insert({ name: "PRISM Race Test Team", slug, clan_tag: "TEST" })
+      .insert({ name: "PRISM Race Test Team", slug })
       .select("id")
       .single();
     if (error || !data) {

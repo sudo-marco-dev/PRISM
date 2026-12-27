@@ -53,36 +53,36 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
     <div
       role="group"
       aria-label="Team perspective"
-      className="flex flex-wrap items-center gap-1 rounded-md border border-white/[0.08] bg-[#08090a] p-1 text-xs max-w-full no-print"
+      className="grid grid-cols-[1fr_1fr_auto] sm:flex sm:flex-wrap items-center gap-1 rounded-md border-0 sm:border sm:border-white/[0.08] bg-[#08090a] p-1 text-sm sm:text-xs max-w-full no-print"
     >
       <button
         type="button"
         aria-pressed={focusSide === "us"}
         onClick={() => onChangeSide("us")}
-        className={`min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded transition-colors ${
+        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 truncate ${
           focusSide === "us"
             ? "bg-prism/20 border border-prism/50 text-prism-hi font-semibold"
             : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
-        Our Team ({usLabel})
+        <span className="truncate">Our Team ({usLabel})</span>
       </button>
       <button
         type="button"
         aria-pressed={focusSide === "opponent"}
         onClick={() => onChangeSide("opponent")}
-        className={`min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded transition-colors ${
+        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 truncate ${
           focusSide === "opponent"
             ? "bg-rose-500/20 border border-rose-500/50 text-rose-200 font-semibold"
             : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
-        Opponent ({oppLabel})
+        <span className="truncate">Opp ({oppLabel})</span>
       </button>
       <button
         type="button"
         onClick={() => onChangeSide(focusSide === "us" ? "opponent" : "us")}
-        className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[34px] px-2.5 py-1.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition-colors"
+        className="inline-flex items-center justify-center gap-1 text-sm sm:text-xs min-h-[44px] h-11 min-w-[44px] sm:h-9 sm:min-h-0 sm:min-w-0 px-2.5 rounded text-slate-400 hover:text-slate-100 hover:bg-white/[0.05] transition-colors shrink-0"
         title="Flip active team perspective"
         aria-label="Flip active team perspective"
       >
@@ -114,7 +114,7 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
 
       {/* 4 Comparison Pillars: Gunfights/Spacing · Rotations · Utility · Map/Objectives */}
       <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
-        <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
+        <div className="rounded border-0 sm:border sm:border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="flex items-center gap-1.5 text-slate-200 font-medium">
               <Target className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
@@ -140,7 +140,7 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
           </div>
         </div>
 
-        <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
+        <div className="rounded border-0 sm:border sm:border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="flex items-center gap-1.5 text-slate-200 font-medium">
               <Compass className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
@@ -186,7 +186,7 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
           )}
         </div>
 
-        <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
+        <div className="rounded border-0 sm:border sm:border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="flex items-center gap-1.5 text-slate-200 font-medium">
               <Flame className="w-3.5 h-3.5 text-orange-400 shrink-0" aria-hidden="true" />
@@ -224,7 +224,7 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
           </div>
         </div>
 
-        <div className="rounded border border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
+        <div className="rounded border-0 sm:border sm:border-white/[0.08] bg-[#08090a] p-3 space-y-1.5 print-card">
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="flex items-center gap-1.5 text-slate-200 font-medium">
               <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-hidden="true" />
@@ -273,13 +273,13 @@ export const TeamBriefOverviewPanel: React.FC<TeamBriefOverviewPanelProps> = ({ 
       {(teamBrief.rotationVerdict || teamBrief.utilityVerdict) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-2.5 text-xs">
           {teamBrief.rotationVerdict && (
-            <div className="rounded border border-white/[0.06] bg-[#08090a]/80 px-3 py-2 text-slate-300">
+            <div className="rounded border-0 sm:border sm:border-white/[0.06] bg-[#08090a]/80 px-3 py-2 text-slate-300">
               <span className="font-mono text-[10px] uppercase text-amber-300 mr-2">Rotations</span>
               {teamBrief.rotationVerdict}
             </div>
           )}
           {teamBrief.utilityVerdict && (
-            <div className="rounded border border-white/[0.06] bg-[#08090a]/80 px-3 py-2 text-slate-300">
+            <div className="rounded border-0 sm:border sm:border-white/[0.06] bg-[#08090a]/80 px-3 py-2 text-slate-300">
               <span className="font-mono text-[10px] uppercase text-orange-300 mr-2">Utility</span>
               {teamBrief.utilityVerdict}
             </div>
@@ -377,22 +377,33 @@ const FeedbackRow: React.FC<{
   tone: "pro" | "con";
   onWatchClip?: (replayId: string, tMs: number) => void;
 }> = ({ item, tone, onWatchClip }) => {
+  const hasClipButton = Boolean(item.clip && onWatchClip);
   return (
     <div
-      className={`rounded border px-2.5 py-1.5 text-[11px] ${
+      className={`rounded border-0 sm:border px-2.5 py-2 sm:py-1.5 text-[11px] ${
         tone === "pro"
-          ? "border-prism/20 bg-prism/[0.04]"
-          : "border-amber-500/25 bg-amber-500/[0.04]"
+          ? "sm:border-prism/20 bg-prism/[0.04]"
+          : "sm:border-amber-500/25 bg-amber-500/[0.04]"
       }`}
     >
-      <div className="flex items-start justify-between gap-2">
+      <div
+        className={`flex gap-2 ${
+          hasClipButton
+            ? "flex-col sm:flex-row sm:items-start sm:justify-between"
+            : "items-start justify-between"
+        }`}
+      >
         <div className="min-w-0">
           <div className={`font-medium ${tone === "pro" ? "text-prism-hi" : "text-amber-200"}`}>
             {tone === "pro" ? "+" : "!"} {item.title}
           </div>
           <div className="text-slate-400 mt-0.5 leading-snug">{item.detail}</div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div
+          className={`flex items-center gap-1.5 shrink-0 ${
+            hasClipButton ? "justify-between sm:justify-end" : ""
+          }`}
+        >
           {item.metric && (
             <span className="px-1.5 py-0.5 rounded bg-black/40 font-mono text-[10px] text-slate-300">
               {item.metric}
@@ -402,11 +413,11 @@ const FeedbackRow: React.FC<{
             <button
               type="button"
               onClick={() => onWatchClip(item.clip!.replayId, item.clip!.tMs)}
-              className="no-print inline-flex items-center gap-1 min-h-[44px] sm:min-h-[28px] px-2 py-1 rounded bg-prism/20 border border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-[11px] transition-colors"
+              className="no-print inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 sm:px-2 py-1 rounded bg-prism/20 border-0 sm:border sm:border-prism/40 text-prism-hi hover:bg-prism/30 font-mono text-sm sm:text-xs transition-colors"
               title={`Jump to ${item.clip.mapName} ${item.clip.timeLabel}`}
               aria-label={`Jump to ${item.clip.mapName} at ${item.clip.timeLabel}`}
             >
-              <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+              <Play className="w-3.5 h-3.5 sm:w-3 sm:h-3 fill-current shrink-0" aria-hidden="true" />
               {item.clip.timeLabel}
             </button>
           )}
@@ -438,32 +449,73 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
   teamLabel,
 }) => {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [mobileOpenIds, setMobileOpenIds] = useState<Record<string, boolean>>({});
 
   if (cards.length === 0) return null;
 
+  const allMobileOpen = cards.every((pc) => Boolean(mobileOpenIds[pc.playerId]));
+  const handleToggleAllMobile = () => {
+    if (allMobileOpen) {
+      setMobileOpenIds({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const pc of cards) {
+      next[pc.playerId] = true;
+    }
+    setMobileOpenIds(next);
+  };
+
   return (
-    <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 print-section">
-      <div className="flex flex-wrap items-center justify-between gap-2 [break-after:avoid]">
-        <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5">
-          <Users className="w-4 h-4 text-prism" aria-hidden="true" />
-          Full roster individual debriefs — pros, cons, what worked &amp; focus next
-          {teamLabel ? ` (${teamLabel} · ${cards.length})` : ` (${cards.length})`}
+    <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-3 sm:p-4 space-y-3 print-section">
+      <div className="flex items-center justify-between gap-2 [break-after:avoid]">
+        <h2 className="text-xs font-semibold text-slate-100 flex items-center gap-1.5 min-w-0">
+          <Users className="w-4 h-4 text-prism shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            <span className="md:hidden">
+              Individual debriefs ({cards.length})
+            </span>
+            <span className="hidden md:inline">
+              Full roster individual debriefs — pros, cons, what worked &amp; focus next
+              {teamLabel ? ` (${teamLabel} · ${cards.length})` : ` (${cards.length})`}
+            </span>
+          </span>
         </h2>
-        <span className="text-[11px] text-slate-400">
+        <span className="hidden md:inline text-[11px] text-slate-400 shrink-0">
           Every teammate evaluated side-by-side without switching POV
         </span>
+        <button
+          type="button"
+          onClick={handleToggleAllMobile}
+          className="md:hidden no-print inline-flex items-center justify-center gap-1.5 text-sm min-h-[44px] h-11 px-3 rounded-md border border-white/[0.12] bg-[#08090a] text-slate-200 hover:border-prism/45 transition-colors shrink-0 whitespace-nowrap"
+        >
+          {allMobileOpen ? (
+            <>
+              <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+              Collapse all
+            </>
+          ) : (
+            <>
+              <ChevronDown className="w-4 h-4 text-prism shrink-0" aria-hidden="true" />
+              Expand all
+            </>
+          )}
+        </button>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 print:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 print:grid-cols-2 gap-2 md:gap-3.5">
         {cards.map((pc) => {
           const isExpanded = Boolean(expandedIds[pc.playerId]);
+          const isMobileOpen = Boolean(mobileOpenIds[pc.playerId]);
           const isHighlighted = focusedPlayerId === pc.playerId;
           const allConsAndDrills = mergeConsAndFocusNext(pc.cons, pc.focusNext);
 
           return (
             <div
               key={pc.playerId}
-              className={`rounded-lg border p-3.5 space-y-3 print-card ${
+              className={`rounded-lg border px-3 py-1 md:p-3.5 print-card ${
+                isMobileOpen ? "pb-3" : ""
+              } ${
                 isHighlighted
                   ? "border-prism/60 bg-[#0d141a]"
                   : pc.isStandout
@@ -473,162 +525,242 @@ export const RosterDebriefGrid: React.FC<RosterDebriefGridProps> = ({
                       : "border-white/[0.08] bg-[#08090a]"
               }`}
             >
-              {/* Card Header */}
-              <div className="flex flex-wrap items-start justify-between gap-2">
+              {/* Mobile Compact Tappable Summary Row (< md) */}
+              <button
+                type="button"
+                aria-expanded={isMobileOpen}
+                onClick={() =>
+                  setMobileOpenIds((prev) => ({ ...prev, [pc.playerId]: !prev[pc.playerId] }))
+                }
+                className="md:hidden print:hidden no-print w-full min-h-[44px] py-2 flex items-center justify-between gap-2 text-left"
+              >
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-semibold text-slate-100">{pc.ign}</span>
-                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[11px] font-mono text-slate-300">
-                      {pc.roleTag}
-                    </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-semibold text-slate-100 truncate">{pc.ign}</span>
                     {pc.isStandout && (
-                      <span className="px-1.5 py-0.5 rounded bg-prism/20 border border-prism/40 text-[11px] font-mono font-medium text-prism-hi">
+                      <span className="text-[10px] font-mono font-medium text-prism-hi shrink-0">
                         Standout
                       </span>
                     )}
                     {pc.needsFocus && (
-                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-[11px] font-mono font-medium text-amber-200">
-                        Focus target
+                      <span className="text-[10px] font-mono font-medium text-amber-200 shrink-0">
+                        Focus
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">
+                  <div className="text-[11px] font-mono text-slate-400 truncate">{pc.roleTag}</div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
+                  <div className="text-right">
+                    <div className="text-[10px] font-sans text-slate-500 leading-none">K/D</div>
+                    <div className={`text-xs font-semibold mt-0.5 ${pc.kd >= 1 ? "text-prism-soft" : "text-amber-300"}`}>
+                      {pc.kd.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="text-right min-w-[40px]">
+                    <div className="text-[10px] font-sans text-slate-500 leading-none">Dmg</div>
+                    <div className="text-xs font-semibold text-slate-200 mt-0.5">
+                      {Math.round(pc.dmgPerMap)}
+                    </div>
+                  </div>
+                  {isMobileOpen ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                  )}
+                </div>
+              </button>
+
+              {/* Card Body (collapsible on < md, always expanded on md+ and print) */}
+              <div
+                className={
+                  isMobileOpen
+                    ? "block mt-1 pt-3 border-t border-white/[0.06] space-y-3 md:mt-0 md:pt-0 md:border-t-0 print:mt-0 print:pt-0 print:border-t-0"
+                    : "hidden md:block print:block space-y-3"
+                }
+              >
+                {/* Mobile Expanded Meta Line */}
+                <div className="flex md:hidden print:hidden flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
+                  <div>
                     {pc.maps} map{pc.maps > 1 ? "s" : ""}
                     {pc.topWeapon ? ` · ${pc.topWeapon}` : ""}
-                    {pc.hillTimeSec > 0 ? ` · Hill ${formatHillMmSs(pc.hillTimeSec)}/map` : ""}
+                    {pc.hillTimeSec > 0 ? ` · Hill ${formatHillMmSs(pc.hillTimeSec)}/m` : ""}
                     {pc.avgTtkMs !== null ? ` · ${Math.round(pc.avgTtkMs)}ms TTK` : ""}
                   </div>
+                  <div className="text-slate-200">
+                    <span
+                      className={`font-bold ${
+                        pc.rating >= 1.12
+                          ? "text-prism-soft"
+                          : pc.rating < 0.9
+                            ? "text-rose-300"
+                            : "text-slate-100"
+                      }`}
+                    >
+                      {pc.rating.toFixed(2)} MR
+                    </span>
+                    {" · "}
+                    {pc.kills}/{pc.deaths}/{pc.assists}
+                  </div>
                 </div>
 
-                <div className="text-right font-mono tabular-nums shrink-0">
-                  <div
-                    className={`text-base font-bold ${
-                      pc.rating >= 1.12
-                        ? "text-prism-soft"
-                        : pc.rating < 0.9
-                          ? "text-rose-300"
-                          : "text-slate-100"
-                    }`}
+                {/* Desktop Card Header (unchanged on md+ and print) */}
+                <div className="hidden md:flex print:flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-semibold text-slate-100">{pc.ign}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] border-0 sm:border sm:border-white/[0.08] text-[11px] font-mono text-slate-300">
+                        {pc.roleTag}
+                      </span>
+                      {pc.isStandout && (
+                        <span className="px-1.5 py-0.5 rounded bg-prism/20 border-0 sm:border sm:border-prism/40 text-[11px] font-mono font-medium text-prism-hi">
+                          Standout
+                        </span>
+                      )}
+                      {pc.needsFocus && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border-0 sm:border sm:border-amber-500/40 text-[11px] font-mono font-medium text-amber-200">
+                          Focus target
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      {pc.maps} map{pc.maps > 1 ? "s" : ""}
+                      {pc.topWeapon ? ` · ${pc.topWeapon}` : ""}
+                      {pc.hillTimeSec > 0 ? ` · Hill ${formatHillMmSs(pc.hillTimeSec)}/map` : ""}
+                      {pc.avgTtkMs !== null ? ` · ${Math.round(pc.avgTtkMs)}ms TTK` : ""}
+                    </div>
+                  </div>
+
+                  <div className="text-right font-mono tabular-nums shrink-0">
+                    <div
+                      className={`text-base font-bold ${
+                        pc.rating >= 1.12
+                          ? "text-prism-soft"
+                          : pc.rating < 0.9
+                            ? "text-rose-300"
+                            : "text-slate-100"
+                      }`}
+                    >
+                      {pc.rating.toFixed(2)} <span className="text-[11px] font-normal text-slate-400">MR</span>
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {pc.kills}/{pc.deaths}/{pc.assists}{" "}
+                      <span className={pc.kd >= 1 ? "text-prism-soft" : "text-amber-300"}>
+                        ({pc.kd.toFixed(2)})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Telemetry Strip */}
+                <div className="grid grid-cols-3 sm:grid-cols-6 print:grid-cols-3 gap-1.5 text-[11px] font-mono tabular-nums">
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">Dmg/map</div>
+                    <div className="text-slate-200 font-semibold">{Math.round(pc.dmgPerMap)}</div>
+                  </div>
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">Trades</div>
+                    <div className="text-emerald-300 font-semibold">
+                      {pc.trades} ({pc.deathsTradedPct ?? 0}%)
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">Isolated</div>
+                    <div className={pc.untradedIsolatedPct >= 45 ? "text-rose-300 font-semibold" : "text-slate-200 font-semibold"}>
+                      {pc.untradedIsolatedPct}%
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">Util eff</div>
+                    <div className="text-slate-200 font-semibold">
+                      {pc.utilityPressurePct !== null ? `${pc.utilityPressurePct}%` : "—"} ({pc.utilityThrows})
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">{pc.rotTotal > 0 ? "Rot late" : "FB / FD"}</div>
+                    <div className="text-slate-200 font-semibold">
+                      {pc.rotTotal > 0 ? `${pc.rotLatePct ?? 0}%` : `${pc.firstBloods} / ${pc.firstDeaths}`}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[#101214] px-2 py-1 border-0 sm:border sm:border-white/[0.05]">
+                    <div className="text-slate-500 font-sans">Sprint / NG</div>
+                    <div className="text-slate-200 font-semibold">
+                      {pc.caughtSprintingPct}% / {pc.noGunDeaths}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Distance Duels + Movement */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      &lt;10m:{" "}
+                      <span className="text-slate-200">
+                        {pc.duels.closePct !== null ? `${pc.duels.closePct}%` : "—"}
+                      </span>
+                    </span>
+                    <span>
+                      10–25m:{" "}
+                      <span className="text-slate-200">
+                        {pc.duels.midPct !== null ? `${pc.duels.midPct}%` : "—"}
+                      </span>
+                    </span>
+                    <span>
+                      &gt;25m:{" "}
+                      <span className="text-slate-200">
+                        {pc.duels.longPct !== null ? `${pc.duels.longPct}%` : "—"}
+                      </span>
+                    </span>
+                  </div>
+                  <div>
+                    {pc.slides} slides · {pc.jumps} jumps
+                  </div>
+                </div>
+
+                {/* Pros & What Worked vs Cons & Focus Next */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-1 gap-2.5">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-prism">
+                      Pros &amp; what worked
+                    </div>
+                    {(isExpanded ? pc.pros : pc.pros.slice(0, 2)).map((item, idx) => (
+                      <FeedbackRow key={idx} item={item} tone="pro" onWatchClip={onWatchClip} />
+                    ))}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-amber-400">
+                      Cons &amp; focus next
+                    </div>
+                    {(isExpanded ? allConsAndDrills : allConsAndDrills.slice(0, 2)).map((item, idx) => (
+                      <FeedbackRow key={idx} item={item} tone="con" onWatchClip={onWatchClip} />
+                    ))}
+                  </div>
+                </div>
+
+                {(pc.pros.length > 2 || allConsAndDrills.length > 2) && (
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setExpandedIds((prev) => ({ ...prev, [pc.playerId]: !prev[pc.playerId] }))
+                    }
+                    className="no-print inline-flex items-center gap-1.5 text-sm sm:text-xs min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-2 -ml-2 rounded text-slate-400 hover:text-prism-soft transition-colors"
                   >
-                    {pc.rating.toFixed(2)} <span className="text-[11px] font-normal text-slate-400">MR</span>
-                  </div>
-                  <div className="text-[11px] text-slate-300">
-                    {pc.kills}/{pc.deaths}/{pc.assists}{" "}
-                    <span className={pc.kd >= 1 ? "text-prism-soft" : "text-amber-300"}>
-                      ({pc.kd.toFixed(2)})
-                    </span>
-                  </div>
-                </div>
+                    {isExpanded ? (
+                      <>
+                        <ChevronUp className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                        Show concise summary
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+                        Show all pros, cons &amp; drills ({pc.pros.length} pros · {allConsAndDrills.length} cons/drills)
+                      </>
+                    )}
+                  </button>
+                )}
               </div>
-
-              {/* Telemetry Strip */}
-              <div className="grid grid-cols-3 sm:grid-cols-6 print:grid-cols-3 gap-1.5 text-[11px] font-mono tabular-nums">
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">Dmg/map</div>
-                  <div className="text-slate-200 font-semibold">{Math.round(pc.dmgPerMap)}</div>
-                </div>
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">Trades</div>
-                  <div className="text-emerald-300 font-semibold">
-                    {pc.trades} ({pc.deathsTradedPct ?? 0}%)
-                  </div>
-                </div>
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">Isolated</div>
-                  <div className={pc.untradedIsolatedPct >= 45 ? "text-rose-300 font-semibold" : "text-slate-200 font-semibold"}>
-                    {pc.untradedIsolatedPct}%
-                  </div>
-                </div>
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">Util eff</div>
-                  <div className="text-slate-200 font-semibold">
-                    {pc.utilityPressurePct !== null ? `${pc.utilityPressurePct}%` : "—"} ({pc.utilityThrows})
-                  </div>
-                </div>
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">{pc.rotTotal > 0 ? "Rot late" : "FB / FD"}</div>
-                  <div className="text-slate-200 font-semibold">
-                    {pc.rotTotal > 0 ? `${pc.rotLatePct ?? 0}%` : `${pc.firstBloods} / ${pc.firstDeaths}`}
-                  </div>
-                </div>
-                <div className="rounded bg-[#101214] px-2 py-1 border border-white/[0.05]">
-                  <div className="text-slate-500 font-sans">Sprint / NG</div>
-                  <div className="text-slate-200 font-semibold">
-                    {pc.caughtSprintingPct}% / {pc.noGunDeaths}
-                  </div>
-                </div>
-              </div>
-
-              {/* Distance Duels + Movement */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span>
-                    &lt;10m:{" "}
-                    <span className="text-slate-200">
-                      {pc.duels.closePct !== null ? `${pc.duels.closePct}%` : "—"}
-                    </span>
-                  </span>
-                  <span>
-                    10–25m:{" "}
-                    <span className="text-slate-200">
-                      {pc.duels.midPct !== null ? `${pc.duels.midPct}%` : "—"}
-                    </span>
-                  </span>
-                  <span>
-                    &gt;25m:{" "}
-                    <span className="text-slate-200">
-                      {pc.duels.longPct !== null ? `${pc.duels.longPct}%` : "—"}
-                    </span>
-                  </span>
-                </div>
-                <div>
-                  {pc.slides} slides · {pc.jumps} jumps
-                </div>
-              </div>
-
-              {/* Pros & What Worked vs Cons & Focus Next */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-1 gap-2.5">
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-medium text-prism">
-                    Pros &amp; what worked
-                  </div>
-                  {(isExpanded ? pc.pros : pc.pros.slice(0, 2)).map((item, idx) => (
-                    <FeedbackRow key={idx} item={item} tone="pro" onWatchClip={onWatchClip} />
-                  ))}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-[11px] font-medium text-amber-400">
-                    Cons &amp; focus next
-                  </div>
-                  {(isExpanded ? allConsAndDrills : allConsAndDrills.slice(0, 2)).map((item, idx) => (
-                    <FeedbackRow key={idx} item={item} tone="con" onWatchClip={onWatchClip} />
-                  ))}
-                </div>
-              </div>
-
-              {(pc.pros.length > 2 || allConsAndDrills.length > 2) && (
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  onClick={() =>
-                    setExpandedIds((prev) => ({ ...prev, [pc.playerId]: !prev[pc.playerId] }))
-                  }
-                  className="no-print inline-flex items-center gap-1 min-h-[44px] sm:min-h-[30px] px-2 -ml-2 rounded text-xs text-slate-400 hover:text-prism-soft transition-colors"
-                >
-                  {isExpanded ? (
-                    <>
-                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                      Show concise summary
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                      Show all pros, cons &amp; drills ({pc.pros.length} pros · {allConsAndDrills.length} cons/drills)
-                    </>
-                  )}
-                </button>
-              )}
             </div>
           );
         })}

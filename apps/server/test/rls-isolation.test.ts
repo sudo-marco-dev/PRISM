@@ -54,12 +54,12 @@ describe.skipIf(!HAS_CLOUD_ENV)("PRISM Multi-Team RLS & Privilege Isolation (liv
       }),
       admin
         .from("teams")
-        .insert({ name: `RLS Team Alpha ${tag}`, slug: `rls-a-${tag}`, clan_tag: "ALPH" })
+        .insert({ name: `RLS Team Alpha ${tag}`, slug: `rls-a-${tag}` })
         .select("id")
         .single(),
       admin
         .from("teams")
-        .insert({ name: `RLS Team Bravo ${tag}`, slug: `rls-b-${tag}`, clan_tag: "BRVO" })
+        .insert({ name: `RLS Team Bravo ${tag}`, slug: `rls-b-${tag}` })
         .select("id")
         .single(),
     ]);

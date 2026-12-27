@@ -20,7 +20,6 @@ const createTeamSchema = z.object({
     .trim()
     .toLowerCase()
     .regex(/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/),
-  clanTag: z.string().trim().max(16).nullable().optional(),
 });
 
 const createInviteSchema = z.object({
@@ -177,7 +176,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         .maybeSingle(),
       admin
         .from("team_members")
-        .select("role, team_id, teams!inner(id, slug, name, clan_tag, logo_url, default_roster_id)")
+        .select("role, team_id, teams!inner(id, slug, name, logo_url, default_roster_id)")
         .eq("user_id", user.userId),
     ]);
 
@@ -228,8 +227,8 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
     const admin = getAdminSupabaseClient();
     try {
       const [teamsData, membersData, matchesData, invitesData] = await Promise.all([
-        fetchAllRows<{ id: string; slug: string; name: string; clan_tag: string | null; logo_url: string | null; created_at: string }>((from, to) =>
-          admin.from("teams").select("id, slug, name, clan_tag, logo_url, created_at").order("created_at", { ascending: true }).range(from, to),
+        fetchAllRows<{ id: string; slug: string; name: string; logo_url: string | null; created_at: string }>((from, to) =>
+          admin.from("teams").select("id, slug, name, logo_url, created_at").order("created_at", { ascending: true }).range(from, to),
         ),
         fetchAllRows<{ team_id: string }>((from, to) =>
           admin.from("team_members").select("team_id").range(from, to),
@@ -285,10 +284,9 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .insert({
         name: body.name,
         slug: body.slug,
-        clan_tag: body.clanTag ?? null,
         created_by: user.userId,
       })
-      .select("id, slug, name, clan_tag, logo_url, created_at")
+      .select("id, slug, name, logo_url, created_at")
       .single();
 
     if (tErr || !team) {
@@ -297,7 +295,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       });
     }
 
-    const prefix = (body.clanTag || "PRISM").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "PRISM";
+    const prefix = body.slug.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) || "PRISM";
 
     const [memberRes, inviteRes] = await Promise.all([
       admin.from("team_members").upsert({ team_id: team.id, user_id: user.userId, role: "captain" }),
@@ -401,10 +399,10 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(403).send({ error: "Only Captains or Platform Admins can create Captain invite codes" });
     }
 
-    const { data: team } = await admin.from("teams").select("clan_tag").eq("id", teamId).maybeSingle();
+    const { data: team } = await admin.from("teams").select("slug").eq("id", teamId).maybeSingle();
     const prefix =
       body.codePrefix ||
-      (team?.clan_tag ? String(team.clan_tag).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) : "") ||
+      (team?.slug ? String(team.slug).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8) : "") ||
       "PRISM";
     const expiresAt = body.expiresInDays
       ? new Date(Date.now() + body.expiresInDays * 86_400_000).toISOString()
@@ -693,7 +691,6 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
     const body = z
       .object({
         name: z.string().trim().min(2).max(80).optional(),
-        clanTag: z.string().trim().max(16).nullable().optional(),
       })
       .parse(request.body ?? {});
     const admin = getAdminSupabaseClient();
@@ -708,7 +705,6 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const patch: Record<string, unknown> = {};
     if (body.name !== undefined) patch.name = body.name;
-    if (body.clanTag !== undefined) patch.clan_tag = body.clanTag ? body.clanTag.trim() : null;
     if (Object.keys(patch).length === 0) {
       return reply.code(400).send({ error: "No fields provided to update" });
     }
@@ -716,7 +712,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       .from("teams")
       .update(patch)
       .eq("id", teamId)
-      .select("id, slug, name, clan_tag, logo_url")
+      .select("id, slug, name, logo_url")
       .maybeSingle();
     if (error) return reply.code(500).send({ error: "Failed to update team details" });
     if (!data) return reply.code(404).send({ error: "Team not found" });
@@ -727,15 +723,14 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       action: "team.update",
       entityType: "team",
       entityId: teamId,
-      summary: `Updated team workspace to ${data.clan_tag ? `[${data.clan_tag}] ` : ""}${data.name}`,
-      metadata: { fields: Object.keys(patch), name: data.name, clanTag: data.clan_tag },
+      summary: `Updated team workspace to ${data.name}`,
+      metadata: { fields: Object.keys(patch), name: data.name },
     });
     return {
       team: {
         teamId: data.id,
         slug: data.slug,
         name: data.name,
-        clanTag: data.clan_tag,
         logoUrl: data.logo_url ?? null,
       },
     };

@@ -2302,8 +2302,8 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
     await waitFor(() => {
       const screenView = within(container.querySelector(".print-screen-view") as HTMLElement);
       expect(screenView.getByText(/AE 2–0 over BRV/i)).toBeInTheDocument();
-      expect(screenView.getByText("AE Star")).toBeInTheDocument();
-      expect(screenView.getByText("AE Leaky")).toBeInTheDocument();
+      expect(screenView.getAllByText("AE Star").length).toBeGreaterThan(0);
+      expect(screenView.getAllByText("AE Leaky").length).toBeGreaterThan(0);
       expect(screenView.getByText(/High isolated untraded deaths \(52%\)/i)).toBeInTheDocument();
       expect(screenView.getByText(/Rotated faster than BRV on 70% of hills/i)).toBeInTheDocument();
     });
@@ -2319,7 +2319,7 @@ describe("System Loading UX (Skeletons, Stage Checklist & Progress Modals)", () 
       expect(requestedSides).toContain("opponent");
       const sv = within(container.querySelector(".print-screen-view") as HTMLElement);
       expect(sv.getByText(/BRV trailed 0–2 vs AE/i)).toBeInTheDocument();
-      expect(sv.getByText("BRV Lead")).toBeInTheDocument();
+      expect(sv.getAllByText("BRV Lead").length).toBeGreaterThan(0);
     });
 
     // Dedicated dark PDF & PNG server export + 501 browser-print fallback
