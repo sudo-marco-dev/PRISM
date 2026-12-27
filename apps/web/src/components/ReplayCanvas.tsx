@@ -621,7 +621,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const [camera, setCamera] = useState<CameraState>({ zoom: 1, panX: 0, panY: 0 });
   const cameraRef = useRef<CameraState>(camera);
   cameraRef.current = camera;
-  const [autoFocus, setAutoFocus] = useState(false);
+  const [autoFocus, setAutoFocus] = useState(() => Boolean(previewMode));
   const autoFocusRef = useRef(autoFocus);
   autoFocusRef.current = autoFocus;
 
@@ -629,7 +629,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const [showMapBg, setShowMapBg] = useState(true);
   const [showTrails, setShowTrails] = useState(true);
   const [showCones, setShowCones] = useState(true);
-  const [showNames, setShowNames] = useState(true);
+  const [showNames, setShowNames] = useState(() => !previewMode);
   const [showKillLines, setShowKillLines] = useState(true);
   const [showDeathMarks, setShowDeathMarks] = useState(true);
   const [showAllMatchDeaths, setShowAllMatchDeaths] = useState(false);
@@ -2670,7 +2670,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             wx = bestKill.x;
             wz = bestKill.z;
           }
-          targetZoom = 1.85;
+          targetZoom = previewMode ? 2.35 : 1.85;
         } else {
           // Priority 2: Tightest living opposing combat pair within 22m
           const t0 = entities.filter((e) => e.alive && e.player.team === 0);
@@ -2683,7 +2683,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 bestPairDist = d;
                 wx = (a.x + b.x) / 2;
                 wz = (a.z + b.z) / 2;
-                targetZoom = 1.75;
+                targetZoom = previewMode ? 2.15 : 1.75;
               }
             }
           }
@@ -2694,7 +2694,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             if (hill) {
               wx = hill.x;
               wz = hill.z;
-              targetZoom = 1.5;
+              targetZoom = previewMode ? 2.0 : 1.5;
             }
           }
         }
@@ -2708,14 +2708,34 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       const cx0 = (logicalW - mapW * baseScale) / 2;
       const cy0 = (logicalH - mapH * baseScale) / 2;
       const p = worldToAlignedPixel(wx, wz);
-      return {
+      const rawCam: CameraState = {
         zoom: targetZoom,
         panX: (logicalW / 2 - cx0) * targetZoom - p.x * baseScale * targetZoom,
         panY: (logicalH / 2 - cy0) * targetZoom - p.y * baseScale * targetZoom,
       };
+      return clampCamera(rawCam, logicalW, logicalH);
     },
-    [smoothCache, playerMap, killEventsSorted, replay.meta.mode, replay.rounds, effectiveHills, bgDims, worldToAlignedPixel],
+    [previewMode, smoothCache, playerMap, killEventsSorted, replay.meta.mode, replay.rounds, effectiveHills, bgDims, worldToAlignedPixel],
   );
+
+  // Snap preview camera directly onto the opening fight once the stage & map dimensions are ready
+  const didInitialPreviewSnapRef = useRef(false);
+  useEffect(() => {
+    if (!previewMode || didInitialPreviewSnapRef.current) return;
+    if (stageDimsRef.current.w <= 0 || bgDims.w <= 0) return;
+    const snap = () => {
+      const target = computeFocusCameraTarget(timeRef.current);
+      if (!target) return false;
+      cameraRef.current = target;
+      setCamera(target);
+      renderFrameRef.current(timeRef.current);
+      return true;
+    };
+    const id = window.requestAnimationFrame(() => {
+      if (snap()) didInitialPreviewSnapRef.current = true;
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [previewMode, bgDims.w, bgDims.h, computeFocusCameraTarget]);
 
   // Smoothly glide camera onto Followed Player or Auto-Focus target even while paused
   useEffect(() => {
@@ -4644,7 +4664,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 </button>
               </div>
             )}
-            {!followedPlayerId && autoFocus && (
+            {!followedPlayerId && autoFocus && !previewMode && (
               <div className="pointer-events-auto flex items-center gap-1.5 rounded border border-amber-400/40 bg-[#101214]/90 px-2 py-1 text-amber-300">
                 <span>Auto Focus · Gunfights</span>
                 <button

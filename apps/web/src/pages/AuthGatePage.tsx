@@ -571,18 +571,21 @@ export const AuthGatePage: React.FC = () => {
             <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
               <CountUpStat
                 label="Replays imported"
+                mobileLabel="Replays"
                 value={publicStats?.replaysImported ?? null}
                 loading={statsLoading}
                 helper="Verified scrim maps"
               />
               <CountUpStat
                 label="Teams registered"
+                mobileLabel="Teams"
                 value={publicStats?.teamsCount ?? null}
                 loading={statsLoading}
                 helper="Isolated workspaces"
               />
               <CountUpStat
                 label="Players tracked"
+                mobileLabel="Players"
                 value={publicStats?.playersTracked ?? null}
                 loading={statsLoading}
                 helper="Non-bot players"

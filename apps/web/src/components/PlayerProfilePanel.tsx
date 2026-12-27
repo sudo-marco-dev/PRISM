@@ -397,56 +397,56 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
     <div className="space-y-5">
       {/* Controls & Filters */}
       <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-base font-semibold text-slate-100 flex items-center gap-2">
-              <Award className="w-4 h-4 text-prism" />
-              My Stats · {profile?.focusIgn ?? "Player Profile"}
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-2.5">
+          <div className="min-w-0 space-y-1">
+            <h1 className="text-base font-semibold text-slate-100 flex flex-wrap items-center gap-2">
+              <Award className="w-4 h-4 text-prism shrink-0" />
+              <span className="break-words">My Stats · {profile?.focusIgn ?? "Player Profile"}</span>
               {profile?.focusPlayerId && (
                 <span
-                  className="text-[11px] font-mono font-normal text-[#6c7382] px-1.5 py-0.5 rounded bg-[#08090a] border border-white/[0.08]"
+                  className="text-[11px] font-mono font-normal text-[#8a92a2] px-1.5 py-0.5 rounded bg-[#08090a] border border-white/[0.08] whitespace-nowrap"
                   title={`Permanent CODM UID: ${profile.focusPlayerId}`}
                 >
                   UID …{profile.focusPlayerId.slice(-6)}
                 </span>
-              )}
-              {canEditFocusedAlias && profile?.focusPlayerId && (
-                <button
-                  type="button"
-                  onClick={() => setAliasModalOpen(true)}
-                  className="text-[11px] font-normal px-2 py-0.5 rounded border border-white/10 bg-[#171a1f] text-[#a0a6b2] hover:text-[#f4f5f7] transition-colors"
-                >
-                  Edit IGN
-                </button>
               )}
             </h1>
             <p className="text-xs text-slate-400">
               Multi-match personal profile, lobby percentile gaps, Hardpoint &amp; S&amp;D funnels, and stat progression
             </p>
           </div>
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
             {refreshing && !loading && <UpdatingBadge />}
+            {canEditFocusedAlias && profile?.focusPlayerId && (
+              <button
+                type="button"
+                onClick={() => setAliasModalOpen(true)}
+                className="flex-1 sm:flex-none min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-white/12 bg-[#171a1f] text-sm sm:text-xs font-medium text-[#d4d8df] hover:text-[#f4f5f7] transition-colors inline-flex items-center justify-center whitespace-nowrap"
+              >
+                Edit IGN
+              </button>
+            )}
             {profile && profile.totals.maps > 0 && (
               <button
                 type="button"
                 onClick={() => downloadPlayerStatsXlsx(profile)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 font-medium"
+                className="flex-1 sm:flex-none min-h-[44px] h-11 sm:h-9 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 text-sm sm:text-xs font-medium whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5" />
-                Export Excel (.xlsx)
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                Export Excel
               </button>
             )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-2 text-xs">
-          <div className="sm:col-span-2 lg:col-span-2">
-            <label className="block text-[11px] text-slate-400 mb-1">Focus Player</label>
+        <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-2.5 sm:gap-2 text-xs">
+          <div className="col-span-2 lg:col-span-2">
+            <label className="h-6 flex items-center text-[11px] font-medium text-slate-400">Focus Player</label>
             <PrismSelect
               aria-label="Focus Player"
               value={playerId}
               onChange={(e) => setPlayerId(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             >
               {(profile?.availablePlayers ?? []).length === 0 ? (
                 <option value="">Auto (Top POV)</option>
@@ -460,46 +460,47 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
             </PrismSelect>
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-2">
-            <span id="profile-room-type-label" className="block text-[11px] text-slate-400 mb-1">
+          <div className="col-span-2 lg:col-span-2">
+            <span id="profile-room-type-label" className="h-6 flex items-center text-[11px] font-medium text-slate-400">
               Room Type
             </span>
             <div
               role="group"
               aria-labelledby="profile-room-type-label"
-              className="inline-flex w-full rounded border border-white/[0.08] bg-[#08090a] p-0.5 gap-0.5"
+              className="grid grid-cols-3 w-full rounded-md border border-white/[0.08] bg-[#08090a] p-1 sm:p-0.5 gap-1 sm:gap-0.5"
             >
               {(
                 [
-                  ["custom", "Custom Scrims"],
-                  ["ranked", "Ranked"],
-                  ["all", "All"],
+                  ["custom", "Custom Scrims", "Custom"],
+                  ["ranked", "Ranked", "Ranked"],
+                  ["all", "All", "All"],
                 ] as const
-              ).map(([val, label]) => (
+              ).map(([val, label, shortLabel]) => (
                 <button
                   key={val}
                   type="button"
                   aria-pressed={roomType === val}
                   onClick={() => setRoomType(val)}
-                  className={`flex-1 min-h-[34px] md:min-h-[28px] px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2 rounded text-sm sm:text-[11px] font-medium transition-colors whitespace-nowrap inline-flex items-center justify-center ${
                     roomType === val
                       ? "bg-prism/20 border border-prism/40 text-prism-hi"
                       : "border border-transparent text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {label}
+                  <span className="sm:hidden">{shortLabel}</span>
+                  <span className="hidden sm:inline">{label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Map</label>
+          <div className="min-w-0">
+            <label className="h-6 flex items-center text-[11px] font-medium text-slate-400">Map</label>
             <PrismSelect
               aria-label="Filter by map"
               value={mapId}
               onChange={(e) => setMapId(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             >
               <option value="">All Maps</option>
               {mapOptions.map((m) => (
@@ -510,13 +511,13 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
             </PrismSelect>
           </div>
 
-          <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Mode</label>
+          <div className="min-w-0">
+            <label className="h-6 flex items-center text-[11px] font-medium text-slate-400">Mode</label>
             <PrismSelect
               aria-label="Filter by mode"
               value={mode}
               onChange={(e) => setMode(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             >
               <option value="">All Modes</option>
               <option value="hardpoint">Hardpoint</option>
@@ -525,13 +526,13 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
             </PrismSelect>
           </div>
 
-          <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Last N Maps</label>
+          <div className="min-w-0">
+            <label className="h-6 flex items-center text-[11px] font-medium text-slate-400">Last N Maps</label>
             <PrismSelect
               aria-label="Last N maps"
               value={lastN}
               onChange={(e) => setLastN(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             >
               <option value="">All History</option>
               <option value="5">Last 5</option>
@@ -541,13 +542,13 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
             </PrismSelect>
           </div>
 
-          <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Team / Roster</label>
+          <div className="min-w-0">
+            <label className="h-6 flex items-center text-[11px] font-medium text-slate-400">Team / Roster</label>
             <PrismSelect
               aria-label="Team or roster"
               value={teamTag}
               onChange={(e) => setTeamTag(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             >
               <option value="">All Rosters</option>
               {rosters.map((r) => (
@@ -564,23 +565,25 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-          <label className="inline-flex items-center gap-1.5">
-            Stats from
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-2.5 sm:gap-3 text-xs">
+          <label className="block min-w-0">
+            <span className="h-6 flex items-center text-[11px] font-medium text-slate-400">From Date</span>
             <PrismDatePicker
               value={fromDate}
-              sheetTitle="Stats from"
+              sheetTitle="From Date"
+              aria-label="From Date"
               onChange={(e) => setFromDate(e.target.value)}
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 min-w-[126px]"
+              className="w-full sm:w-auto sm:min-w-[144px] min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             />
           </label>
-          <label className="inline-flex items-center gap-1.5">
-            to
+          <label className="block min-w-0">
+            <span className="h-6 flex items-center text-[11px] font-medium text-slate-400">To Date</span>
             <PrismDatePicker
               value={toDate}
-              sheetTitle="Stats to"
+              sheetTitle="To Date"
+              aria-label="To Date"
               onChange={(e) => setToDate(e.target.value)}
-              className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 min-w-[126px]"
+              className="w-full sm:w-auto sm:min-w-[144px] min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             />
           </label>
           {(mapId || mode || lastN || teamTag || fromDate || toDate || roomType !== defaultRoomType) && (
@@ -595,7 +598,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                 setFromDate("");
                 setToDate("");
               }}
-              className="px-2 py-1 rounded border border-white/[0.08] bg-[#08090a] text-slate-300 hover:text-white"
+              className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-3 rounded-md border border-white/12 bg-[#08090a] text-sm sm:text-xs font-medium text-slate-200 hover:text-white"
             >
               Clear filters
             </button>
@@ -645,7 +648,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                       className="rounded-md border border-prism/20 bg-[#08090a] px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-[#f4f5f7] truncate">{formatMetricLabel(s.label, s.id)}</div>
+                        <div className="font-medium text-[#f4f5f7] leading-snug">{formatMetricLabel(s.label, s.id)}</div>
                         <div className="text-[11px] text-[#6c7382]">
                           Rank #{s.rank}/{s.totalPeers} · team {s.teamMeanFormatted}
                         </div>
@@ -676,7 +679,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                       className="rounded-md border border-amber-500/20 bg-[#08090a] px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <div className="font-medium text-[#f4f5f7] truncate">{formatMetricLabel(w.label, w.id)}</div>
+                        <div className="font-medium text-[#f4f5f7] leading-snug">{formatMetricLabel(w.label, w.id)}</div>
                         <div className="text-[11px] text-[#6c7382]">
                           Rank #{w.rank}/{w.totalPeers} · team {w.teamMeanFormatted}
                         </div>
@@ -741,7 +744,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
                   )}
                 </div>
                 <div className="text-xl font-bold tabular-nums text-slate-100 mt-0.5">{k.value}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 truncate">{k.sub}</div>
+                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{k.sub}</div>
               </div>
             ))}
           </div>

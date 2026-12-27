@@ -499,7 +499,7 @@ export const DevelopmentPage: React.FC = () => {
                   className="rounded border border-white/[0.06] sm:border-0 bg-[#08090a]/60 sm:bg-transparent px-2.5 py-2 sm:p-0 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-1 font-mono text-xs">
-                    <label htmlFor={slider.id} className="text-slate-300 truncate">
+                    <label htmlFor={slider.id} className="text-slate-300 leading-tight">
                       <span className="sm:hidden">{slider.shortLabel}</span>
                       <span className="hidden sm:inline">{slider.label}</span>
                     </label>

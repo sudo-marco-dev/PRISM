@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { PlayerAliasModal } from "../components/PlayerAliasModal";
 import { PlayerProfilePanel } from "../components/PlayerProfilePanel";
+import { ScrollPillStrip } from "../components/ScrollPillStrip";
 import { SortableHeader, toggleSort, type SortState } from "../components/SortableHeader";
 import { STAT_HELP } from "../components/StatTooltip";
 import { useAuth } from "../context/AuthContext";
@@ -1459,7 +1460,12 @@ export const StatsPage: React.FC = () => {
     <div className="space-y-6">
       {/* Sub-navigation bar */}
       <div className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-[#101214] p-2 font-medium">
-        <div className="prism-scroll-pills items-center gap-2 min-w-0 flex-1">
+        <ScrollPillStrip
+          className="min-w-0 flex-1"
+          listClassName="items-center gap-2"
+          fadeColor="#101214"
+          aria-label="Stats sections"
+        >
           {(
             [
               { id: "overview", label: "Team Overview", Icon: BarChart3 },
@@ -1497,7 +1503,7 @@ export const StatsPage: React.FC = () => {
               </button>
             );
           })}
-        </div>
+        </ScrollPillStrip>
         {(loadingOverview || loadingSubTab) && (
           <div className="shrink-0 pl-1">
             <UpdatingBadge />
@@ -2668,10 +2674,12 @@ export const StatsPage: React.FC = () => {
                   <>
                     <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
                       <div className="font-semibold text-[#f4f5f7]">{current.heading}</div>
-                      <div
+                      <ScrollPillStrip
                         role="tablist"
                         aria-label="Loadout meta category"
-                        className="prism-scroll-pills w-full sm:w-auto items-center gap-1 sm:gap-0 rounded border border-white/10 bg-[#08090a] p-0.5"
+                        fadeColor="#08090a"
+                        className="w-full sm:w-auto rounded border border-white/10 bg-[#08090a] p-0.5"
+                        listClassName="items-center gap-1 sm:gap-0"
                       >
                         {loadoutTabs.map((tab) => {
                           const active = tab.id === current.id;
@@ -2693,7 +2701,7 @@ export const StatsPage: React.FC = () => {
                             </button>
                           );
                         })}
-                      </div>
+                      </ScrollPillStrip>
                     </div>
                     {items.length === 0 ? (
                       <div className="rounded border border-white/[0.06] bg-[#08090a] p-4 text-center space-y-1.5">
