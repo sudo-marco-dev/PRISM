@@ -40,6 +40,15 @@ vi.mock("motion/react", async () => {
   };
 });
 
+vi.mock("../src/components/LandingReplayPreview", () => ({
+  LandingReplayPreview: () => (
+    <section aria-label="Live sample replay preview">
+      <div>Live sample · Takeoff Hardpoint P3</div>
+      <div>Team A 237 – 250 Team B</div>
+    </section>
+  ),
+}));
+
 vi.mock("../src/context/AuthContext", () => ({
   useAuth: () => ({
     authEnabled: true,
@@ -96,14 +105,14 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
     window.history.replaceState({}, "", "/");
   });
 
-  it("renders onboarding hero, product preview tabs, password toggle, live stats, non-repeating 2-team roster, OAuth icons, and void credit links", async () => {
+  it("keeps landing free of inline sign-in form, renders Takeoff P3 preview & live stats, opens Auth Modal from top button, and preserves OAuth & void links", async () => {
     mockFetchPublicStats.mockResolvedValue({
       replaysImported: 42,
       teamsCount: 3,
       playersTracked: 128,
       teams: [
-        { name: "Nerius Main 5", clanTag: "NER", logoUrl: null },
-        { name: "Lumi Squad", clanTag: "LUMI", logoUrl: null },
+        { name: "Nerius Main 5", logoUrl: null },
+        { name: "Lumi Squad", logoUrl: null },
       ],
       updatedAt: "2026-12-23T17:55:00.000Z",
     });
@@ -112,32 +121,42 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
 
     expect(screen.getByText(/Packet Replay Intel/i)).toBeInTheDocument();
     expect(screen.getByText(/How joining works/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sample preview · Standoff Hardpoint/i)).toBeInTheDocument();
+    expect(screen.getByText(/Live sample · Takeoff Hardpoint P3/i)).toBeInTheDocument();
     expect(screen.getByText(/Not affiliated with/i)).toBeInTheDocument();
 
-    // Switch product preview tab
-    fireEvent.click(screen.getByRole("tab", { name: /Debrief sheet/i }));
-    expect(screen.getByText("250 – 218")).toBeInTheDocument();
+    // Sign-in form is hidden inside modal on initial landing load
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
 
-    // Password show/hide toggle works
-    const pwInput = screen.getByLabelText("Password");
-    expect(pwInput).toHaveAttribute("type", "password");
-    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
-    expect(pwInput).toHaveAttribute("type", "text");
-
+    // Live stats & non-repeating 2-team marquee
     await waitFor(() => {
       expect(screen.getByText("42")).toBeInTheDocument();
       expect(screen.getByText("3")).toBeInTheDocument();
       expect(screen.getByText("128")).toBeInTheDocument();
     });
-    // Fewer than 5 teams renders once (no awkward marquee duplication)
     expect(screen.getAllByText("Nerius Main 5")).toHaveLength(1);
 
-    // OAuth buttons contain SVG brand logos
-    const discordBtn = screen.getByRole("button", { name: "Discord" });
-    const googleBtn = screen.getByRole("button", { name: "Google" });
+    // Open Auth Modal via top-right Sign in button
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // Password show/hide toggle works inside modal
+    const pwInput = within(dialog).getByLabelText("Password");
+    expect(pwInput).toHaveAttribute("type", "password");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show password" }));
+    expect(pwInput).toHaveAttribute("type", "text");
+
+    // OAuth buttons contain SVG brand logos inside modal
+    const discordBtn = within(dialog).getByRole("button", { name: "Discord" });
+    const googleBtn = within(dialog).getByRole("button", { name: "Google" });
     expect(discordBtn.querySelector("svg")).not.toBeNull();
     expect(googleBtn.querySelector("svg")).not.toBeNull();
+
+    // Close modal cleanly via Close button
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close sign in dialog" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
 
     // Developer credit links to both portfolio and GitHub, without real first name
     const portfolioLinks = screen
@@ -151,7 +170,7 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
     expect(screen.queryByText(/Marco/i)).not.toBeInTheDocument();
   });
 
-  it("shows explicit join context banner when visiting /join unauthenticated", () => {
+  it("shows explicit join context banner on /join and auto-opens Auth Modal when ?code= invite param is present", async () => {
     window.history.replaceState({}, "", "/join");
     mockFetchPublicStats.mockResolvedValue({
       replaysImported: 0,
@@ -161,10 +180,16 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
       updatedAt: "2026-12-23T17:55:00.000Z",
     });
 
-    render(<AuthGatePage />);
+    const { unmount } = render(<AuthGatePage />);
     expect(
       screen.getByText(/redeem your invite code and join your team/i),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    unmount();
+
+    window.history.replaceState({}, "", "/join?code=ALPHA-1234");
+    render(<AuthGatePage />);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("renders error banner and Retry button in JoinTeamPage when AuthContext.error is set and profile is null", () => {
@@ -201,7 +226,7 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
           teamId: "team-1",
           name: "Nerius Main 5",
           slug: "nerius-main-5",
-          clanTag: "NER",
+          logoUrl: null,
           memberCount: 5,
           captainNames: ["void (prism dev)"],
           myRole: null,
@@ -217,7 +242,6 @@ describe("Onboarding page, CountUpStat, JoinTeamPage, BinImportGuide, and TeamDi
         teamId: "team-1",
         teamName: "Nerius Main 5",
         teamSlug: "nerius-main-5",
-        teamClanTag: "NER",
         ign: "TestIGN",
         requestedRole: "player",
         note: "Main SMG",

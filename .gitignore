@@ -1,5 +1,8 @@
 # Local replay samples, databases, and user-supplied map images (strictly excluded)
 samples/
+!apps/web/public/samples/
+apps/web/public/samples/*
+!apps/web/public/samples/takeoff-p3.json
 data/
 data/user-maps/
 data/replays/

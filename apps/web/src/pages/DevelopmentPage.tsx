@@ -257,7 +257,7 @@ export const DevelopmentPage: React.FC = () => {
             type="button"
             onClick={() => setStatusMsg(null)}
             aria-label="Dismiss status message"
-            className="text-prism-soft hover:text-white min-h-[44px] sm:min-h-[28px] px-2"
+            className="inline-flex items-center justify-center shrink-0 text-sm sm:text-xs text-prism-soft hover:text-white min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2"
           >
             Dismiss
           </button>
@@ -296,7 +296,7 @@ export const DevelopmentPage: React.FC = () => {
             placeholder="Objective title (e.g. Stay tradeable)"
             value={objTitle}
             onChange={(e) => setObjTitle(e.target.value)}
-            className="md:col-span-2 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            className="md:col-span-2 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
           />
           <PrismSelect
             aria-label="Objective metric"
@@ -311,7 +311,7 @@ export const DevelopmentPage: React.FC = () => {
                 setScopeMode(def.scopeMode);
               }
             }}
-            className="min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
           >
             {Object.entries(METRIC_LABELS).map(([k, label]) => (
               <option key={k} value={k}>
@@ -319,12 +319,12 @@ export const DevelopmentPage: React.FC = () => {
               </option>
             ))}
           </PrismSelect>
-          <div className="flex gap-1">
+          <div className="flex gap-1.5 sm:gap-1">
             <PrismSelect
               aria-label="Comparator"
               value={comparator}
               onChange={(e) => setComparator(e.target.value as "lte" | "gte")}
-              className="w-16 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-1.5 py-1.5 text-slate-200 font-mono"
+              className="w-20 sm:w-16 shrink-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2 sm:px-1.5 text-base sm:text-xs text-slate-200 font-mono"
             >
               <option value="lte">&lt;=</option>
               <option value="gte">&gt;=</option>
@@ -336,14 +336,14 @@ export const DevelopmentPage: React.FC = () => {
               aria-label="Target value"
               value={targetValue}
               onChange={(e) => setTargetValue(e.target.value)}
-              className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200 font-mono"
+              className="flex-1 min-w-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200 font-mono"
             />
           </div>
           <PrismSelect
             aria-label="Scope mode"
             value={scopeMode}
             onChange={(e) => setScopeMode(e.target.value as typeof scopeMode)}
-            className="min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
           >
             <option value="all">All Modes</option>
             <option value="hardpoint">Hardpoint</option>
@@ -353,7 +353,7 @@ export const DevelopmentPage: React.FC = () => {
           <button
             type="submit"
             disabled={submittingObj || !objTitle.trim() || targetValue.trim() === ""}
-            className="inline-flex items-center justify-center gap-1 min-h-[44px] sm:min-h-[34px] rounded bg-prism text-[#08090a] font-semibold px-3 py-1.5 hover:bg-prism-soft disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold px-3 hover:bg-prism-soft disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
             {submittingObj ? "Adding..." : "Add Goal"}
@@ -394,7 +394,7 @@ export const DevelopmentPage: React.FC = () => {
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleToggleObjective(obj)}
-                        className="inline-flex items-center justify-center px-2.5 min-h-[44px] sm:min-h-[28px] rounded border border-white/[0.08] bg-[#08090a] text-[11px] text-slate-300 hover:text-white disabled:opacity-50"
+                        className="inline-flex items-center justify-center px-3 sm:px-2.5 min-h-[44px] h-11 sm:h-7 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] text-sm sm:text-[11px] text-slate-300 hover:text-white disabled:opacity-50"
                       >
                         {obj.active ? "Pause" : "Resume"}
                       </button>
@@ -403,7 +403,7 @@ export const DevelopmentPage: React.FC = () => {
                         disabled={isBusy}
                         aria-label={`Delete objective ${obj.title}`}
                         onClick={() => void handleDeleteObjective(obj)}
-                        className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] rounded border border-transparent hover:border-rose-500/30 text-slate-400 hover:text-rose-400 disabled:opacity-50"
+                        className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] h-11 w-11 sm:h-7 sm:w-7 sm:min-h-0 sm:min-w-0 rounded border border-transparent hover:border-rose-500/30 text-slate-400 hover:text-rose-400 disabled:opacity-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -450,7 +450,7 @@ export const DevelopmentPage: React.FC = () => {
           onSubmit={(e) => void handleSaveMental(e)}
           className="lg:col-span-5 rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-3 text-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
               <Brain className="w-4 h-4 text-prism" />
               Daily Mental Check-in
@@ -461,12 +461,12 @@ export const DevelopmentPage: React.FC = () => {
               allowClear={false}
               value={loggedDate}
               onChange={(e) => setLoggedDate(e.target.value)}
-              className="min-h-[44px] sm:min-h-[32px] rounded border border-white/[0.08] bg-[#08090a] px-2 py-1 text-slate-200 font-mono min-w-[132px]"
+              className="w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200 font-mono min-w-[132px]"
             />
           </div>
 
           {existingLogForDate && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs sm:text-[11px] text-amber-200">
               <span>Entry already exists for {loggedDate}. Saving will replace it.</span>
               <button
                 type="button"
@@ -477,40 +477,51 @@ export const DevelopmentPage: React.FC = () => {
                   setMood(existingLogForDate.mood);
                   setMentalNotes(existingLogForDate.notes ?? "");
                 }}
-                className="underline hover:text-white font-medium"
+                className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 sm:px-1.5 rounded border border-amber-400/40 sm:border-transparent bg-amber-500/10 sm:bg-transparent text-sm sm:text-[11px] sm:underline hover:text-white font-medium shrink-0"
               >
                 Load values
               </button>
             </div>
           )}
 
-          {(
-            [
-              { id: "mental-energy", label: "Energy", val: energy, set: setEnergy, accent: "text-prism-soft" },
-              { id: "mental-sleep", label: "Sleep Quality", val: sleep, set: setSleep, accent: "text-emerald-300" },
-              { id: "mental-stress", label: "Stress (1=Calm, 10=Tilted)", val: stress, set: setStress, accent: "text-rose-300" },
-              { id: "mental-mood", label: "Mood / Focus", val: mood, set: setMood, accent: "text-amber-300" },
-            ] as const
-          ).map((slider) => (
-            <div key={slider.id} className="space-y-1">
-              <div className="flex justify-between font-mono">
-                <label htmlFor={slider.id} className="text-slate-300">
-                  {slider.label}
-                </label>
-                <span className={slider.accent}>{slider.val}/10</span>
-              </div>
-              <input
-                id={slider.id}
-                type="range"
-                aria-label={`${slider.label} (${slider.val} out of 10)`}
-                min={1}
-                max={10}
-                value={slider.val}
-                onChange={(e) => slider.set(Number(e.target.value))}
-                className="w-full accent-prism min-h-[32px]"
-              />
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-1 gap-x-3 gap-y-2.5 sm:gap-y-3">
+              {(
+                [
+                  { id: "mental-energy", label: "Energy", shortLabel: "Energy", val: energy, set: setEnergy, accent: "text-prism-soft" },
+                  { id: "mental-sleep", label: "Sleep Quality", shortLabel: "Sleep", val: sleep, set: setSleep, accent: "text-emerald-300" },
+                  { id: "mental-stress", label: "Stress (1=Calm, 10=Tilted)", shortLabel: "Stress", val: stress, set: setStress, accent: "text-rose-300" },
+                  { id: "mental-mood", label: "Mood / Focus", shortLabel: "Mood", val: mood, set: setMood, accent: "text-amber-300" },
+                ] as const
+              ).map((slider) => (
+                <div
+                  key={slider.id}
+                  className="rounded border border-white/[0.06] sm:border-0 bg-[#08090a]/60 sm:bg-transparent px-2.5 py-2 sm:p-0 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1 font-mono text-xs">
+                    <label htmlFor={slider.id} className="text-slate-300 truncate">
+                      <span className="sm:hidden">{slider.shortLabel}</span>
+                      <span className="hidden sm:inline">{slider.label}</span>
+                    </label>
+                    <span className={`${slider.accent} shrink-0 tabular-nums`}>{slider.val}/10</span>
+                  </div>
+                  <div className="flex items-center py-2 min-h-[44px] sm:min-h-[32px] sm:py-0">
+                    <input
+                      id={slider.id}
+                      type="range"
+                      aria-label={`${slider.label} (${slider.val} out of 10)`}
+                      min={1}
+                      max={10}
+                      value={slider.val}
+                      onChange={(e) => slider.set(Number(e.target.value))}
+                      className="w-full accent-prism min-h-[44px] h-11 sm:min-h-0 sm:h-8 py-2 cursor-pointer"
+                    />
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
+            <p className="sm:hidden text-[11px] text-slate-500">Stress: 1 = calm, 10 = tilted</p>
+          </div>
 
           <input
             type="text"
@@ -519,13 +530,13 @@ export const DevelopmentPage: React.FC = () => {
             placeholder="Quick note (warmup, tilt trigger, focus cue)..."
             value={mentalNotes}
             onChange={(e) => setMentalNotes(e.target.value)}
-            className="w-full min-h-[44px] sm:min-h-[34px] rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
           />
 
           <button
             type="submit"
             disabled={savingMental}
-            className="w-full min-h-[44px] sm:min-h-[36px] rounded bg-prism text-[#08090a] font-semibold hover:bg-prism-soft disabled:opacity-50"
+            className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded bg-prism text-[#08090a] text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50"
           >
             {savingMental
               ? "Saving..."
@@ -557,7 +568,7 @@ export const DevelopmentPage: React.FC = () => {
           {initialLoading ? (
             <div className="space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                <SkeletonBlock className="h-14 w-full" />
+                <SkeletonBlock className="col-span-2 sm:col-span-1 h-16 sm:h-14 w-full" />
                 <SkeletonBlock className="h-14 w-full" />
                 <SkeletonBlock className="h-14 w-full" />
                 <SkeletonBlock className="h-14 w-full" />
@@ -567,23 +578,23 @@ export const DevelopmentPage: React.FC = () => {
             </div>
           ) : mental?.rolling7d ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 font-mono tabular-nums">
-              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2">
-                <div className="text-[10px] text-slate-400">Readiness</div>
-                <div className="text-base font-bold text-prism-soft">{mental.rolling7d.avgReadiness}</div>
+              <div className="col-span-2 sm:col-span-1 rounded bg-prism/[0.06] sm:bg-[#171a1f] border border-prism/30 sm:border-white/[0.08] p-3 sm:p-2 flex sm:block items-center justify-between">
+                <div className="text-xs sm:text-[10px] uppercase tracking-wider sm:normal-case sm:tracking-normal text-prism-soft/80 sm:text-slate-400">Readiness</div>
+                <div className="text-2xl sm:text-base font-bold text-prism-soft">{mental.rolling7d.avgReadiness}</div>
               </div>
-              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2">
+              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2.5 sm:p-2">
                 <div className="text-[10px] text-slate-400">Energy</div>
                 <div className="text-base font-bold text-slate-100">{mental.rolling7d.avgEnergy}</div>
               </div>
-              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2">
+              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2.5 sm:p-2">
                 <div className="text-[10px] text-slate-400">Sleep</div>
                 <div className="text-base font-bold text-emerald-300">{mental.rolling7d.avgSleep}</div>
               </div>
-              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2">
+              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2.5 sm:p-2">
                 <div className="text-[10px] text-slate-400">Stress</div>
                 <div className="text-base font-bold text-rose-300">{mental.rolling7d.avgStress}</div>
               </div>
-              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2">
+              <div className="rounded bg-[#171a1f] border border-white/[0.08] p-2.5 sm:p-2">
                 <div className="text-[10px] text-slate-400">Mood</div>
                 <div className="text-base font-bold text-amber-300">{mental.rolling7d.avgMood}</div>
               </div>
@@ -622,7 +633,7 @@ export const DevelopmentPage: React.FC = () => {
                 {visibleLogs.map((l) => (
                   <span
                     key={l.id}
-                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#08090a] pl-2 pr-0.5 py-0.5 text-[11px] font-mono text-slate-300"
+                    className="inline-flex items-center rounded border border-white/[0.08] bg-[#08090a] pl-0.5 pr-0.5 font-mono text-slate-300"
                   >
                     <button
                       type="button"
@@ -634,7 +645,7 @@ export const DevelopmentPage: React.FC = () => {
                         setMood(l.mood);
                         setMentalNotes(l.notes ?? "");
                       }}
-                      className="hover:text-prism-soft min-h-[32px] sm:min-h-[24px] px-1"
+                      className="inline-flex items-center hover:text-prism-soft min-h-[44px] h-11 sm:h-6 sm:min-h-0 pl-2 pr-1.5 sm:px-1.5 text-sm sm:text-[11px]"
                       title={`Load ${l.loggedDate} into form`}
                     >
                       {l.loggedDate}
@@ -644,7 +655,7 @@ export const DevelopmentPage: React.FC = () => {
                       disabled={busyMentalId === l.id}
                       aria-label={`Delete mental check-in for ${l.loggedDate}`}
                       onClick={() => void handleDeleteMentalLog(l.id, l.loggedDate)}
-                      className="inline-flex items-center justify-center min-h-[36px] min-w-[36px] sm:min-h-[24px] sm:min-w-[24px] rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40"
+                      className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] h-11 w-11 sm:h-6 sm:w-6 sm:min-h-0 sm:min-w-0 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-40 text-base sm:text-[11px]"
                     >
                       ×
                     </button>
@@ -655,7 +666,7 @@ export const DevelopmentPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowAllLogs((v) => !v)}
-                  className="text-[11px] text-prism-soft hover:underline min-h-[36px] sm:min-h-[24px]"
+                  className="inline-flex items-center text-sm sm:text-[11px] text-prism-soft hover:underline min-h-[44px] h-11 sm:h-6 sm:min-h-0 px-1"
                 >
                   {showAllLogs ? "Show latest 7" : `Show all ${allLogs.length} check-ins`}
                 </button>

@@ -1333,74 +1333,74 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 no-print">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 no-print w-full md:w-auto">
           {analyticsLoading && <UpdatingBadge label="Hydrating analytics..." />}
           {busyGhost && <UpdatingBadge label="Loading ghost..." />}
           {/* Segmented View Toggle */}
-          <div className="flex flex-wrap items-center rounded-md border border-white/10 bg-[#08090a] p-0.5 text-xs">
+          <div className="grid grid-cols-2 sm:inline-flex items-center rounded-md border border-white/10 bg-[#08090a] p-1 sm:p-0.5 text-sm sm:text-xs gap-1 sm:gap-0 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setViewMode("replay")}
-              className={`min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
+              className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
                 viewMode === "replay"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              <Play className="w-3 h-3 text-prism" />
+              <Play className="w-3.5 h-3.5 text-prism" />
               2D Replay
             </button>
             <button
               type="button"
               onClick={() => setViewMode("analysis")}
-              className={`min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1 rounded font-medium transition-colors ${
+              className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded font-medium transition-colors whitespace-nowrap ${
                 viewMode === "analysis"
                   ? "bg-white/10 text-white"
                   : "text-slate-400 hover:text-slate-200"
               }`}
             >
-              <BarChart2 className="w-3 h-3 text-amber-400" />
-              Match Analysis &amp; Debrief
+              <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
+              <span className="sm:hidden">Analysis</span>
+              <span className="hidden sm:inline">Match Analysis &amp; Debrief</span>
             </button>
           </div>
 
           {viewMode === "replay" && (
-            <div className="flex items-center gap-1.5 text-xs">
-              <Ghost className="w-3.5 h-3.5 text-slate-400" />
-              <PrismSelect
-                aria-label="Ghost comparison match"
-                value={ghostReplayId}
-                onChange={(e) => void handleSelectGhost(e.target.value)}
-                className="rounded border border-white/10 bg-[#08090a] px-2 py-1 text-slate-200 max-w-[180px]"
+            <div className="grid grid-cols-[1fr_auto] sm:flex items-center gap-2 text-xs w-full sm:w-auto">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Ghost className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <PrismSelect
+                  aria-label="Ghost comparison match"
+                  value={ghostReplayId}
+                  onChange={(e) => void handleSelectGhost(e.target.value)}
+                  className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200 sm:max-w-[180px]"
+                >
+                  <option value="">Ghost: None</option>
+                  {compatibleComparisonReplays.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({formatReplayOptionScore(r)})
+                    </option>
+                  ))}
+                </PrismSelect>
+              </div>
+              <button
+                type="button"
+                data-testid="toggle-inspector-drawer"
+                onClick={() => setInspectorOpen((o) => !o)}
+                className={`min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md border px-3 text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
+                  inspectorOpen
+                    ? "border-prism/60 bg-prism/15 text-prism-hi"
+                    : "border-white/10 bg-[#08090a] text-slate-200 hover:border-white/25"
+                }`}
               >
-                <option value="">Ghost: None</option>
-                {compatibleComparisonReplays.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {getTacticalMapById(r.mapId)?.displayName ?? r.mapName} ({formatReplayOptionScore(r)})
-                  </option>
-                ))}
-              </PrismSelect>
+                {inspectorOpen ? (
+                  <PanelRightClose className="w-3.5 h-3.5 text-prism" />
+                ) : (
+                  <PanelRightOpen className="w-3.5 h-3.5 text-prism" />
+                )}
+                Inspector
+              </button>
             </div>
-          )}
-
-          {viewMode === "replay" && (
-            <button
-              type="button"
-              data-testid="toggle-inspector-drawer"
-              onClick={() => setInspectorOpen((o) => !o)}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                inspectorOpen
-                  ? "border-prism/60 bg-prism/15 text-prism-hi"
-                  : "border-white/10 bg-[#08090a] text-slate-200 hover:border-white/25"
-              }`}
-            >
-              {inspectorOpen ? (
-                <PanelRightClose className="w-3.5 h-3.5 text-prism" />
-              ) : (
-                <PanelRightOpen className="w-3.5 h-3.5 text-prism" />
-              )}
-              Inspector
-            </button>
           )}
         </div>
       </div>
@@ -1814,13 +1814,13 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                                     aria-pressed={isFocused}
                                     aria-label={isFocused ? `Stop following ${p.ign}` : `Follow camera on ${p.ign}`}
                                     title={isFocused ? "Stop following player camera" : "Follow player camera in 2D replay"}
-                                    className={`min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded border transition-colors ${
+                                    className={`min-w-[44px] min-h-[44px] lg:min-w-[36px] lg:min-h-[36px] inline-flex items-center justify-center rounded-md border transition-colors ${
                                       isFocused
                                         ? "border-amber-400/60 bg-amber-500/20 text-amber-300"
                                         : "border-white/10 bg-[#101214] text-slate-400 hover:text-white hover:border-white/25"
                                     }`}
                                   >
-                                    <Crosshair className="w-3.5 h-3.5" />
+                                    <Crosshair className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
                                   </button>
                                 </div>
                               </div>
@@ -2474,26 +2474,28 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     Automated post-match debrief · {debrief.nextSessionGoal}
                   </p>
                 </div>
-                <div className="no-print flex flex-wrap items-center gap-2 text-xs">
-                  <TeamSideSwitcher
-                    focusSide={debriefSide}
-                    focusTeamLabel={debrief.focusTeamLabel}
-                    opponentTeamLabel={debrief.opponentTeamLabel}
-                    onChangeSide={async (nextSide) => {
-                      const prevSide = debriefSide;
-                      setDebriefSide(nextSide);
-                      setActionError(null);
-                      try {
-                        const res = await fetchReplayDebrief(replayId, { focusSide: nextSide });
-                        if (res?.debrief) setDebrief(res.debrief);
-                      } catch (err) {
-                        setDebriefSide(prevSide);
-                        setActionError(
-                          err instanceof Error ? err.message : "Failed to switch debrief perspective",
-                        );
-                      }
-                    }}
-                  />
+                <div className="no-print grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-sm sm:text-xs w-full sm:w-auto">
+                  <div className="col-span-2 sm:col-span-1">
+                    <TeamSideSwitcher
+                      focusSide={debriefSide}
+                      focusTeamLabel={debrief.focusTeamLabel}
+                      opponentTeamLabel={debrief.opponentTeamLabel}
+                      onChangeSide={async (nextSide) => {
+                        const prevSide = debriefSide;
+                        setDebriefSide(nextSide);
+                        setActionError(null);
+                        try {
+                          const res = await fetchReplayDebrief(replayId, { focusSide: nextSide });
+                          if (res?.debrief) setDebrief(res.debrief);
+                        } catch (err) {
+                          setDebriefSide(prevSide);
+                          setActionError(
+                            err instanceof Error ? err.message : "Failed to switch debrief perspective",
+                          );
+                        }
+                      }}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={async () => {
@@ -2509,7 +2511,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         );
                       }
                     }}
-                    className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50"
+                    className="col-span-2 sm:col-span-1 min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/50 font-medium"
                   >
                     <Download className="w-3.5 h-3.5 text-prism" />
                     Export Markdown
@@ -2529,7 +2531,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "pdf",
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40"
+                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-prism/40 bg-prism/15 text-prism-hi hover:bg-prism/25 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 1-page A4 summary PDF"
                   >
                     <Printer className="w-3.5 h-3.5 text-prism-soft" />
@@ -2550,7 +2552,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "pdf",
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/40 disabled:opacity-40"
+                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-prism/40 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark full match debrief PDF"
                   >
                     <Printer className="w-3.5 h-3.5 text-prism" />
@@ -2571,7 +2573,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "png",
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-sky-500/40 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 2x retina 1-page summary PNG"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-sky-300" />
@@ -2592,7 +2594,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         "png",
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-white/10 bg-[#08090a] text-slate-200 hover:border-sky-500/40 disabled:opacity-40"
+                    className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-md border border-white/10 bg-[#08090a] text-slate-200 hover:border-sky-500/40 disabled:opacity-40 font-medium whitespace-nowrap"
                     title="Download dark 2x retina full match report PNG"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
@@ -2630,9 +2632,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         <button
                           type="button"
                           onClick={() => watchAtTime(w.tMs!)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-prism/15 text-prism-soft font-mono text-[11px] shrink-0"
+                          className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3 sm:px-2 py-1 rounded-md bg-prism/15 text-prism-soft font-mono text-xs sm:text-[11px] shrink-0"
                         >
-                          <Play className="w-3 h-3" />
+                          <Play className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           Watch
                         </button>
                       )}
@@ -2652,9 +2654,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         <button
                           type="button"
                           onClick={() => watchAtTime(w.tMs!)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-prism/15 text-prism-soft font-mono text-[11px] shrink-0"
+                          className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3 sm:px-2 py-1 rounded-md bg-prism/15 text-prism-soft font-mono text-xs sm:text-[11px] shrink-0"
                         >
-                          <Play className="w-3 h-3" />
+                          <Play className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           Watch
                         </button>
                       )}
@@ -2679,9 +2681,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                         <button
                           type="button"
                           onClick={() => watchAtTime(m.tMs)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-prism text-slate-950 font-semibold text-[11px] shrink-0"
+                          className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-3 sm:px-2 py-1 rounded-md bg-prism text-slate-950 font-semibold text-xs sm:text-[11px] shrink-0"
                         >
-                          <Play className="w-3 h-3" />
+                          <Play className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           Watch
                         </button>
                       </div>

@@ -86,7 +86,6 @@ export interface CloudTeamRecord {
   id: string;
   slug: string;
   name: string;
-  clan_tag: string | null;
   logo_url?: string | null;
   created_at: string;
   member_count?: number;
@@ -500,7 +499,6 @@ export async function fetchAdminTeams(): Promise<{ teams: CloudTeamRecord[] }> {
 export async function createAdminTeam(input: {
   name: string;
   slug: string;
-  clanTag?: string | null;
 }): Promise<{ team: CloudTeamRecord; initialCaptainInviteCode: string }> {
   return cloudJson("/api/admin/teams", {
     method: "POST",
@@ -666,9 +664,9 @@ export async function resetPlayerAlias(playerUid: string): Promise<{ deleted: bo
 
 export async function updateTeamWorkspace(
   teamId: string,
-  input: { name?: string; clanTag?: string | null },
+  input: { name?: string },
 ): Promise<{
-  team: { teamId: string; slug: string; name: string; clanTag: string | null; logoUrl: string | null };
+  team: { teamId: string; slug: string; name: string; logoUrl: string | null };
 }> {
   return cloudJson(`/api/teams/${encodeURIComponent(teamId)}`, {
     method: "PATCH",
@@ -708,7 +706,7 @@ export interface PublicPrismStats {
   replaysImported: number;
   teamsCount: number;
   playersTracked: number;
-  teams: Array<{ name: string; clanTag: string | null; logoUrl?: string | null }>;
+  teams: Array<{ name: string; logoUrl?: string | null }>;
   updatedAt: string;
 }
 
@@ -741,7 +739,6 @@ export interface TeamDirectoryEntry {
   teamId: string;
   name: string;
   slug: string;
-  clanTag: string | null;
   logoUrl?: string | null;
   memberCount: number;
   captainNames: string[];
@@ -753,7 +750,6 @@ export interface MyTeamApplicationRecord extends TeamApplicationSummary {
   teamId: string;
   teamName: string;
   teamSlug: string;
-  teamClanTag: string | null;
 }
 
 export interface TeamApplicationRecord extends TeamApplicationSummary {

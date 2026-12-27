@@ -180,7 +180,6 @@ export const TeamAdminPage: React.FC = () => {
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [editTeamOpen, setEditTeamOpen] = useState(false);
   const [teamNameDraft, setTeamNameDraft] = useState("");
-  const [teamTagDraft, setTeamTagDraft] = useState("");
   const [editTeamError, setEditTeamError] = useState<string | null>(null);
   const [savingTeam, setSavingTeam] = useState(false);
 
@@ -684,28 +683,23 @@ export const TeamAdminPage: React.FC = () => {
           <div className="min-w-0 flex items-center gap-3">
             <TeamLogoBadge
               name={activeTeam.name}
-              clanTag={activeTeam.clanTag}
               logoUrl={activeTeam.logoUrl}
               size="lg"
             />
             <div className="min-w-0">
               <h1 className="text-lg font-semibold tracking-tight text-[#f4f5f7] flex items-center gap-2 flex-wrap">
-                <span className="break-words">
-                  {activeTeam.clanTag ? `[${activeTeam.clanTag}] ` : ""}
-                  {activeTeam.name}
-                </span>
+                <span className="break-words">{activeTeam.name}</span>
                 {isCaptainOrAdmin && (
                   <button
                     type="button"
                     onClick={() => {
                       setTeamNameDraft(activeTeam.name);
-                      setTeamTagDraft(activeTeam.clanTag ?? "");
                       setEditTeamError(null);
                       setEditTeamOpen(true);
                     }}
-                    aria-label="Edit team name and clan tag"
-                    title="Edit team name and clan tag"
-                    className="inline-flex items-center gap-1 min-h-[44px] sm:min-h-[28px] px-2.5 rounded border border-white/10 bg-[#101214] text-[11px] font-medium text-[#a0a6b2] hover:text-prism-soft"
+                    aria-label="Edit team name"
+                    title="Edit team name"
+                    className="inline-flex items-center justify-center gap-1 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 sm:px-2.5 rounded border border-white/10 bg-[#101214] text-sm sm:text-[11px] font-medium text-[#a0a6b2] hover:text-prism-soft"
                   >
                     <Pencil className="w-3 h-3" />
                     Edit
@@ -723,7 +717,6 @@ export const TeamAdminPage: React.FC = () => {
           <TeamLogoManager
             teamId={activeTeam.teamId}
             teamName={activeTeam.name}
-            clanTag={activeTeam.clanTag}
             logoUrl={activeTeam.logoUrl}
             onChanged={async (nextLogoUrl) => {
               await refreshAuth();
@@ -739,7 +732,7 @@ export const TeamAdminPage: React.FC = () => {
       <div
         role="tablist"
         aria-label="Team admin sections"
-        className="flex flex-wrap rounded-md border border-white/10 bg-[#0c0e11] p-0.5 text-xs gap-0.5"
+        className="prism-scroll-pills sm:flex-wrap rounded-md border border-white/10 bg-[#0c0e11] p-1 sm:p-0.5 gap-1 sm:gap-0.5"
       >
         {[
           { id: "roster" as TeamTab, label: "Roster & Invites", Icon: Users, badge: 0 },
@@ -769,13 +762,13 @@ export const TeamAdminPage: React.FC = () => {
               role="tab"
               aria-selected={active}
               onClick={() => setTab(id)}
-              className={`min-h-[44px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              className={`min-h-[44px] h-11 sm:h-9 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-3 rounded text-sm sm:text-xs font-medium whitespace-nowrap transition-colors ${
                 active
                   ? "prism-active-surface text-[#f4f5f7]"
                   : "text-[#a0a6b2] hover:text-[#f4f5f7]"
               }`}
             >
-              <Icon className={`w-3.5 h-3.5 ${active ? "text-prism" : "text-[#949ca8]"}`} />
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? "text-prism" : "text-[#949ca8]"}`} />
               <span>{label}</span>
               {badge > 0 && (
                 <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-prism text-prism-ink font-mono text-[10px] font-bold tabular-nums">
@@ -790,13 +783,13 @@ export const TeamAdminPage: React.FC = () => {
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 flex flex-wrap items-center justify-between gap-2"
+          className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 flex items-center justify-between gap-2"
         >
           <span className="break-words">{errorMsg}</span>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
-            className="min-h-[36px] sm:min-h-0 px-2 text-rose-200/80 hover:text-white text-[11px]"
+            className="inline-flex items-center justify-center shrink-0 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2 text-rose-200/80 hover:text-white text-sm sm:text-[11px]"
           >
             Dismiss
           </button>
@@ -811,7 +804,7 @@ export const TeamAdminPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setStatusMsg(null)}
-            className="min-h-[36px] sm:min-h-0 px-2 text-prism-soft/80 hover:text-prism-hi text-[11px]"
+            className="inline-flex items-center justify-center shrink-0 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2 text-prism-soft/80 hover:text-prism-hi text-sm sm:text-[11px]"
           >
             Dismiss
           </button>
@@ -826,10 +819,10 @@ export const TeamAdminPage: React.FC = () => {
                 <h2 className="text-sm font-medium text-[#f4f5f7]">
                   Team Members ({members.length})
                 </h2>
-                <div className="flex items-center gap-2">
-                  {loading && <Loader2 className="w-3.5 h-3.5 text-prism animate-spin" />}
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  {loading && <Loader2 className="w-3.5 h-3.5 text-prism animate-spin shrink-0" />}
                   {members.length > 6 && (
-                    <div className="relative w-44">
+                    <div className="relative w-full sm:w-44">
                       <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="search"
@@ -837,7 +830,7 @@ export const TeamAdminPage: React.FC = () => {
                         value={memberSearch}
                         onChange={(e) => setMemberSearch(e.target.value)}
                         placeholder="Filter members"
-                        className="w-full min-h-[40px] sm:min-h-[30px] rounded border border-white/10 bg-[#08090a] pl-8 pr-2 text-xs text-[#f4f5f7] placeholder:text-[#6c7382]"
+                        className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-base sm:text-xs text-[#f4f5f7] placeholder:text-[#6c7382]"
                       />
                     </div>
                   )}
@@ -891,7 +884,7 @@ export const TeamAdminPage: React.FC = () => {
                                 onChange={(e) =>
                                   void handleRoleChange(m, e.target.value as "captain" | "coach" | "player")
                                 }
-                                className="min-h-[44px] sm:min-h-[30px] rounded border border-white/10 bg-[#08090a] px-2 text-[11px] text-[#f4f5f7] disabled:opacity-50"
+                                className="min-h-[44px] h-11 sm:h-8 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-[#f4f5f7] disabled:opacity-50"
                               >
                                 <option value="player">Player</option>
                                 <option value="coach">Coach</option>
@@ -903,7 +896,7 @@ export const TeamAdminPage: React.FC = () => {
                                 onClick={() => void handleRemoveMember(m)}
                                 aria-label={`Remove ${m.display_name}`}
                                 title={`Remove ${m.display_name}`}
-                                className="min-w-[44px] min-h-[44px] sm:min-w-[30px] sm:min-h-[30px] inline-flex items-center justify-center rounded border border-white/10 text-[#949ca8] hover:text-rose-300 hover:border-rose-500/40 transition-colors disabled:opacity-50"
+                                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:h-8 sm:w-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded border border-white/10 text-[#949ca8] hover:text-rose-300 hover:border-rose-500/40 transition-colors disabled:opacity-50"
                               >
                                 <UserMinus className="w-3.5 h-3.5" />
                               </button>
@@ -936,7 +929,7 @@ export const TeamAdminPage: React.FC = () => {
                     aria-label="My CODM player UID"
                     value={selectedOwnUid}
                     onChange={(e) => setSelectedOwnUid(e.target.value)}
-                    className="flex-1 min-w-0 min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-[#f4f5f7]"
+                    className="flex-1 min-w-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
                   >
                     <option value="">Not linked</option>
                     {players.map((p) => (
@@ -949,7 +942,7 @@ export const TeamAdminPage: React.FC = () => {
                     type="button"
                     disabled={linkingUid}
                     onClick={() => void handleSaveOwnUid()}
-                    className="min-h-[44px] sm:min-h-[34px] px-3.5 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-xs font-semibold shrink-0 disabled:opacity-50"
+                    className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 sm:px-3.5 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold shrink-0 disabled:opacity-50"
                   >
                     {linkingUid ? "Saving..." : "Save"}
                   </button>
@@ -968,12 +961,12 @@ export const TeamAdminPage: React.FC = () => {
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="CLAN-XXXX-XXXX-XXXX"
-                    className="flex-1 min-w-0 min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs font-mono text-[#f4f5f7] placeholder:text-[#6c7382] focus:outline-none focus:border-prism/60"
+                    className="flex-1 min-w-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs font-mono text-[#f4f5f7] placeholder:text-[#6c7382] focus:outline-none focus:border-prism/60"
                   />
                   <button
                     type="submit"
                     disabled={joining || !joinCode.trim()}
-                    className="min-h-[44px] sm:min-h-[34px] px-3.5 rounded-md border border-white/10 bg-[#171a1f] hover:bg-[#252b38] text-[#f4f5f7] text-xs font-medium disabled:opacity-50"
+                    className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 sm:px-3.5 rounded-md border border-white/10 bg-[#171a1f] hover:bg-[#252b38] text-[#f4f5f7] text-sm sm:text-xs font-medium shrink-0 disabled:opacity-50"
                   >
                     {joining ? "Joining..." : "Join"}
                   </button>
@@ -991,13 +984,13 @@ export const TeamAdminPage: React.FC = () => {
                     type="button"
                     aria-expanded={browseTeamsOpen}
                     onClick={() => setBrowseTeamsOpen((v) => !v)}
-                    className="w-full min-h-[44px] sm:min-h-[32px] flex items-center justify-between text-xs text-prism hover:text-prism-soft transition-colors"
+                    className="w-full min-h-[44px] h-11 sm:h-8 sm:min-h-0 flex items-center justify-between text-sm sm:text-xs text-prism hover:text-prism-soft transition-colors"
                   >
                     <span>Browse &amp; apply to another team</span>
                     {browseTeamsOpen ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
+                      <ChevronUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
+                      <ChevronDown className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     )}
                   </button>
                   {browseTeamsOpen && <TeamDirectoryPanel compact />}
@@ -1017,8 +1010,8 @@ export const TeamAdminPage: React.FC = () => {
                 </div>
               </div>
 
-              <form onSubmit={(e) => void handleCreateInvite(e)} className="flex flex-wrap items-end gap-2.5">
-                <div className="space-y-1">
+              <form onSubmit={(e) => void handleCreateInvite(e)} className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-2.5">
+                <div className="col-span-2 sm:col-auto space-y-1">
                   <label htmlFor="prism-invite-role" className="text-[11px] text-[#a0a6b2] block">
                     Role
                   </label>
@@ -1027,7 +1020,7 @@ export const TeamAdminPage: React.FC = () => {
                     aria-label="Invite role"
                     value={newRole}
                     onChange={(e) => setNewRole(e.target.value as "player" | "coach" | "captain")}
-                    className="min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-[#f4f5f7]"
+                    className="w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
                   >
                     <option value="player">Player</option>
                     <option value="coach">Coach</option>
@@ -1036,7 +1029,7 @@ export const TeamAdminPage: React.FC = () => {
                 </div>
                 <div className="space-y-1">
                   <label htmlFor="prism-invite-max-uses" className="text-[11px] text-[#a0a6b2] block">
-                    Max Uses <span className="text-[#949ca8]">(blank = unlimited)</span>
+                    Max Uses <span className="text-[#949ca8] hidden sm:inline">(blank = unlimited)</span>
                   </label>
                   <input
                     id="prism-invite-max-uses"
@@ -1044,14 +1037,15 @@ export const TeamAdminPage: React.FC = () => {
                     min={1}
                     max={100}
                     step={1}
+                    placeholder="∞"
                     value={newMaxUses}
                     onChange={(e) => setNewMaxUses(e.target.value)}
-                    className="w-24 min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-[#f4f5f7]"
+                    className="w-full sm:w-24 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs font-mono text-[#f4f5f7]"
                   />
                 </div>
                 <div className="space-y-1">
                   <label htmlFor="prism-invite-days" className="text-[11px] text-[#a0a6b2] block">
-                    Expires (days) <span className="text-[#949ca8]">(blank = never)</span>
+                    Expires (days) <span className="text-[#949ca8] hidden sm:inline">(blank = never)</span>
                   </label>
                   <input
                     id="prism-invite-days"
@@ -1059,15 +1053,16 @@ export const TeamAdminPage: React.FC = () => {
                     min={1}
                     max={365}
                     step={1}
+                    placeholder="Never"
                     value={newDays}
                     onChange={(e) => setNewDays(e.target.value)}
-                    className="w-24 min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-[#f4f5f7]"
+                    className="w-full sm:w-24 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs font-mono text-[#f4f5f7]"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="min-h-[44px] sm:min-h-[34px] px-3.5 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  className="col-span-2 sm:col-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3.5 rounded-md bg-[#f4f5f7] hover:bg-white text-[#08090a] text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
                   Generate Code
@@ -1083,8 +1078,9 @@ export const TeamAdminPage: React.FC = () => {
                     const exhausted = inv.max_uses !== null && inv.uses_count >= inv.max_uses;
                     const active = !inv.revoked && !expired && !exhausted;
                     const invBusy = busyInviteId === inv.id;
+                    const canRevoke = !inv.revoked && (isCaptainOrAdmin || inv.role !== "captain");
                     return (
-                      <div key={inv.id} className="py-3 space-y-2 text-xs">
+                      <div key={inv.id} className="py-3 space-y-2.5 text-xs">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-[#f4f5f7] font-medium truncate">{inv.code}</span>
                           <span
@@ -1097,31 +1093,30 @@ export const TeamAdminPage: React.FC = () => {
                             {inv.revoked ? "Revoked" : expired ? "Expired" : exhausted ? "Full" : "Active"}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-[#a0a6b2] capitalize">
-                            {inv.role} · <span className="font-mono tabular-nums">{inv.uses_count}{inv.max_uses !== null ? `/${inv.max_uses}` : ""} uses</span>
-                          </span>
-                          <div className="flex items-center gap-1.5">
+                        <div className="text-[11px] text-[#a0a6b2] capitalize">
+                          {inv.role} · <span className="font-mono tabular-nums">{inv.uses_count}{inv.max_uses !== null ? `/${inv.max_uses}` : ""} uses</span>
+                        </div>
+                        <div className={canRevoke ? "grid grid-cols-2 gap-2" : "flex"}>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopy(inv.code)}
+                            className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 w-full rounded border border-white/10 bg-[#171a1f] px-3 text-sm text-[#f4f5f7]"
+                          >
+                            {copiedCode === inv.code ? <Check className="w-3.5 h-3.5 text-prism" /> : <Copy className="w-3.5 h-3.5" />}
+                            {copiedCode === inv.code ? "Copied" : "Copy"}
+                          </button>
+                          {canRevoke && (
                             <button
                               type="button"
-                              onClick={() => void handleCopy(inv.code)}
-                              className="inline-flex items-center gap-1 min-h-[44px] rounded border border-white/10 bg-[#171a1f] px-3 text-[11px] text-[#f4f5f7]"
+                              disabled={invBusy}
+                              aria-label={`Revoke invite ${inv.code}`}
+                              onClick={() => void handleRevoke(inv)}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 w-full rounded border border-rose-500/30 bg-rose-500/10 px-3 text-sm text-rose-200 disabled:opacity-50"
                             >
-                              {copiedCode === inv.code ? <Check className="w-3.5 h-3.5 text-prism" /> : <Copy className="w-3.5 h-3.5" />}
-                              {copiedCode === inv.code ? "Copied" : "Copy"}
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Revoke
                             </button>
-                            {!inv.revoked && (isCaptainOrAdmin || inv.role !== "captain") && (
-                              <button
-                                type="button"
-                                disabled={invBusy}
-                                aria-label={`Revoke invite ${inv.code}`}
-                                onClick={() => void handleRevoke(inv)}
-                                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded border border-rose-500/30 bg-rose-500/10 text-rose-200 disabled:opacity-50"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -1222,13 +1217,13 @@ export const TeamAdminPage: React.FC = () => {
                 Approve applicants directly into your roster or reject with an optional note.
               </p>
             </div>
-            <div className="flex items-center gap-1 rounded-md border border-white/10 bg-[#08090a] p-0.5 text-[11px]">
+            <div className="grid grid-cols-2 sm:flex w-full sm:w-auto items-center gap-1 rounded-md border border-white/10 bg-[#08090a] p-0.5">
               {(["pending", "all"] as const).map((status) => (
                 <button
                   key={status}
                   type="button"
                   onClick={() => setAppStatusFilter(status)}
-                  className={`min-h-[40px] sm:min-h-[28px] px-3 rounded capitalize transition-colors ${
+                  className={`min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-3 rounded capitalize text-sm sm:text-[11px] transition-colors ${
                     appStatusFilter === status
                       ? "bg-[#171a1f] text-bone font-medium"
                       : "text-ink-3 hover:text-bone"
@@ -1307,7 +1302,7 @@ export const TeamAdminPage: React.FC = () => {
                       </div>
 
                       {isPending && !isRejecting && (
-                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0 w-full sm:w-auto">
                           <PrismSelect
                             aria-label={`Approve role for ${app.ign}`}
                             value={roleValue}
@@ -1318,7 +1313,7 @@ export const TeamAdminPage: React.FC = () => {
                                 [app.id]: e.target.value as "player" | "coach" | "captain",
                               }))
                             }
-                            className="min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2 text-xs text-bone"
+                            className="col-span-2 sm:col-auto w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-bone"
                           >
                             <option value="player">Player</option>
                             <option value="coach">Coach</option>
@@ -1328,7 +1323,7 @@ export const TeamAdminPage: React.FC = () => {
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleApproveApplication(app)}
-                            className="min-h-[44px] sm:min-h-[34px] px-3 rounded-md bg-prism text-prism-ink font-semibold text-xs inline-flex items-center gap-1 hover:bg-prism-soft disabled:opacity-50"
+                            className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md bg-prism text-prism-ink font-semibold text-sm sm:text-xs inline-flex items-center justify-center gap-1 hover:bg-prism-soft disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1344,7 +1339,7 @@ export const TeamAdminPage: React.FC = () => {
                               setRejectingAppId(app.id);
                               setRejectNoteDraft("");
                             }}
-                            className="min-h-[44px] sm:min-h-[34px] px-3 rounded-md border border-rose-500/35 bg-rose-500/10 text-rose-200 font-medium text-xs inline-flex items-center gap-1 hover:bg-rose-500/20 disabled:opacity-50"
+                            className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-rose-500/35 bg-rose-500/10 text-rose-200 font-medium text-sm sm:text-xs inline-flex items-center justify-center gap-1 hover:bg-rose-500/20 disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             Reject
@@ -1362,14 +1357,14 @@ export const TeamAdminPage: React.FC = () => {
                           value={rejectNoteDraft}
                           onChange={(e) => setRejectNoteDraft(e.target.value)}
                           placeholder="Optional reason note shown to applicant…"
-                          className="flex-1 min-h-[44px] sm:min-h-[34px] rounded border border-white/10 bg-surface px-2.5 text-xs text-bone placeholder:text-slate-500 focus:outline-none focus:border-rose-400/50"
+                          className="flex-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-surface px-2.5 text-base sm:text-xs text-bone placeholder:text-slate-500 focus:outline-none focus:border-rose-400/50"
                         />
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 shrink-0">
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleRejectApplication(app)}
-                            className="min-h-[44px] sm:min-h-[34px] px-3 rounded bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-semibold disabled:opacity-50"
+                            className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded bg-rose-500/90 hover:bg-rose-500 text-white text-sm sm:text-xs font-semibold disabled:opacity-50"
                           >
                             {isBusy ? "Rejecting…" : "Confirm reject"}
                           </button>
@@ -1380,7 +1375,7 @@ export const TeamAdminPage: React.FC = () => {
                               setRejectingAppId(null);
                               setRejectNoteDraft("");
                             }}
-                            className="min-h-[44px] sm:min-h-[34px] px-2.5 rounded border border-white/10 text-xs text-ink-2 hover:text-bone disabled:opacity-50"
+                            className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 sm:px-2.5 rounded border border-white/10 text-sm sm:text-xs text-ink-2 hover:text-bone disabled:opacity-50"
                           >
                             Cancel
                           </button>
@@ -1414,7 +1409,7 @@ export const TeamAdminPage: React.FC = () => {
                 value={ignSearch}
                 onChange={(e) => setIgnSearch(e.target.value)}
                 placeholder="Search IGN or UID"
-                className="w-full min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-xs text-[#f4f5f7] placeholder:text-[#6c7382] focus:outline-none focus:border-prism/60"
+                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-base sm:text-xs text-[#f4f5f7] placeholder:text-[#6c7382] focus:outline-none focus:border-prism/60"
               />
             </div>
           </div>
@@ -1460,9 +1455,9 @@ export const TeamAdminPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setAliasTarget(p)}
-                          className="inline-flex items-center gap-1 min-h-[44px] px-3 rounded border border-white/10 bg-[#171a1f] text-[11px] text-[#f4f5f7] shrink-0"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] h-11 px-3.5 rounded border border-white/10 bg-[#171a1f] text-sm text-[#f4f5f7] shrink-0"
                         >
-                          <Pencil className="w-3 h-3" />
+                          <Pencil className="w-3.5 h-3.5" />
                           Edit
                         </button>
                       ) : (
@@ -1560,12 +1555,12 @@ export const TeamAdminPage: React.FC = () => {
                 Append-only log of imports, POV merges, duplicates, rejected files, flag overrides, deletions, edits, IGN changes, invites, and roster changes.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
               <PrismSelect
                 aria-label="Filter audit category"
                 value={auditEntityFilter}
                 onChange={(e) => setAuditEntityFilter(e.target.value)}
-                className="min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] px-2.5 text-xs text-[#f4f5f7]"
+                className="w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
               >
                 <option value="">All Actions</option>
                 {Object.entries(ACTION_GROUP_LABELS).map(([k, lbl]) => (
@@ -1574,7 +1569,7 @@ export const TeamAdminPage: React.FC = () => {
                   </option>
                 ))}
               </PrismSelect>
-              <div className="relative w-full sm:w-48">
+              <div className="relative col-span-2 sm:col-auto sm:w-48 order-first sm:order-none">
                 <Search className="w-3.5 h-3.5 text-[#949ca8] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
@@ -1582,14 +1577,14 @@ export const TeamAdminPage: React.FC = () => {
                   value={auditSearch}
                   onChange={(e) => setAuditSearch(e.target.value)}
                   placeholder="Search user or event"
-                  className="w-full min-h-[44px] sm:min-h-[34px] rounded-md border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-xs text-[#f4f5f7] placeholder:text-[#6c7382]"
+                  className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] pl-8 pr-2.5 text-base sm:text-xs text-[#f4f5f7] placeholder:text-[#6c7382]"
                 />
               </div>
               <button
                 type="button"
                 disabled={auditLoading}
                 onClick={() => void loadAuditLogs(0, false)}
-                className="min-h-[44px] sm:min-h-[34px] px-3 rounded-md border border-white/10 bg-[#171a1f] hover:bg-[#252b38] text-xs text-[#f4f5f7] disabled:opacity-50"
+                className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-white/10 bg-[#171a1f] hover:bg-[#252b38] text-sm sm:text-xs text-[#f4f5f7] disabled:opacity-50"
               >
                 Refresh
               </button>
@@ -1635,7 +1630,7 @@ export const TeamAdminPage: React.FC = () => {
                             type="button"
                             aria-expanded={expanded}
                             onClick={() => setExpandedAuditId(expanded ? null : log.id)}
-                            className="min-h-[36px] sm:min-h-0 px-1.5 text-[11px] text-prism hover:text-prism-soft"
+                            className="inline-flex items-center justify-center min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-1.5 text-sm sm:text-[11px] text-prism hover:text-prism-soft"
                           >
                             {expanded ? "Hide" : "Details"}
                           </button>
@@ -1667,7 +1662,7 @@ export const TeamAdminPage: React.FC = () => {
                 type="button"
                 disabled={auditLoadingMore}
                 onClick={() => void loadAuditLogs(auditLogs.length, true)}
-                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-4 rounded border border-white/10 bg-[#08090a] hover:bg-[#171a1f] text-xs text-slate-200 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded border border-white/10 bg-[#08090a] hover:bg-[#171a1f] text-sm sm:text-xs text-slate-200 disabled:opacity-50"
               >
                 {auditLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Load more ({auditTotal - auditLogs.length} remaining)
@@ -1696,11 +1691,10 @@ export const TeamAdminPage: React.FC = () => {
               try {
                 await updateTeamWorkspace(activeTeam.teamId, {
                   name: teamNameDraft.trim(),
-                  clanTag: teamTagDraft.trim() || null,
                 });
                 await refreshAuth();
                 setEditTeamOpen(false);
-                setStatusMsg("Updated team name and clan tag.");
+                setStatusMsg("Updated team name.");
                 if (tab === "audit") {
                   void loadAuditLogs(0, false);
                 }
@@ -1721,12 +1715,12 @@ export const TeamAdminPage: React.FC = () => {
                 disabled={savingTeam}
                 aria-label="Close edit team dialog"
                 onClick={() => setEditTeamOpen(false)}
-                className="min-w-[44px] min-h-[44px] -mr-2 -my-2 inline-flex items-center justify-center text-[#949ca8] hover:text-[#f4f5f7] disabled:opacity-50"
+                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:h-8 sm:w-8 sm:min-w-0 sm:min-h-0 -mr-2 -my-2 inline-flex items-center justify-center text-[#949ca8] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <label className="block space-y-1">
+            <label className="block space-y-1.5">
               <span className="text-[#a0a6b2]">Team name</span>
               <input
                 type="text"
@@ -1735,18 +1729,7 @@ export const TeamAdminPage: React.FC = () => {
                 maxLength={80}
                 value={teamNameDraft}
                 onChange={(e) => setTeamNameDraft(e.target.value)}
-                className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 text-[#f4f5f7]"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[#a0a6b2]">Clan tag (optional)</span>
-              <input
-                type="text"
-                maxLength={16}
-                value={teamTagDraft}
-                onChange={(e) => setTeamTagDraft(e.target.value)}
-                placeholder="e.g. NER"
-                className="w-full min-h-[44px] sm:min-h-[36px] rounded border border-white/10 bg-[#08090a] px-2.5 font-mono text-[#f4f5f7]"
+                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-3 text-base sm:text-xs text-[#f4f5f7]"
               />
             </label>
             {editTeamError && (
@@ -1754,19 +1737,19 @@ export const TeamAdminPage: React.FC = () => {
                 {editTeamError}
               </div>
             )}
-            <div className="flex justify-end gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
               <button
                 type="button"
                 disabled={savingTeam}
                 onClick={() => setEditTeamOpen(false)}
-                className="min-h-[44px] sm:min-h-[34px] px-3 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded border border-white/10 text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingTeam || teamNameDraft.trim().length < 2}
-                className="min-h-[44px] sm:min-h-[34px] px-4 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded bg-[#f4f5f7] text-[#08090a] text-sm sm:text-xs font-semibold disabled:opacity-50"
               >
                 {savingTeam ? "Saving..." : "Save changes"}
               </button>

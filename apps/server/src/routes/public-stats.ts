@@ -5,7 +5,7 @@ export interface PublicPrismStatsResponse {
   replaysImported: number;
   teamsCount: number;
   playersTracked: number;
-  teams: Array<{ name: string; clanTag: string | null; logoUrl: string | null }>;
+  teams: Array<{ name: string; logoUrl: string | null }>;
   updatedAt: string;
 }
 
@@ -76,14 +76,12 @@ export const publicStatsRoutes: FastifyPluginAsync = async (fastify) => {
     const teams = Array.isArray(raw.teams)
       ? raw.teams
           .map((item) => {
-            const row = (item ?? {}) as { name?: unknown; clanTag?: unknown; logoUrl?: unknown };
+            const row = (item ?? {}) as { name?: unknown; logoUrl?: unknown };
             const name = typeof row.name === "string" ? row.name.trim() : "";
-            const clanTag =
-              typeof row.clanTag === "string" && row.clanTag.trim() ? row.clanTag.trim() : null;
             const logoUrl = sanitizeLogoUrl(row.logoUrl);
-            return name ? { name, clanTag, logoUrl } : null;
+            return name ? { name, logoUrl } : null;
           })
-          .filter((t): t is { name: string; clanTag: string | null; logoUrl: string | null } => t !== null)
+          .filter((t): t is { name: string; logoUrl: string | null } => t !== null)
           .slice(0, MAX_PUBLIC_TEAMS)
       : [];
 

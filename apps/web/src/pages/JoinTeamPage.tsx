@@ -13,7 +13,6 @@ export const JoinTeamPage: React.FC = () => {
   const [tab, setTab] = useState<JoinTab>("invite");
   const [inviteCode, setInviteCode] = useState("");
   const [teamName, setTeamName] = useState("");
-  const [clanTag, setClanTag] = useState("");
   const [busy, setBusy] = useState<"invite" | "create" | "retry" | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -78,7 +77,6 @@ export const JoinTeamPage: React.FC = () => {
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-+|-+$/g, "")
           .slice(0, 64),
-        clanTag: clanTag.trim(),
       });
       if (res.error) setErrorMsg(res.error);
     } finally {
@@ -114,7 +112,7 @@ export const JoinTeamPage: React.FC = () => {
             <button
               type="button"
               onClick={() => void signOut()}
-              className="min-h-[44px] px-3 rounded-md border border-white/10 text-[#d4d8df] hover:text-white hover:border-white/25 inline-flex items-center gap-1.5 text-xs font-medium shrink-0 transition-colors"
+              className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded-md border border-white/10 text-[#d4d8df] hover:text-white hover:border-white/25 inline-flex items-center gap-1.5 text-sm sm:text-xs font-medium shrink-0 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               Sign out
@@ -137,12 +135,12 @@ export const JoinTeamPage: React.FC = () => {
                   <p className="text-rose-200/95 leading-relaxed break-words">{authError}</p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void handleRetryAuth()}
-                  className="min-h-[44px] px-4 rounded-md bg-bone text-canvas text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-white transition-colors disabled:opacity-50"
+                  className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md bg-bone text-canvas text-sm sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:bg-white transition-colors disabled:opacity-50"
                 >
                   {busy === "retry" ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -154,7 +152,7 @@ export const JoinTeamPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void signOut()}
-                  className="min-h-[44px] px-4 rounded-md border border-white/15 text-xs font-medium text-bone hover:border-white/30 transition-colors"
+                  className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-4 rounded-md border border-white/15 text-sm sm:text-xs font-medium text-bone hover:border-white/30 transition-colors"
                 >
                   Sign out
                 </button>
@@ -168,14 +166,14 @@ export const JoinTeamPage: React.FC = () => {
               <div
                 role="tablist"
                 aria-label="How to join a team"
-                className="grid grid-cols-2 rounded-md border border-white/10 bg-[#0c0e11] p-1 text-xs gap-1"
+                className="grid grid-cols-2 rounded-md border border-white/10 bg-[#0c0e11] p-1 text-sm sm:text-xs gap-1"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={tab === "invite"}
                   onClick={() => switchTab("invite")}
-                  className={`min-h-[44px] rounded inline-flex items-center justify-center gap-1.5 font-medium transition-colors ${
+                  className={`min-h-[44px] sm:min-h-[36px] rounded inline-flex items-center justify-center gap-1.5 font-medium transition-colors ${
                     tab === "invite"
                       ? "prism-active-surface text-[#f4f5f7]"
                       : "text-[#9aa3b2] hover:text-[#f4f5f7]"
@@ -189,7 +187,7 @@ export const JoinTeamPage: React.FC = () => {
                   role="tab"
                   aria-selected={tab === "apply"}
                   onClick={() => switchTab("apply")}
-                  className={`min-h-[44px] rounded inline-flex items-center justify-center gap-1.5 font-medium transition-colors ${
+                  className={`min-h-[44px] sm:min-h-[36px] rounded inline-flex items-center justify-center gap-1.5 font-medium transition-colors ${
                     tab === "apply"
                       ? "prism-active-surface text-[#f4f5f7]"
                       : "text-[#9aa3b2] hover:text-[#f4f5f7]"
@@ -203,7 +201,7 @@ export const JoinTeamPage: React.FC = () => {
               {tab === "invite" ? (
                 <form onSubmit={(e) => void handleRedeem(e)} className="space-y-3">
                   <div className="space-y-1.5">
-                    <label htmlFor="invite-code" className="text-xs text-slate-200">
+                    <label htmlFor="invite-code" className="text-xs font-medium text-slate-200">
                       Team Invite Code
                     </label>
                     <input
@@ -217,13 +215,13 @@ export const JoinTeamPage: React.FC = () => {
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
                       placeholder="e.g. TEAM-CODE-1234"
-                      className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-xs font-mono uppercase tracking-wider text-slate-100 placeholder:normal-case placeholder:tracking-normal placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                      className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs font-mono uppercase tracking-wider text-slate-100 placeholder:normal-case placeholder:tracking-normal placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={busy !== null}
-                    className="w-full min-h-[44px] h-11 rounded-md bg-bone hover:bg-white text-canvas text-xs font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.98] disabled:opacity-50"
+                    className="w-full min-h-[44px] h-11 rounded-md bg-bone hover:bg-white text-canvas text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.98] disabled:opacity-50"
                   >
                     {busy === "invite" ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
@@ -254,40 +252,24 @@ export const JoinTeamPage: React.FC = () => {
                     Platform Admin · Create Team Workspace
                   </div>
                   <form onSubmit={(e) => void handleCreate(e)} className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      <div className="sm:col-span-2 space-y-1">
-                        <label htmlFor="admin-team-name" className="text-xs text-slate-200">
-                          Team name
-                        </label>
-                        <input
-                          id="admin-team-name"
-                          type="text"
-                          required
-                          value={teamName}
-                          onChange={(e) => setTeamName(e.target.value)}
-                          placeholder="e.g. Alpha Squad"
-                          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label htmlFor="admin-clan-tag" className="text-xs text-slate-200">
-                          Clan tag
-                        </label>
-                        <input
-                          id="admin-clan-tag"
-                          type="text"
-                          value={clanTag}
-                          onChange={(e) => setClanTag(e.target.value)}
-                          placeholder="e.g. ALP"
-                          maxLength={16}
-                          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
-                        />
-                      </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="admin-team-name" className="text-xs font-medium text-slate-200">
+                        Team name
+                      </label>
+                      <input
+                        id="admin-team-name"
+                        type="text"
+                        required
+                        value={teamName}
+                        onChange={(e) => setTeamName(e.target.value)}
+                        placeholder="e.g. Alpha Squad"
+                        className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] px-3 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+                      />
                     </div>
                     <button
                       type="submit"
                       disabled={busy !== null}
-                      className="w-full min-h-[44px] h-11 rounded-md border border-prism/40 bg-prism/15 hover:bg-prism/25 text-prism-hi text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+                      className="w-full min-h-[44px] h-11 rounded-md border border-prism/40 bg-prism/15 hover:bg-prism/25 text-prism-hi text-sm sm:text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
                     >
                       {busy === "create" ? (
                         <Loader2 className="w-4 h-4 animate-spin" />

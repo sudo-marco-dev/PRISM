@@ -581,7 +581,6 @@ const AppShell: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <TeamLogoBadge
                     name={activeTeam.name}
-                    clanTag={activeTeam.clanTag}
                     logoUrl={activeTeam.logoUrl}
                     size="sm"
                   />
@@ -593,7 +592,6 @@ const AppShell: React.FC = () => {
                   >
                     {teams.map((t) => (
                       <option key={t.teamId} value={t.teamId}>
-                        {t.clanTag ? `[${t.clanTag}] ` : ""}
                         {t.name}
                       </option>
                     ))}
@@ -603,12 +601,10 @@ const AppShell: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <TeamLogoBadge
                     name={activeTeam.name}
-                    clanTag={activeTeam.clanTag}
                     logoUrl={activeTeam.logoUrl}
                     size="sm"
                   />
                   <span className="text-xs font-medium text-slate-200 truncate">
-                    {activeTeam.clanTag ? `[${activeTeam.clanTag}] ` : ""}
                     {activeTeam.name}
                   </span>
                 </div>
@@ -715,8 +711,8 @@ const AppShell: React.FC = () => {
                   <PrismLogoMark className="w-full h-full" />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-xs font-bold tracking-[-0.03em] text-bone leading-none truncate">
-                    prism{activeTeam ? ` · ${activeTeam.clanTag ?? activeTeam.name}` : ""}
+                  <div className="text-sm font-bold tracking-[-0.03em] text-bone leading-none truncate">
+                    prism{activeTeam ? ` · ${activeTeam.name}` : ""}
                   </div>
                   <div className="text-[11px] text-ink-3 leading-none mt-1 truncate">
                     {flatNavItems.find((n) => n.id === route.view)?.label ?? "Matches"}
@@ -881,7 +877,7 @@ const AppShell: React.FC = () => {
         title="Menu"
         subtitle={
           authEnabled && activeTeam
-            ? `${activeTeam.clanTag ? `[${activeTeam.clanTag}] ` : ""}${activeTeam.name} · ${roleLabel}`
+            ? `${activeTeam.name} · ${roleLabel}`
             : "Local-First Mode"
         }
         hideAbove="md"
@@ -896,7 +892,6 @@ const AppShell: React.FC = () => {
               <div className="flex items-center gap-2.5 min-w-0">
                 <TeamLogoBadge
                   name={activeTeam.name}
-                  clanTag={activeTeam.clanTag}
                   logoUrl={activeTeam.logoUrl}
                   size="md"
                 />
@@ -908,11 +903,10 @@ const AppShell: React.FC = () => {
                     setActiveTeam(e.target.value);
                     setMoreSheetOpen(false);
                   }}
-                  className="flex-1 min-w-0 h-11 rounded-[8px] border border-white/12 bg-[#08090a] px-3 text-sm text-bone"
+                  className="flex-1 min-w-0 h-11 rounded-lg border border-white/12 bg-[#08090a] px-3 text-base text-bone"
                 >
                   {teams.map((t) => (
                     <option key={t.teamId} value={t.teamId}>
-                      {t.clanTag ? `[${t.clanTag}] ` : ""}
                       {t.name}
                     </option>
                   ))}

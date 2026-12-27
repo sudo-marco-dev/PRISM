@@ -279,7 +279,7 @@ export const BroadcastTopBar: React.FC<BroadcastTopBarProps> = ({
           type="button"
           onClick={() => setPlayersSheetOpen(true)}
           data-testid="mobile-players-sheet-btn"
-          className="inline-flex items-center gap-1 rounded-[6px] border border-white/12 bg-raised px-2.5 min-h-[36px] text-[11px] font-medium text-bone shrink-0 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 rounded-[6px] border border-white/12 bg-raised px-3 min-h-[44px] h-11 text-xs font-medium text-bone shrink-0 whitespace-nowrap"
         >
           <Users className="w-3.5 h-3.5 text-prism" />
           <span>Players</span>

@@ -913,7 +913,7 @@ export const PlaybookPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#101214] px-4 py-3">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#101214] px-4 py-3">
         <div>
           <h1 className="text-base font-semibold text-slate-100 flex items-center gap-2">
             <MapIcon className="w-4 h-4 text-prism" />
@@ -924,33 +924,35 @@ export const PlaybookPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-2">
           {loadingMapData && hasLoadedMapData && <UpdatingBadge label="Loading map data..." />}
-          <PrismSelect
-            aria-label="Playbook map"
-            value={selectedMapId}
-            onChange={(e) => {
-              void handleMapChange(e.target.value);
-            }}
-            className="min-h-[44px] md:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
-          >
-            {mapSelectOptions.map((m) => (
-              <option key={m.mapId} value={String(m.mapId)}>
-                {m.displayName}
-              </option>
-            ))}
-          </PrismSelect>
+          <div className="grid grid-cols-[1fr_auto] sm:flex sm:items-center gap-2">
+            <PrismSelect
+              aria-label="Playbook map"
+              value={selectedMapId}
+              onChange={(e) => {
+                void handleMapChange(e.target.value);
+              }}
+              className="w-full sm:w-auto min-w-0 min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
+            >
+              {mapSelectOptions.map((m) => (
+                <option key={m.mapId} value={String(m.mapId)}>
+                  {m.displayName}
+                </option>
+              ))}
+            </PrismSelect>
 
-          <button
-            type="button"
-            onClick={() => {
-              void handleNewStrat();
-            }}
-            className="inline-flex items-center gap-1 min-h-[44px] md:min-h-0 px-2.5 py-1.5 rounded border border-white/[0.08] bg-[#171a1f] text-slate-200 hover:border-prism/60"
-          >
-            <Plus className="w-3.5 h-3.5 text-prism" />
-            New Strat
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleNewStrat();
+              }}
+              className="inline-flex items-center justify-center gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 sm:px-2.5 rounded border border-white/[0.08] bg-[#171a1f] text-sm sm:text-xs text-slate-200 hover:border-prism/60 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 text-prism" />
+              New Strat
+            </button>
+          </div>
         </div>
       </div>
 
@@ -960,7 +962,7 @@ export const PlaybookPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="min-h-[44px] md:min-h-0 px-2 text-slate-400 hover:text-white"
+            className="inline-flex items-center justify-center shrink-0 min-h-[44px] h-11 sm:h-7 sm:min-h-0 px-2.5 sm:px-2 text-sm sm:text-xs text-slate-400 hover:text-white"
           >
             Dismiss
           </button>
@@ -969,48 +971,50 @@ export const PlaybookPage: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-8 rounded-lg border border-white/[0.08] bg-[#101214] overflow-hidden relative">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#171a1f] px-3 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 border-b border-white/[0.08] bg-[#171a1f] p-2 sm:px-3 sm:py-2">
+            <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setTool("arrow")}
-                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
+                className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-1 sm:px-2.5 rounded border text-sm sm:text-xs leading-tight whitespace-nowrap ${
                   tool === "arrow" ? "bg-prism/20 border-prism/60 text-prism-soft" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
-                <MoveUpRight className="w-3.5 h-3.5" />
-                Arrow
+                <MoveUpRight className="w-3.5 h-3.5 shrink-0" />
+                <span>Arrow</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTool("stroke")}
-                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
+                className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-1 sm:px-2.5 rounded border text-sm sm:text-xs leading-tight whitespace-nowrap ${
                   tool === "stroke" ? "bg-prism/20 border-prism/60 text-prism-soft" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
-                <Pencil className="w-3.5 h-3.5" />
-                Freehand
+                <Pencil className="w-3.5 h-3.5 shrink-0" />
+                <span>Freehand</span>
               </button>
               <button
                 type="button"
                 aria-label="Eraser tool"
                 onClick={() => setTool("eraser")}
-                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
+                className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-1 sm:px-2.5 rounded border text-sm sm:text-xs leading-tight whitespace-nowrap ${
                   tool === "eraser" ? "bg-rose-500/20 border-rose-500/60 text-rose-300" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
-                <Eraser className="w-3.5 h-3.5" />
-                Erase
+                <Eraser className="w-3.5 h-3.5 shrink-0" />
+                <span>Erase</span>
               </button>
               <button
                 type="button"
                 onClick={() => setTool("callout")}
-                className={`inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border ${
+                className={`inline-flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-1 sm:px-2.5 rounded border text-sm sm:text-xs leading-tight whitespace-nowrap ${
                   tool === "callout" ? "bg-amber-500/20 border-amber-500/60 text-amber-200" : "bg-[#101214] border-white/[0.08] text-slate-300"
                 }`}
               >
-                <MapPin className="w-3.5 h-3.5" />
-                Add Callout
+                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  <span className="hidden sm:inline">Add </span>Callout
+                </span>
               </button>
               {tool === "callout" && (
                 <input
@@ -1019,56 +1023,62 @@ export const PlaybookPage: React.FC = () => {
                   placeholder="Callout name (e.g. Tin, P2 Anchor)"
                   value={calloutInput}
                   onChange={(e) => setCalloutInput(e.target.value)}
-                  className="min-h-[44px] md:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200 w-full sm:w-44"
+                  className="col-span-4 sm:col-auto min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200 w-full sm:w-44 mt-1 sm:mt-0"
                 />
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {COLORS.map((c) => (
+            <div className="flex items-center justify-between sm:justify-end gap-1 sm:gap-1.5 w-full sm:w-auto">
+              <div className="flex items-center gap-0 sm:gap-0.5 shrink-0">
+                {COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Color ${c}`}
+                    aria-pressed={drawColor === c}
+                    onClick={() => setDrawColor(c)}
+                    className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-7 sm:h-7 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded-full shrink-0"
+                  >
+                    <span
+                      className={`w-6 h-6 sm:w-5 sm:h-5 rounded-full border-2 transition-transform ${
+                        drawColor === c ? "border-white scale-110" : "border-transparent opacity-75"
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
                 <button
-                  key={c}
                   type="button"
-                  aria-label={`Color ${c}`}
-                  aria-pressed={drawColor === c}
-                  onClick={() => setDrawColor(c)}
-                  className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded-full"
+                  aria-label="Undo stroke"
+                  disabled={undoStack.length === 0}
+                  onClick={handleUndo}
+                  className="inline-flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] h-11 w-11 sm:w-auto sm:h-9 sm:min-h-0 sm:min-w-0 sm:px-2.5 rounded border border-white/[0.08] bg-[#101214] text-sm sm:text-xs text-slate-300 hover:text-white disabled:opacity-40"
                 >
-                  <span
-                    className={`w-6 h-6 md:w-5 md:h-5 rounded-full border-2 transition-transform ${
-                      drawColor === c ? "border-white scale-110" : "border-transparent opacity-75"
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
+                  <Undo2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                  <span className="hidden sm:inline">Undo</span>
                 </button>
-              ))}
-              <button
-                type="button"
-                aria-label="Undo stroke"
-                disabled={undoStack.length === 0}
-                onClick={handleUndo}
-                className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
-              >
-                <Undo2 className="w-3.5 h-3.5" />
-                Undo
-              </button>
-              <button
-                type="button"
-                aria-label="Redo stroke"
-                disabled={redoStack.length === 0}
-                onClick={handleRedo}
-                className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] md:min-h-[34px] md:min-w-[34px] px-2 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-white disabled:opacity-40"
-              >
-                <Redo2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (strokes.length > 0) commitStrokes(() => []);
-                }}
-                className="min-h-[44px] md:min-h-[34px] px-2.5 py-1 rounded border border-white/[0.08] bg-[#101214] text-slate-300 hover:text-rose-300"
-              >
-                Clear Canvas
-              </button>
+                <button
+                  type="button"
+                  aria-label="Redo stroke"
+                  disabled={redoStack.length === 0}
+                  onClick={handleRedo}
+                  className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] h-11 w-11 sm:h-9 sm:w-9 sm:min-h-0 sm:min-w-0 sm:px-2 rounded border border-white/[0.08] bg-[#101214] text-sm sm:text-xs text-slate-300 hover:text-white disabled:opacity-40"
+                >
+                  <Redo2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Clear Canvas"
+                  onClick={() => {
+                    if (strokes.length > 0) commitStrokes(() => []);
+                  }}
+                  className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] h-11 w-11 sm:w-auto sm:h-9 sm:min-h-0 sm:min-w-0 sm:px-2.5 rounded border border-white/[0.08] bg-[#101214] text-sm sm:text-xs text-slate-300 hover:text-rose-300 whitespace-nowrap"
+                >
+                  <Trash2 className="w-4 h-4 sm:hidden" />
+                  <span className="hidden sm:inline">Clear Canvas</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1112,7 +1122,7 @@ export const PlaybookPage: React.FC = () => {
                 type="button"
                 aria-label="Zoom out playbook"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(1, +(c.zoom - 0.35).toFixed(2)), panX: c.zoom - 0.35 <= 1 ? 0 : c.panX, panY: c.zoom - 0.35 <= 1 ? 0 : c.panY }))}
-                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
+                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -1121,7 +1131,7 @@ export const PlaybookPage: React.FC = () => {
                 type="button"
                 aria-label="Zoom in playbook"
                 onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(5, +(c.zoom + 0.35).toFixed(2)) }))}
-                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
+                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded hover:bg-white/[0.06] text-slate-300"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -1130,7 +1140,7 @@ export const PlaybookPage: React.FC = () => {
                   type="button"
                   aria-label="Reset playbook zoom"
                   onClick={() => setCamera({ zoom: 1, panX: 0, panY: 0 })}
-                  className="inline-flex items-center gap-1 min-h-[44px] md:min-h-[32px] px-2.5 md:px-2 rounded border border-white/[0.08] text-slate-300 hover:text-white"
+                  className="inline-flex items-center justify-center gap-1 min-h-[44px] h-11 sm:h-8 sm:min-h-0 px-2.5 sm:px-2 rounded border border-white/[0.08] text-sm sm:text-xs text-slate-300 hover:text-white"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -1152,14 +1162,14 @@ export const PlaybookPage: React.FC = () => {
               placeholder="Strat title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             />
             <div className="grid grid-cols-2 gap-2">
               <PrismSelect
                 aria-label="Strat game mode"
                 value={modeFilter}
                 onChange={(e) => setModeFilter(e.target.value as PlaybookMode)}
-                className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               >
                 <option value="snd">S&amp;D</option>
                 <option value="hardpoint">Hardpoint</option>
@@ -1172,7 +1182,7 @@ export const PlaybookPage: React.FC = () => {
                 placeholder="Side / Phase (ATK, P2)"
                 value={side}
                 onChange={(e) => setSide(e.target.value)}
-                className="rounded border border-white/[0.08] bg-[#08090a] px-2 py-1.5 text-slate-200"
+                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-base sm:text-xs text-slate-200"
               />
             </div>
             <input
@@ -1181,7 +1191,7 @@ export const PlaybookPage: React.FC = () => {
               placeholder="Tags (comma-separated)"
               value={tagsText}
               onChange={(e) => setTagsText(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] px-2.5 py-1.5 text-slate-200"
+              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] px-2.5 text-base sm:text-xs text-slate-200"
             />
             <textarea
               rows={3}
@@ -1189,12 +1199,12 @@ export const PlaybookPage: React.FC = () => {
               placeholder="Execution steps, smokes, trophy timing..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded border border-white/[0.08] bg-[#08090a] p-2 text-slate-200"
+              className="w-full min-h-[88px] sm:min-h-0 rounded border border-white/[0.08] bg-[#08090a] p-2.5 sm:p-2 text-base sm:text-xs text-slate-200"
             />
             <button
               type="submit"
               disabled={savingStrat || !title.trim()}
-              className="w-full min-h-[44px] md:min-h-0 inline-flex items-center justify-center gap-1.5 py-2 rounded bg-prism text-slate-950 font-semibold hover:bg-prism disabled:opacity-50"
+              className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" />
               {savingStrat ? "Saving Strat..." : `Save Strat (${strokes.length} strokes)`}
@@ -1234,9 +1244,9 @@ export const PlaybookPage: React.FC = () => {
                       onClick={() => {
                         void loadStrat(s);
                       }}
-                      className="text-left min-w-0 flex-1 py-1"
+                      className="text-left min-w-0 flex-1 min-h-[44px] sm:min-h-0 flex flex-col justify-center py-1"
                     >
-                      <div className="font-medium text-slate-100 truncate">{s.title}</div>
+                      <div className="font-medium text-sm sm:text-xs text-slate-100 truncate">{s.title}</div>
                       <div className="text-[11px] font-mono tabular-nums text-slate-400">
                         {(s.mode ?? "general").toUpperCase()} {s.side ? `· ${s.side}` : ""} ·{" "}
                         {(s.strokes ?? []).length} strokes
@@ -1257,7 +1267,7 @@ export const PlaybookPage: React.FC = () => {
                         }}
                         aria-label={`Edit strat ${s.title}`}
                         title="Edit strat details"
-                        className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
+                        className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-7 sm:h-7 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -1280,7 +1290,7 @@ export const PlaybookPage: React.FC = () => {
                           }
                         }}
                         aria-label={`Delete strat ${s.title}`}
-                        className="min-w-[44px] min-h-[44px] md:min-w-[28px] md:min-h-[28px] inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
+                        className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-7 sm:h-7 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1305,10 +1315,10 @@ export const PlaybookPage: React.FC = () => {
                 {callouts.map((c) => (
                   <span
                     key={c.id}
-                    className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#171a1f] pl-2.5 pr-1 py-0.5 text-slate-200"
+                    className="inline-flex items-center gap-0.5 sm:gap-1 rounded border border-white/[0.08] bg-[#171a1f] pl-2.5 pr-0.5 sm:pr-1 py-0 sm:py-0.5 text-sm sm:text-xs text-slate-200"
                   >
                     <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: c.color ?? "#d4ff3b" }} />
-                    <span className="px-0.5">{c.name}</span>
+                    <span className="px-1 sm:px-0.5">{c.name}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1318,9 +1328,9 @@ export const PlaybookPage: React.FC = () => {
                       }}
                       aria-label={`Edit callout ${c.name}`}
                       title="Edit callout"
-                      className="min-w-[44px] min-h-[44px] md:min-w-[24px] md:min-h-[24px] inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
+                      className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-6 sm:h-6 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded text-slate-400 hover:text-prism-soft hover:bg-white/[0.06]"
                     >
-                      <Pencil className="w-3 h-3 md:w-2.5 md:h-2.5" />
+                      <Pencil className="w-3.5 h-3.5 sm:w-2.5 sm:h-2.5" />
                     </button>
                     <button
                       type="button"
@@ -1340,9 +1350,9 @@ export const PlaybookPage: React.FC = () => {
                         }
                       }}
                       aria-label={`Delete callout ${c.name}`}
-                      className="min-w-[44px] min-h-[44px] md:min-w-[24px] md:min-h-[24px] inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
+                      className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-6 sm:h-6 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded text-slate-400 hover:text-rose-400 hover:bg-white/[0.06]"
                     >
-                      <X className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                      <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                     </button>
                   </span>
                 ))}
@@ -1419,7 +1429,7 @@ export const PlaybookPage: React.FC = () => {
                   setEditingStrat(null);
                 }}
                 aria-label="Close edit strat dialog"
-                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
+                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1441,7 +1451,7 @@ export const PlaybookPage: React.FC = () => {
                   aria-label="Edit strat title"
                   value={stratEditDraft.title}
                   onChange={(e) => setStratEditDraft((d) => ({ ...d, title: e.target.value }))}
-                  className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                  className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
                 />
               </label>
               <div className="grid grid-cols-2 gap-2.5">
@@ -1456,7 +1466,7 @@ export const PlaybookPage: React.FC = () => {
                         mode: e.target.value as PlaybookMode,
                       }))
                     }
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
                   >
                     <option value="snd">S&amp;D</option>
                     <option value="hardpoint">Hardpoint</option>
@@ -1472,7 +1482,7 @@ export const PlaybookPage: React.FC = () => {
                     value={stratEditDraft.side}
                     onChange={(e) => setStratEditDraft((d) => ({ ...d, side: e.target.value }))}
                     placeholder="ATK / DEF"
-                    className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                    className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
                   />
                 </label>
               </div>
@@ -1483,11 +1493,11 @@ export const PlaybookPage: React.FC = () => {
                   aria-label="Edit strat notes"
                   value={stratEditDraft.notes}
                   onChange={(e) => setStratEditDraft((d) => ({ ...d, notes: e.target.value }))}
-                  className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                  className="w-full min-h-[88px] sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-base sm:text-xs text-[#f4f5f7]"
                 />
               </label>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
               <button
                 type="button"
                 disabled={savingEdit}
@@ -1495,14 +1505,14 @@ export const PlaybookPage: React.FC = () => {
                   setModalError(null);
                   setEditingStrat(null);
                 }}
-                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded border border-white/10 text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !stratEditDraft.title.trim()}
-                className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3.5 rounded bg-[#f4f5f7] text-[#08090a] text-sm sm:text-xs font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
@@ -1560,7 +1570,7 @@ export const PlaybookPage: React.FC = () => {
                   setEditingCallout(null);
                 }}
                 aria-label="Close edit callout dialog"
-                className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
+                className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded-md text-[#6c7382] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1581,7 +1591,7 @@ export const PlaybookPage: React.FC = () => {
                 aria-label="Callout label"
                 value={calloutEditDraft.name}
                 onChange={(e) => setCalloutEditDraft((d) => ({ ...d, name: e.target.value }))}
-                className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-2 text-[#f4f5f7]"
+                className="w-full min-h-[44px] h-11 sm:h-9 sm:min-h-0 rounded border border-white/10 bg-[#08090a] px-2.5 text-base sm:text-xs text-[#f4f5f7]"
               />
             </label>
             <div className="space-y-1">
@@ -1594,7 +1604,7 @@ export const PlaybookPage: React.FC = () => {
                     onClick={() => setCalloutEditDraft((d) => ({ ...d, color: c }))}
                     aria-label={`Set color ${c}`}
                     aria-pressed={calloutEditDraft.color === c}
-                    className="min-w-[44px] min-h-[44px] md:min-w-[32px] md:min-h-[32px] inline-flex items-center justify-center rounded-full"
+                    className="min-w-[44px] min-h-[44px] h-11 w-11 sm:w-8 sm:h-8 sm:min-w-0 sm:min-h-0 inline-flex items-center justify-center rounded-full"
                   >
                     <span
                       className={`w-6 h-6 rounded-full border-2 ${
@@ -1606,7 +1616,7 @@ export const PlaybookPage: React.FC = () => {
                 ))}
               </div>
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2">
               <button
                 type="button"
                 disabled={savingEdit}
@@ -1614,14 +1624,14 @@ export const PlaybookPage: React.FC = () => {
                   setModalError(null);
                   setEditingCallout(null);
                 }}
-                className="min-h-[44px] md:min-h-0 px-3 py-1.5 rounded border border-white/10 text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3 rounded border border-white/10 text-sm sm:text-xs text-[#a0a6b2] hover:text-[#f4f5f7] disabled:opacity-40"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || !calloutEditDraft.name.trim()}
-                className="min-h-[44px] md:min-h-0 px-3.5 py-1.5 rounded bg-[#f4f5f7] text-[#08090a] font-semibold disabled:opacity-50"
+                className="min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-3.5 rounded bg-[#f4f5f7] text-[#08090a] text-sm sm:text-xs font-semibold disabled:opacity-50"
               >
                 {savingEdit ? "Saving..." : "Save"}
               </button>

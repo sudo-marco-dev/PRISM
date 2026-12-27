@@ -237,11 +237,6 @@ export const TeamDirectoryPanel: React.FC<TeamDirectoryPanelProps> = ({
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
-                    {app.teamClanTag && (
-                      <span className="font-mono text-[11px] text-prism font-semibold">
-                        [{app.teamClanTag}]
-                      </span>
-                    )}
                     <span className="font-medium text-bone truncate">{app.teamName}</span>
                     <span
                       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-medium capitalize ${statusPill(
@@ -308,11 +303,11 @@ export const TeamDirectoryPanel: React.FC<TeamDirectoryPanelProps> = ({
         <Search className="w-4 h-4 text-[#9aa3b2] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
-          aria-label="Search teams by name or clan tag"
+          aria-label="Search teams by name"
           value={searchInput}
           onChange={(e) => setSearchInput(e.target.value)}
-          placeholder="Search team or clan tag"
-          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-9 pr-12 text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
+          placeholder="Search team name"
+          className="w-full min-h-[44px] h-11 rounded-md border border-white/12 bg-[#08090a] pl-9 pr-12 text-base sm:text-xs text-slate-100 placeholder:text-[#8891a0] focus:outline-none focus:border-prism/60"
         />
         {searchInput && (
           <button
@@ -368,19 +363,13 @@ export const TeamDirectoryPanel: React.FC<TeamDirectoryPanelProps> = ({
                   className="rounded-lg border border-white/[0.09] bg-[#08090a] px-3.5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <TeamLogoBadge
                         name={team.name}
-                        clanTag={team.clanTag}
                         logoUrl={team.logoUrl}
                         size="sm"
                       />
-                      {team.clanTag && (
-                        <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded border border-prism/30 bg-prism/10 text-prism">
-                          {team.clanTag}
-                        </span>
-                      )}
-                      <span className="text-xs sm:text-sm font-semibold text-bone truncate">
+                      <span className="text-sm font-semibold text-bone truncate">
                         {team.name}
                       </span>
                     </div>
@@ -479,8 +468,7 @@ export const TeamDirectoryPanel: React.FC<TeamDirectoryPanelProps> = ({
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 id="apply-team-modal-title" className="text-base font-semibold text-bone">
-                  Apply to {applyTarget.clanTag ? `[${applyTarget.clanTag}] ` : ""}
-                  {applyTarget.name}
+                  Apply to {applyTarget.name}
                 </h3>
                 <p className="text-xs text-[#9aa3b2] mt-1">
                   Captain:{" "}

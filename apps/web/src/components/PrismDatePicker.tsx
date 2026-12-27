@@ -359,6 +359,7 @@ export const PrismDatePicker: React.FC<PrismDatePickerProps> = ({
         ref={triggerRef}
         id={id}
         type="button"
+        data-prism-field="true"
         disabled={disabled}
         aria-label={ariaLabel}
         aria-required={required || undefined}

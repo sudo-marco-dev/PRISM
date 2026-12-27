@@ -90,7 +90,7 @@ function makeBuilder(table: string) {
     maybeSingle: async () => {
       if (table === "teams") {
         return {
-          data: { id: eqFilters.id ?? TEAM_ID, name: "Nerius Main 5", slug: "nerius-main-5", clan_tag: "NER" },
+          data: { id: eqFilters.id ?? TEAM_ID, name: "Nerius Main 5", slug: "nerius-main-5" },
           error: null,
         };
       }
@@ -159,7 +159,7 @@ function makeBuilder(table: string) {
     then: (resolve: (val: unknown) => void) => {
       if (table === "teams") {
         resolve({
-          data: [{ id: TEAM_ID, name: "Nerius Main 5", slug: "nerius-main-5", clan_tag: "NER", logo_url: "https://cdn.example.com/ner.webp" }],
+          data: [{ id: TEAM_ID, name: "Nerius Main 5", slug: "nerius-main-5", logo_url: "https://cdn.example.com/ner.webp" }],
           error: null,
         });
         return;
@@ -227,8 +227,8 @@ const mockAdmin = {
           teamsCount: 3,
           playersTracked: 128,
           teams: [
-            { name: "Nerius Main 5", clanTag: "NER", logoUrl: "https://cdn.example.com/ner.webp" },
-            { name: "Lumi Squad", clanTag: "LUMI", logoUrl: "javascript:alert(1)" },
+            { name: "Nerius Main 5", logoUrl: "https://cdn.example.com/ner.webp" },
+            { name: "Lumi Squad", logoUrl: "javascript:alert(1)" },
           ],
         },
         error: null,
@@ -286,8 +286,8 @@ describe("public stats and team applications routes", () => {
     expect(json.teamsCount).toBe(3);
     expect(json.playersTracked).toBe(128);
     expect(json.teams).toEqual([
-      { name: "Nerius Main 5", clanTag: "NER", logoUrl: "https://cdn.example.com/ner.webp" },
-      { name: "Lumi Squad", clanTag: "LUMI", logoUrl: null },
+      { name: "Nerius Main 5", logoUrl: "https://cdn.example.com/ner.webp" },
+      { name: "Lumi Squad", logoUrl: null },
     ]);
     expect(JSON.stringify(json)).not.toContain("@");
 
@@ -346,7 +346,6 @@ describe("public stats and team applications routes", () => {
     expect(dirRes.json().teams[0]).toMatchObject({
       teamId: TEAM_ID,
       name: "Nerius Main 5",
-      clanTag: "NER",
       logoUrl: "https://cdn.example.com/ner.webp",
       memberCount: 1,
       captainNames: ["Team Captain"],

@@ -8,7 +8,6 @@ import { TeamLogoBadge } from "./TeamLogoBadge";
 export interface TeamLogoManagerProps {
   teamId: string;
   teamName: string;
-  clanTag?: string | null;
   logoUrl?: string | null;
   compact?: boolean;
   onChanged: (nextLogoUrl: string | null) => void | Promise<void>;
@@ -25,7 +24,6 @@ interface PendingCropState {
 export const TeamLogoManager: React.FC<TeamLogoManagerProps> = ({
   teamId,
   teamName,
-  clanTag,
   logoUrl,
   compact = false,
   onChanged,
@@ -129,7 +127,6 @@ export const TeamLogoManager: React.FC<TeamLogoManagerProps> = ({
       <div className="flex items-center gap-3 flex-wrap">
         <TeamLogoBadge
           name={teamName}
-          clanTag={clanTag}
           logoUrl={logoUrl}
           size={compact ? "md" : "lg"}
         />
