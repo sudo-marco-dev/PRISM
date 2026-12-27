@@ -65,19 +65,21 @@ export const TeamSideSwitcher: React.FC<TeamSideSwitcherProps> = ({
             : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
-        <span className="truncate">Our Team ({usLabel})</span>
+        <span className="sm:hidden">{usLabel}</span>
+        <span className="hidden sm:inline">Our Team ({usLabel})</span>
       </button>
       <button
         type="button"
         aria-pressed={focusSide === "opponent"}
         onClick={() => onChangeSide("opponent")}
-        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 truncate ${
+        className={`inline-flex items-center justify-center text-sm sm:text-xs min-h-[44px] h-11 sm:h-9 sm:min-h-0 px-2 sm:px-3 rounded transition-colors min-w-0 ${
           focusSide === "opponent"
             ? "bg-rose-500/20 border border-rose-500/50 text-rose-200 font-semibold"
             : "border border-transparent text-slate-400 hover:text-slate-200"
         }`}
       >
-        <span className="truncate">Opp ({oppLabel})</span>
+        <span className="sm:hidden">{oppLabel}</span>
+        <span className="hidden sm:inline">Opponent ({oppLabel})</span>
       </button>
       <button
         type="button"

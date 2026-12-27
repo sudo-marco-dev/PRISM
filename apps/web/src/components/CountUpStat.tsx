@@ -3,6 +3,7 @@ import { animate, useReducedMotion } from "motion/react";
 
 interface CountUpStatProps {
   label: string;
+  mobileLabel?: string;
   value: number | null;
   loading: boolean;
   helper?: string;
@@ -18,6 +19,7 @@ interface CountUpStatProps {
  */
 export const CountUpStat: React.FC<CountUpStatProps> = ({
   label,
+  mobileLabel,
   value,
   loading,
   helper,
@@ -66,8 +68,15 @@ export const CountUpStat: React.FC<CountUpStatProps> = ({
 
   return (
     <div className="rounded-lg border border-white/[0.09] bg-surface/90 px-3 py-2.5 sm:px-5 sm:py-4 flex flex-col gap-0.5 sm:gap-1 min-w-0">
-      <div className="font-mono text-[10.5px] sm:text-[11px] leading-tight tracking-[0.01em] text-ink-3 truncate">
-        {label}
+      <div className="font-mono text-[10.5px] sm:text-[11px] leading-tight tracking-[0.01em] text-ink-3 whitespace-nowrap">
+        {mobileLabel ? (
+          <>
+            <span className="sm:hidden">{mobileLabel}</span>
+            <span className="hidden sm:inline">{label}</span>
+          </>
+        ) : (
+          label
+        )}
       </div>
       {loading ? (
         <div

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { PlayerAliasModal } from "../components/PlayerAliasModal";
+import { ScrollPillStrip } from "../components/ScrollPillStrip";
 import { TeamDirectoryPanel } from "../components/TeamDirectoryPanel";
 import { useAuth } from "../context/AuthContext";
 import { fetchKnownPlayers, type KnownPlayerRecord } from "../lib/api";
@@ -729,10 +730,12 @@ export const TeamAdminPage: React.FC = () => {
         )}
       </div>
 
-      <div
+      <ScrollPillStrip
         role="tablist"
         aria-label="Team admin sections"
-        className="prism-scroll-pills sm:flex-wrap rounded-md border border-white/10 bg-[#0c0e11] p-1 sm:p-0.5 gap-1 sm:gap-0.5"
+        fadeColor="#0c0e11"
+        className="rounded-md border border-white/10 bg-[#0c0e11] p-1 sm:p-0.5"
+        listClassName="sm:flex-wrap gap-1 sm:gap-0.5"
       >
         {[
           { id: "roster" as TeamTab, label: "Roster & Invites", Icon: Users, badge: 0 },
@@ -778,7 +781,7 @@ export const TeamAdminPage: React.FC = () => {
             </button>
           );
         })}
-      </div>
+      </ScrollPillStrip>
 
       {errorMsg && (
         <div

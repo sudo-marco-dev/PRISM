@@ -1120,11 +1120,20 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 </button>
               )}
               <div className="min-w-0 flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-bone truncate">
+                <span className="text-xs font-semibold text-bone whitespace-nowrap">
                   {getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName}
                 </span>
-                <span className="text-[11px] font-mono text-ink-3 shrink-0">
-                  {formatModeLabel(replay.meta.mode)}
+                <span className="text-[11px] font-mono text-ink-3 shrink-0 whitespace-nowrap">
+                  <span className="sm:hidden">
+                    {replay.meta.mode === "hardpoint"
+                      ? "HP"
+                      : replay.meta.mode === "snd"
+                        ? "S&D"
+                        : replay.meta.mode === "control"
+                          ? "Ctrl"
+                          : formatModeLabel(replay.meta.mode)}
+                  </span>
+                  <span className="hidden sm:inline">{formatModeLabel(replay.meta.mode)}</span>
                 </span>
               </div>
             </div>

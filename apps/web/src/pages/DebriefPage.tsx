@@ -694,7 +694,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
               >
                 <div className="text-[11px] text-slate-400 print-muted">{tile.label}</div>
                 <div className={`text-xl font-bold tabular-nums mt-0.5 ${tile.accent}`}>{tile.value}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 truncate print-muted">{tile.sub}</div>
+                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug print-muted">{tile.sub}</div>
               </div>
             ))}
           </div>
