@@ -39,7 +39,7 @@ import {
   type CatalogMapEntry,
   type StratRecord,
 } from "../lib/api";
-import { loadMapImageWithFallback } from "../lib/mapAssets";
+import { loadMapImageWithFallback, resolvePreferredMapLayer } from "../lib/mapAssets";
 import { isCoarsePointer } from "../lib/pwa";
 import { PrismSelect } from "../components/PrismSelect";
 import { usePrismDialog } from "../components/PrismDialog";
@@ -277,6 +277,12 @@ export const PlaybookPage: React.FC = () => {
     return maps.find((m) => m.mapId === idNum) ?? staticMaps.find((m) => m.mapId === idNum);
   }, [maps, staticMaps, selectedMapId]);
 
+  const resolvedMapLayer = useMemo(
+    () => resolvePreferredMapLayer(activeMap as CatalogMapEntry | undefined),
+    [activeMap],
+  );
+  const matrix: AffineMatrix = resolvedMapLayer.matrix;
+
   useEffect(() => {
     let cancelled = false;
     let blobUrl: string | null = null;
@@ -287,25 +293,9 @@ export const PlaybookPage: React.FC = () => {
         URL.revokeObjectURL(blobUrl);
       }
     };
-    const cat = activeMap as CatalogMapEntry | undefined;
 
-    if (cat?.calibration?.mode === "local_image" && cat.userImageUrl) {
-      const img = new Image();
-      img.onload = () => {
-        if (cancelled) return;
-        setBgImg(img);
-        setBgDims({ w: img.naturalWidth || 2000, h: img.naturalHeight || 2000 });
-      };
-      img.onerror = () => !cancelled && setBgImg(null);
-      img.src = cat.userImageUrl;
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const preferredPngUrl = activeMap?.tacticalMapUrl ?? activeMap?.ingameMapUrl ?? activeMap?.blueprintUrl;
-    if (preferredPngUrl) {
-      loadMapImageWithFallback(preferredPngUrl, {
+    if (resolvedMapLayer.imageUrl) {
+      loadMapImageWithFallback(resolvedMapLayer.imageUrl, {
         isCancelled: () => cancelled,
         onLoad: (img) => {
           setBgImg(img);
@@ -344,30 +334,7 @@ export const PlaybookPage: React.FC = () => {
       cancelled = true;
       revokeBlob();
     };
-  }, [activeMap, selectedMapId]);
-
-  const matrix = useMemo<AffineMatrix>(() => {
-    const cat = activeMap as CatalogMapEntry | undefined;
-    if (cat?.calibration?.mode === "local_image") return cat.calibration.worldToPixel;
-    if (
-      cat?.calibration &&
-      (cat.calibration.mode === "blueprint" ||
-        cat.calibration.mode === "tactical" ||
-        cat.calibration.mode === "ingame")
-    ) {
-      return cat.calibration.worldToPixel;
-    }
-    if (activeMap?.tacticalMapUrl && activeMap.tacticalMapMatrix) {
-      return activeMap.tacticalMapMatrix;
-    }
-    if (activeMap?.blueprintUrl || activeMap?.ingameMapUrl) {
-      const m = activeMap.blueprintMatrix ?? activeMap.worldToSvgMatrix;
-      return activeMap.blueprintMatrix
-        ? m
-        : [m[0] * 2, m[1] * 2, m[2] * 2, m[3] * 2, m[4] * 2, m[5] * 2];
-    }
-    return activeMap?.worldToSvgMatrix ?? [5, 0, 500, 0, -5, 500];
-  }, [activeMap]);
+  }, [activeMap, selectedMapId, resolvedMapLayer.imageUrl]);
 
   const getTransform = useCallback(
     (cw: number, ch: number) => {

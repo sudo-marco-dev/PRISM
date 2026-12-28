@@ -766,7 +766,21 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         ]
       );
     }
-    if (layerMode === "ingame" || layerMode === "blueprint") {
+    if (layerMode === "ingame") {
+      return (
+        activeVectorMeta.ingameMapMatrix ??
+        activeVectorMeta.tacticalMapMatrix ??
+        activeVectorMeta.blueprintMatrix ?? [
+          activeVectorMeta.worldToSvgMatrix[0] * 2,
+          activeVectorMeta.worldToSvgMatrix[1] * 2,
+          activeVectorMeta.worldToSvgMatrix[2] * 2,
+          activeVectorMeta.worldToSvgMatrix[3] * 2,
+          activeVectorMeta.worldToSvgMatrix[4] * 2,
+          activeVectorMeta.worldToSvgMatrix[5] * 2,
+        ]
+      );
+    }
+    if (layerMode === "blueprint") {
       return (
         activeVectorMeta.blueprintMatrix ?? [
           activeVectorMeta.worldToSvgMatrix[0] * 2,

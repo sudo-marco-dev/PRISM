@@ -43,6 +43,7 @@ import { PlayerProfilePanel } from "../components/PlayerProfilePanel";
 import { ScrollPillStrip } from "../components/ScrollPillStrip";
 import { SortableHeader, toggleSort, type SortState } from "../components/SortableHeader";
 import { STAT_HELP } from "../components/StatTooltip";
+import { loadMapImageWithFallback, resolvePreferredMapLayer } from "../lib/mapAssets";
 import { useAuth } from "../context/AuthContext";
 import {
   InlineErrorBanner,
@@ -850,31 +851,13 @@ export const StatsPage: React.FC = () => {
     return fromStatic ? { ...fromStatic, calibration: null, userImageUrl: null } : null;
   }, [activeCanvasMapId, catalogMaps, staticCatalog]);
 
-  const activeMapMatrix = useMemo<AffineMatrix>(() => {
-    if (activeCatalogMap?.calibration?.mode === "local_image" && activeCatalogMap.calibration.worldToPixel) {
-      return activeCatalogMap.calibration.worldToPixel;
-    }
-    if (
-      activeCatalogMap?.calibration?.worldToPixel &&
-      (activeCatalogMap.calibration.mode === "blueprint" ||
-        activeCatalogMap.calibration.mode === "tactical" ||
-        activeCatalogMap.calibration.mode === "ingame")
-    ) {
-      return activeCatalogMap.calibration.worldToPixel;
-    }
-    if (activeCatalogMap?.tacticalMapUrl && activeCatalogMap.tacticalMapMatrix) {
-      return activeCatalogMap.tacticalMapMatrix;
-    }
-    if (activeCatalogMap?.blueprintUrl || activeCatalogMap?.ingameMapUrl) {
-      const m = activeCatalogMap.blueprintMatrix ?? activeCatalogMap.worldToSvgMatrix;
-      return activeCatalogMap.blueprintMatrix
-        ? m
-        : [m[0] * 2, m[1] * 2, m[2] * 2, m[3] * 2, m[4] * 2, m[5] * 2];
-    }
-    return activeCatalogMap?.worldToSvgMatrix ?? [5, 0, 500, 0, -5, 500];
-  }, [activeCatalogMap]);
+  const resolvedMapLayer = useMemo(
+    () => resolvePreferredMapLayer(activeCatalogMap),
+    [activeCatalogMap],
+  );
+  const activeMapMatrix = resolvedMapLayer.matrix;
 
-  // Load Gamecoach tactical floorplan, in-game minimap, blueprint PNG, local calibrated image, or SVG fallback
+  // Load matched tactical/v1/in-game/blueprint/local image layer or SVG fallback
   useEffect(() => {
     if (!activeCatalogMap) {
       setBgImg(null);
@@ -883,37 +866,18 @@ export const StatsPage: React.FC = () => {
     let cancelled = false;
     let objUrl: string | null = null;
 
-    if (activeCatalogMap.calibration?.mode === "local_image" && activeCatalogMap.userImageUrl) {
-      const img = new Image();
-      img.onload = () => {
-        if (cancelled) return;
-        setBgImg(img);
-        setBgDims({ w: img.naturalWidth || 2000, h: img.naturalHeight || 2000 });
-      };
-      img.src = activeCatalogMap.userImageUrl;
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    const preferredUrl =
-      activeCatalogMap.tacticalMapUrl ??
-      activeCatalogMap.ingameMapUrl ??
-      activeCatalogMap.blueprintUrl;
-    if (preferredUrl) {
-      const img = new Image();
-      img.onload = () => {
-        if (cancelled) return;
-        setBgImg(img);
-        setBgDims({ w: img.naturalWidth || 2000, h: img.naturalHeight || 2000 });
-      };
-      img.onerror = () => {
-        if (!cancelled) {
+    if (resolvedMapLayer.imageUrl) {
+      loadMapImageWithFallback(resolvedMapLayer.imageUrl, {
+        isCancelled: () => cancelled,
+        onLoad: (img) => {
+          setBgImg(img);
+          setBgDims({ w: img.naturalWidth || 2000, h: img.naturalHeight || 2000 });
+        },
+        onError: () => {
           setBgImg(null);
           setBgDims({ w: 2000, h: 2000 });
-        }
-      };
-      img.src = preferredUrl;
+        },
+      });
       return () => {
         cancelled = true;
       };
@@ -950,7 +914,7 @@ export const StatsPage: React.FC = () => {
         URL.revokeObjectURL(objUrl);
       }
     };
-  }, [activeCatalogMap]);
+  }, [activeCatalogMap, resolvedMapLayer.imageUrl]);
 
   // Draw Heatmap Canvas
   useEffect(() => {

@@ -109,20 +109,19 @@ def snap_orthonormal_basis(ref_m: list[float], bounds: dict) -> tuple[list[float
     Note: Allows small tilt only if Crossroads Strike has a slightly rotated floorplan axis, OR snaps cleanly to 90deg.
     """
     a, b, _tx, c, d, _ty = ref_m
-    det = a * d - b * c
-    # Preserve handedness (mirror status relative to standard world)
-    # Unit direction of +X_world and +Z_world in screen space:
+    # Unity top-down (X right, Z up -> px = +x, py = -z) strictly has det < 0.
+    # Always enforce det < 0 so v1 maps can never mirror the playable floorplan.
     ang_x = math.atan2(c, a)
     # Snap +X_world direction to nearest 90 degrees (0, 90, 180, -90)
     snapped_step = round(ang_x / (math.pi / 2.0))
     ang_snapped = snapped_step * (math.pi / 2.0)
     ux_x, ux_y = round(math.cos(ang_snapped)), round(math.sin(ang_snapped))
-    # +Z_world is +/- 90 deg from +X_world; pick sign matching determinant of ref_m
+    # +Z_world is +/- 90 deg from +X_world; pick sign with strictly negative determinant (< 0)
     # det([ux_x, uz_x; ux_y, uz_y]) = ux_x * uz_y - uz_x * ux_y
     cand_z1 = (-ux_y, ux_x)
     cand_z2 = (ux_y, -ux_x)
     det_cand1 = ux_x * cand_z1[1] - cand_z1[0] * ux_y
-    uz_x, uz_y = cand_z1 if (det_cand1 * det > 0) else cand_z2
+    uz_x, uz_y = cand_z1 if (det_cand1 < 0) else cand_z2
 
     # Check bounding extents in screen unit directions; rotate 90deg if vertical > 1.15 * horizontal
     # (Wait: only rotate if map would be needlessly tall skinny in 16:9 viewport? Actually preserve user's familiar
@@ -280,22 +279,12 @@ def harmonize_dark_palette(img: Image.Image) -> Image.Image:
 
 def pick_best_reference_matrix(slug: str, cat_entry: dict, fit_entry: dict | None, cloud_entry: dict | None) -> list[float]:
     cm = cat_entry.get("tacticalMapMatrix")
-    fm = (fit_entry or {}).get("tactical", {}).get("matrix")
-    if not fm:
+    if cm and (cm[0] * cm[4] - cm[1] * cm[3]) < 0:
         return cm
-    if not cm or not cloud_entry or not cloud_entry.get("pts"):
+    fm = (fit_entry or {}).get("tactical", {}).get("matrix")
+    if fm and (fm[0] * fm[4] - fm[1] * fm[3]) < 0:
         return fm
-    png = TACTICAL_DIR / f"{slug}.png"
-    im_info = snm.analyze_image(png, "tactical", 250)
-    pts = [p for p in cloud_entry["pts"] if abs(p[0]) > 0.05 or abs(p[2]) > 0.05]
-    stride = max(1, len(pts) // 2500)
-    xs = [p[0] for p in pts[::stride]]
-    zs = [p[2] for p in pts[::stride]]
-    sc_c, fl_c, in_c, cv_c = snm.eval_fit(im_info, xs, zs, [], [], cm)
-    sc_f, fl_f, in_f, cv_f = snm.eval_fit(im_info, xs, zs, [], [], fm)
-    score_c = fl_c + 0.6 * cv_c + 1.2 * in_c
-    score_f = fl_f + 0.6 * cv_f + 1.2 * in_f
-    return fm if score_f >= score_c else cm
+    return cm or fm
 
 
 def compute_meltdown_bounds_and_v1_matrix() -> tuple[list[float], list[float], dict]:
@@ -309,7 +298,7 @@ def compute_meltdown_bounds_and_v1_matrix() -> tuple[list[float], list[float], d
     bh = max(200.0, y1 - y0)
     cx_px = (x0 + x1) / 2.0
     cy_px = (y0 + y1) / 2.0
-    # Meltdown is roughly ~120m across longest axis
+    # Meltdown is roughly ~122m across longest axis
     world_per_px = 122.0 / max(bw, bh)
     half_x = round((bw / 2.0) * world_per_px + 4.0, 2)
     half_z = round((bh / 2.0) * world_per_px + 4.0, 2)
@@ -402,11 +391,16 @@ def main() -> None:
         cloud_entry = clouds.get(slug)
         obs_entry = obs.get(slug) or obs.get(str(cat_entry["mapId"]))
 
-        if slug == "meltdown" or not cloud_entry:
+        if slug == "meltdown":
             ref_m, v1_m, padded_bounds = compute_meltdown_bounds_and_v1_matrix()
         else:
             ref_m = pick_best_reference_matrix(slug, cat_entry, fitted.get(slug), cloud_entry)
-            union_bounds = expand_bounds_to_include_tactical(slug, ref_m, cloud_entry["bounds"])
+            base_bounds = (
+                (cloud_entry or {}).get("bounds")
+                or (obs_entry or {}).get("bounds")
+                or cat_entry["bounds"]
+            )
+            union_bounds = expand_bounds_to_include_tactical(slug, ref_m, base_bounds)
             v1_m, padded_bounds = snap_orthonormal_basis(ref_m, union_bounds)
 
         # Inverse transform mapping target (SIZE x SIZE) output coords -> source tactical PNG coords:
@@ -429,7 +423,9 @@ def main() -> None:
         final_v1 = draw_grid_and_reinforce_bin(graded, v1_m, padded_bounds, obs_entry)
 
         out_png = V1_DIR / f"{slug}.png"
+        out_webp = V1_DIR / f"{slug}.webp"
         final_v1.save(out_png, format="PNG", compress_level=6)
+        final_v1.save(out_webp, format="WEBP", quality=88, method=6)
 
         scale_px_m = round(math.hypot(v1_m[0], v1_m[3]), 4)
         meta = {
