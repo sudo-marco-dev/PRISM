@@ -40,6 +40,7 @@ import { PlayerAliasModal } from "./PlayerAliasModal";
 import { fetchKnownPlayers, type KnownPlayerRecord } from "../lib/api";
 import { formatClockMs } from "../lib/telemetry";
 import { downloadPlayerStatsXlsx } from "../lib/xlsxExport";
+import { loadMapImageWithFallback, resolvePreferredMapLayer } from "../lib/mapAssets";
 import {
   ActiveFilterChips,
   FloatingFilterButton,
@@ -196,29 +197,11 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
     return fromStatic ? { ...fromStatic, calibration: null, userImageUrl: null } : null;
   }, [profile?.spotMap, catalogMaps, staticCatalog]);
 
-  const spotMatrix = useMemo<AffineMatrix>(() => {
-    if (spotCatalogMap?.calibration?.mode === "local_image" && spotCatalogMap.calibration.worldToPixel) {
-      return spotCatalogMap.calibration.worldToPixel;
-    }
-    if (
-      spotCatalogMap?.calibration?.worldToPixel &&
-      (spotCatalogMap.calibration.mode === "blueprint" ||
-        spotCatalogMap.calibration.mode === "tactical" ||
-        spotCatalogMap.calibration.mode === "ingame")
-    ) {
-      return spotCatalogMap.calibration.worldToPixel;
-    }
-    if (spotCatalogMap?.tacticalMapUrl && spotCatalogMap.tacticalMapMatrix) {
-      return spotCatalogMap.tacticalMapMatrix;
-    }
-    if (spotCatalogMap?.blueprintUrl || spotCatalogMap?.ingameMapUrl) {
-      const m = spotCatalogMap.blueprintMatrix ?? spotCatalogMap.worldToSvgMatrix;
-      return spotCatalogMap.blueprintMatrix
-        ? m
-        : [m[0] * 2, m[1] * 2, m[2] * 2, m[3] * 2, m[4] * 2, m[5] * 2];
-    }
-    return spotCatalogMap?.worldToSvgMatrix ?? [5, 0, 500, 0, -5, 500];
-  }, [spotCatalogMap]);
+  const resolvedSpotLayer = useMemo(
+    () => resolvePreferredMapLayer(spotCatalogMap),
+    [spotCatalogMap],
+  );
+  const spotMatrix: AffineMatrix = resolvedSpotLayer.matrix;
 
   useEffect(() => {
     if (!spotCatalogMap) {
@@ -227,31 +210,39 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
     }
     let cancelled = false;
     let objUrl: string | null = null;
-    const img = new Image();
-    img.onload = () => {
-      if (cancelled) return;
-      setSpotBgImg(img);
-      setSpotBgDims({
-        w: img.naturalWidth || spotCatalogMap.width || 2000,
-        h: img.naturalHeight || spotCatalogMap.height || 2000,
-      });
-    };
-    img.onerror = () => {
-      if (!cancelled) setSpotBgImg(null);
-    };
 
-    if (spotCatalogMap.calibration?.mode === "local_image" && spotCatalogMap.userImageUrl) {
-      img.src = spotCatalogMap.userImageUrl;
-    } else if (
-      spotCatalogMap.tacticalMapUrl ??
-      spotCatalogMap.ingameMapUrl ??
-      spotCatalogMap.blueprintUrl
-    ) {
-      img.src =
-        spotCatalogMap.tacticalMapUrl ??
-        spotCatalogMap.ingameMapUrl ??
-        spotCatalogMap.blueprintUrl!;
-    } else if (spotCatalogMap.svg) {
+    if (resolvedSpotLayer.imageUrl) {
+      loadMapImageWithFallback(resolvedSpotLayer.imageUrl, {
+        isCancelled: () => cancelled,
+        onLoad: (img) => {
+          setSpotBgImg(img);
+          setSpotBgDims({
+            w: img.naturalWidth || spotCatalogMap.width || 2000,
+            h: img.naturalHeight || spotCatalogMap.height || 2000,
+          });
+        },
+        onError: () => {
+          setSpotBgImg(null);
+        },
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (spotCatalogMap.svg) {
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        setSpotBgImg(img);
+        setSpotBgDims({
+          w: img.naturalWidth || spotCatalogMap.width || 1000,
+          h: img.naturalHeight || spotCatalogMap.height || 1000,
+        });
+      };
+      img.onerror = () => {
+        if (!cancelled) setSpotBgImg(null);
+      };
       if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
         objUrl = URL.createObjectURL(
           new Blob([spotCatalogMap.svg], { type: "image/svg+xml;charset=utf-8" }),
@@ -268,7 +259,7 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
         URL.revokeObjectURL(objUrl);
       }
     };
-  }, [spotCatalogMap]);
+  }, [spotCatalogMap, resolvedSpotLayer.imageUrl]);
 
   useEffect(() => {
     const spot = profile?.spotMap;
@@ -284,9 +275,10 @@ export const PlayerProfilePanel: React.FC<PlayerProfilePanelProps> = ({
     const scale = Math.min(cw / mapW, ch / mapH);
     const ox = (cw - mapW * scale) / 2;
     const oy = (ch - mapH * scale) / 2;
-    const spotWarpAnchors = spotCatalogMap?.calibration?.transform?.useLocalWarp
-      ? spotCatalogMap.calibration.transform.smoothWarpAnchors
-      : undefined;
+    const spotWarpAnchors =
+      resolvedSpotLayer.allowSmoothWarp && spotCatalogMap?.calibration?.transform?.useLocalWarp
+        ? spotCatalogMap.calibration.transform.smoothWarpAnchors
+        : undefined;
     const toCanvas = (wx: number, wz: number) => {
       const p =
         spotWarpAnchors && spotWarpAnchors.length > 0

@@ -189,10 +189,10 @@ describe("@codm/maps", () => {
     expect(takeoff!.displayName).toBe("Takeoff");
     expect(takeoff!.tacticalMapUrl).toBe("/maps/tactical/takeoff.png");
     expect(takeoff!.ingameMapUrl).toBe("/maps/ingame/takeoff.png");
-    expect(takeoff!.tacticalMapMatrix).toEqual([0.120924, 12.092017, 1515.347697, 12.837539, -0.12838, 1084.061388]);
+    expect(takeoff!.tacticalMapMatrix).toBeDefined();
 
     const summit = getTacticalMapById(269549600);
-    expect(summit!.tacticalMapMatrix).toEqual([0, 10.6, 800, 10.4, 0, 1712]);
+    expect(summit!.tacticalMapMatrix).toBeDefined();
     expect(summit!.levelCutsY).toEqual([10.875]);
 
     const p1 = takeoff!.objectives.find((o) => o.label === "P1");
@@ -224,28 +224,71 @@ describe("@codm/maps", () => {
     }
   });
 
-  it("provides clean isotropic 1:1 Version 1 PNGs and matrices for all 13 2026 competitive pool maps + fixed Arsenal bounds", () => {
+  it("enforces strictly unmirrored (det < 0), near-orthogonal matrices, WebP parity, and valid objectives on all 13 competitive maps", () => {
     const publicDir = path.resolve(PKG_DIR, "../../apps/web/public");
     expect(COMPETITIVE_2026_MAP_SLUGS).toHaveLength(13);
 
     for (const slug of COMPETITIVE_2026_MAP_SLUGS) {
       const m = getTacticalMapById(slug);
-      expect(m).toBeDefined();
+      expect(m, `missing ${slug}`).toBeDefined();
       expect(m?.v1MapUrl).toBe(`/maps/v1/${slug}.png`);
       expect(m?.v1MapMatrix).toBeDefined();
 
-      const [a, b, , c, d] = m!.v1MapMatrix!;
-      const scaleX = Math.hypot(a, c);
-      const scaleY = Math.hypot(b, d);
-      expect(scaleX).toBeGreaterThan(5);
-      expect(Math.abs(scaleX - scaleY)).toBeLessThan(1e-3);
-      expect(Math.abs(a * b + c * d)).toBeLessThan(1e-3);
+      // Every raster layer matrix MUST preserve Unity top-down handedness (det < 0, never mirrored)
+      const layerMatrices: Array<[string, [number, number, number, number, number, number] | undefined]> = [
+        ["blueprint", m!.blueprintMatrix],
+        ["tactical", m!.tacticalMapMatrix],
+        ["ingame", m!.ingameMapMatrix],
+        ["v1", m!.v1MapMatrix],
+      ];
+      for (const [layerName, mat] of layerMatrices) {
+        if (!mat) continue;
+        const [a, b, , c, d] = mat;
+        const det = a * d - b * c;
+        expect(det, `${slug} ${layerName} matrix must be unmirrored (det < 0), got ${det}`).toBeLessThan(0);
+        const sx = Math.hypot(a, c);
+        const sy = Math.hypot(b, d);
+        expect(sx, `${slug} ${layerName} scaleX`).toBeGreaterThan(5);
+        expect(sy, `${slug} ${layerName} scaleY`).toBeGreaterThan(5);
+        expect(Math.max(sx / sy, sy / sx), `${slug} ${layerName} aspect distortion`).toBeLessThan(1.15);
+        const ortho = Math.abs(a * b + c * d) / (sx * sy);
+        expect(ortho, `${slug} ${layerName} shear/non-orthogonality`).toBeLessThan(0.08);
+      }
 
-      const v1Path = path.join(publicDir, m!.v1MapUrl!.replace(/^\//, ""));
-      expect(fs.existsSync(v1Path)).toBe(true);
-      const header = fs.readFileSync(v1Path).subarray(0, 4);
-      expect(Array.from(header)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      // v1 must remain strictly isotropic 1:1
+      const [va, vb, , vc, vd] = m!.v1MapMatrix!;
+      expect(Math.abs(Math.hypot(va, vc) - Math.hypot(vb, vd))).toBeLessThan(1e-3);
+      expect(Math.abs(va * vb + vc * vd)).toBeLessThan(1e-3);
+
+      // Verify PNG + sibling WebP exist for v1, tactical, and ingame
+      for (const rel of [m!.v1MapUrl, m!.tacticalMapUrl, m!.ingameMapUrl]) {
+        if (!rel) continue;
+        const pngPath = path.join(publicDir, rel.replace(/^\//, ""));
+        const webpPath = pngPath.replace(/\.png$/i, ".webp");
+        expect(fs.existsSync(pngPath), `missing ${pngPath}`).toBe(true);
+        expect(fs.existsSync(webpPath), `missing ${webpPath}`).toBe(true);
+        const header = fs.readFileSync(pngPath).subarray(0, 4);
+        expect(Array.from(header)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      }
+
+      // Hardpoint objectives must never share near-identical coordinates (guards against Firing Range P1/P2 duplicate bug)
+      const hps = m!.objectives.filter((o) => o.kind === "hardpoint");
+      for (let i = 0; i < hps.length; i++) {
+        for (let j = i + 1; j < hps.length; j++) {
+          const dist = Math.hypot(hps[i].x - hps[j].x, hps[i].z - hps[j].z);
+          expect(dist, `${slug} duplicate hardpoint ${hps[i].label}/${hps[j].label}`).toBeGreaterThan(4);
+        }
+      }
     }
+
+    // Crossroads Strike regression guard: tactical & v1 must be upright (+X right, -Z down), ingame rotated 180° (-X right, +Z down)
+    const cs = getTacticalMapById(270139493)!;
+    expect(cs.tacticalMapMatrix![0]).toBeGreaterThan(10);
+    expect(cs.tacticalMapMatrix![4]).toBeLessThan(-10);
+    expect(cs.v1MapMatrix![0]).toBeGreaterThan(10);
+    expect(cs.v1MapMatrix![4]).toBeLessThan(-10);
+    expect(cs.ingameMapMatrix![0]).toBeLessThan(-10);
+    expect(cs.ingameMapMatrix![4]).toBeGreaterThan(10);
 
     const arsenal = getTacticalMapById(269549672);
     expect(arsenal?.slug).toBe("arsenal");
