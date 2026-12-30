@@ -14,8 +14,10 @@ import {
   Crosshair,
   Flame,
   Image as ImageIcon,
+  Loader2,
   Play,
   Printer,
+  Send,
   Shield,
   Star,
   Target,
@@ -43,6 +45,7 @@ import {
   type DebriefSessionResponse,
   type SessionReviewRecord,
 } from "../lib/api";
+import { postTeamDiscordEmbed } from "../lib/cloudApi";
 import { PngChunksModal } from "../components/PngChunksModal";
 import {
   RosterDebriefGrid,
@@ -55,7 +58,7 @@ import {
   triggerDebriefPdfPrint,
   type PdfReportPreset,
 } from "../components/DebriefPrintReport";
-import { formatDebriefDiscordBrief } from "../lib/discordBrief";
+import { buildDebriefDiscordEmbed, formatDebriefDiscordBrief } from "../lib/discordBrief";
 import { formatModeLabel } from "../lib/telemetry";
 import {
   ActiveFilterChips,
@@ -186,7 +189,11 @@ const ReviewRadarChart: React.FC<{
 export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const pushToast = usePrismToast();
   const { confirm } = usePrismDialog();
-  const { profile: authProfile } = useAuth();
+  const { authEnabled, activeTeam, profile: authProfile } = useAuth();
+  const canPostDiscord =
+    authEnabled &&
+    Boolean(activeTeam) &&
+    (Boolean(authProfile?.isPlatformAdmin) || activeTeam?.role === "captain" || activeTeam?.role === "coach");
   const roomType = "custom" as const;
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [focusSide, setFocusSide] = useState<"us" | "opponent">("us");
@@ -208,6 +215,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [postingDiscord, setPostingDiscord] = useState(false);
   const [savedObjKeys, setSavedObjKeys] = useState<Record<string, boolean>>({});
   const [savingObjKeys, setSavingObjKeys] = useState<Record<string, boolean>>({});
   const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
@@ -467,6 +475,26 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     }
   };
 
+  const handlePostToDiscord = async () => {
+    if (!data || !debrief || !activeTeam) return;
+    setPostingDiscord(true);
+    setErrorMsg(null);
+    try {
+      const embed = buildDebriefDiscordEmbed(data, {
+        rosterName: debrief.focusTeamLabel,
+        url: typeof window !== "undefined" ? window.location.href : null,
+      });
+      await postTeamDiscordEmbed(activeTeam.teamId, embed);
+      pushToast("Posted scrim debrief card to team Discord");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to post to Discord";
+      setErrorMsg(msg);
+      pushToast(msg);
+    } finally {
+      setPostingDiscord(false);
+    }
+  };
+
   return (
     <div className={debrief && debrief.mapsCount > 0 ? "has-print-report" : ""}>
       <div className="print-screen-view space-y-5">
@@ -486,6 +514,24 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           </div>
           <div className="flex items-center gap-1.5 text-xs no-print shrink-0">
             {refreshing && !loading && <UpdatingBadge />}
+            {canPostDiscord && (
+              <button
+                type="button"
+                data-testid="post-debrief-discord-btn"
+                disabled={!data || !debrief || debrief.mapsCount === 0 || postingDiscord}
+                onClick={() => void handlePostToDiscord()}
+                className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded border border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40 transition-colors whitespace-nowrap"
+                title="Post rich scrim debrief card straight to your team's Discord channel"
+              >
+                {postingDiscord ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="sm:hidden">{postingDiscord ? "…" : "Discord"}</span>
+                <span className="hidden sm:inline">{postingDiscord ? "Posting…" : "Post to Discord"}</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={!data || !debrief || debrief.mapsCount === 0}

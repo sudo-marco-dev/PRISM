@@ -817,3 +817,56 @@ export async function reviewTeamApplication(
     },
   );
 }
+
+export interface TeamDiscordWebhookStatus {
+  configured: boolean;
+  maskedUrl: string | null;
+  autoPostImports: boolean;
+  updatedAt: string | null;
+}
+
+export async function fetchTeamDiscordWebhook(
+  teamId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<TeamDiscordWebhookStatus> {
+  return cloudJson(
+    `/api/teams/${encodeURIComponent(teamId)}/discord-webhook`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+  );
+}
+
+export async function updateTeamDiscordWebhook(
+  teamId: string,
+  input: { webhookUrl?: string | null; autoPostImports?: boolean },
+): Promise<TeamDiscordWebhookStatus> {
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+}
+
+export async function testTeamDiscordWebhook(teamId: string): Promise<{ ok: boolean }> {
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook/test`, {
+    method: "POST",
+  });
+}
+
+export async function postTeamDiscordEmbed(
+  teamId: string,
+  embed: {
+    title: string;
+    description?: string;
+    url?: string;
+    color?: number;
+    fields?: Array<{ name: string; value: string; inline?: boolean }>;
+    footer?: string;
+  },
+): Promise<{ ok: boolean }> {
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook/post`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ embed }),
+  });
+}
+

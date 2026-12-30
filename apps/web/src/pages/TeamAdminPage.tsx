@@ -46,6 +46,7 @@ import { PrismSelect } from "../components/PrismSelect";
 import { usePrismDialog } from "../components/PrismDialog";
 import { TeamLogoBadge } from "../components/TeamLogoBadge";
 import { TeamLogoManager } from "../components/TeamLogoManager";
+import { DiscordWebhookManager } from "../components/DiscordWebhookManager";
 
 interface RosterMemberRow {
   user_id: string;
@@ -97,6 +98,9 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "team.update": "Team Updated",
   "team.logo_update": "Logo Updated",
   "team.logo_remove": "Logo Removed",
+  "team.discord_webhook_update": "Discord Webhook Updated",
+  "team.discord_webhook_remove": "Discord Webhook Removed",
+  "team.discord_post": "Posted to Discord",
 };
 
 const HIDDEN_AUDIT_META = new Set(["batchId", "targetUserId", "storagePath", "rawPath", "crepPath", "sha256", "code"]);
@@ -715,18 +719,29 @@ export const TeamAdminPage: React.FC = () => {
         </div>
 
         {canManage && (
-          <TeamLogoManager
-            teamId={activeTeam.teamId}
-            teamName={activeTeam.name}
-            logoUrl={activeTeam.logoUrl}
-            onChanged={async (nextLogoUrl) => {
-              await refreshAuth();
-              setStatusMsg(nextLogoUrl ? "Team logo updated." : "Team logo removed.");
-              if (tab === "audit") {
-                void loadAuditLogs(0, false);
-              }
-            }}
-          />
+          <div className="space-y-2.5">
+            <TeamLogoManager
+              teamId={activeTeam.teamId}
+              teamName={activeTeam.name}
+              logoUrl={activeTeam.logoUrl}
+              onChanged={async (nextLogoUrl) => {
+                await refreshAuth();
+                setStatusMsg(nextLogoUrl ? "Team logo updated." : "Team logo removed.");
+                if (tab === "audit") {
+                  void loadAuditLogs(0, false);
+                }
+              }}
+            />
+            <DiscordWebhookManager
+              teamId={activeTeam.teamId}
+              onStatusMessage={(msg) => setStatusMsg(msg)}
+              onAuditChanged={() => {
+                if (tab === "audit") {
+                  void loadAuditLogs(0, false);
+                }
+              }}
+            />
+          </div>
         )}
       </div>
 
