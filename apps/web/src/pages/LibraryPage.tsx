@@ -502,7 +502,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         setIsRefreshing(false);
       }
     }
-  }, [appliedFilters, authEnabled, activeTeam, flaggedView, makeReplaysCacheKey, scopeKey]);
+  }, [appliedFilters, authEnabled, activeTeam?.teamId, flaggedView, makeReplaysCacheKey, scopeKey]);
 
   useEffect(() => {
     void refreshAll();

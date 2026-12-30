@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildClipFilename,
   clampClipRange,
+  computeCoverCropRect,
   MAX_TACTICAL_CLIP_MS,
   MIN_TACTICAL_CLIP_MS,
   pickSupportedClipMimeType,
+  resolveClipDimensions,
 } from "../src/lib/clipExporter";
 
 describe("clipExporter helpers", () => {
@@ -43,5 +45,22 @@ describe("clipExporter helpers", () => {
       ext: "webm",
     });
     expect(name).toBe("prism-firing-range-hardpoint-p2-break-3k-01m14s-01m26s.webm");
+  });
+
+  it("resolves even dimensions and computes aspect-preserving cover crop rectangles", () => {
+    expect(resolveClipDimensions("1:1")).toEqual({ width: 960, height: 960 });
+    expect(resolveClipDimensions("16:9")).toEqual({ width: 1280, height: 720 });
+    expect(resolveClipDimensions("9:16")).toEqual({ width: 720, height: 1280 });
+
+    // Wide 1600x800 canvas cropped to 1:1 square -> keeps center 800x800 without stretching
+    const cropWideToSq = computeCoverCropRect(1600, 800, 960, 960);
+    expect(cropWideToSq).toEqual({ sx: 400, sy: 0, sw: 800, sh: 800 });
+
+    // Tall 800x1600 canvas cropped to 16:9 -> keeps center 800x450 without stretching
+    const cropTallToWide = computeCoverCropRect(800, 1600, 1280, 720);
+    expect(cropTallToWide.sx).toBe(0);
+    expect(cropTallToWide.sw).toBe(800);
+    expect(Math.round(cropTallToWide.sh)).toBe(450);
+    expect(Math.round(cropTallToWide.sy)).toBe(575);
   });
 });

@@ -298,8 +298,13 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
                   ? "Control"
                   : s.mode;
           const originHeader = typeof request.headers.origin === "string" ? request.headers.origin : "";
-          const appUrl = /^https?:\/\//i.test(originHeader)
-            ? `${originHeader.replace(/\/+$/, "")}/replays/${encodeURIComponent(result.matchId)}`
+          const baseOrigin = /^https?:\/\//i.test(originHeader)
+            ? originHeader.replace(/\/+$/, "")
+            : process.env.VERCEL
+              ? "https://prism-codm.vercel.app"
+              : "";
+          const appUrl = baseOrigin
+            ? `${baseOrigin}/replays/${encodeURIComponent(result.matchId)}`
             : undefined;
           await postDiscordWebhookEmbed(hookUrl, {
             title: `New Scrim Replay Imported · ${s.mapName} (${modeLabel})`,

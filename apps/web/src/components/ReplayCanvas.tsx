@@ -80,9 +80,10 @@ import {
   type FilmRoomSession,
   type FilmRoomStrokeItem,
 } from "../lib/filmRoom";
-import { ClipExportModal } from "./ClipExportModal";
+import { ClipExportModal, type ClipExportInitialRange } from "./ClipExportModal";
 import { FilmRoomBar } from "./FilmRoomBar";
 import { TurningPointsStrip } from "./TurningPointsStrip";
+import type { ClipFramingConfig, ClipLabelMode } from "../lib/clipExporter";
 import {
   adjustAffineMatrix,
   buildSmoothMotionTracks,
@@ -199,6 +200,7 @@ export interface ReplayCanvasProps {
   fullscreenRequestNonce?: number;
   initialFilmRoomId?: string | null;
   filmRoomUserName?: string;
+  isActive?: boolean;
   gunfightStatsByPlayer?: Map<
     string,
     {
@@ -378,6 +380,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   fullscreenRequestNonce = 0,
   initialFilmRoomId = null,
   filmRoomUserName = "Coach",
+  isActive = true,
   gunfightStatsByPlayer,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1327,22 +1330,28 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
   // --- Tier 1.2: Tactical Video Clip Exporter ---
   const [clipModalOpen, setClipModalOpen] = useState(false);
-  const [clipInitialRange, setClipInitialRange] = useState<{
-    startMs: number;
-    endMs: number;
-    title?: string;
+  const [clipInitialRange, setClipInitialRange] = useState<ClipExportInitialRange | null>(null);
+  const exportRenderOverrideRef = useRef<{
+    labelMode: ClipLabelMode;
+    focusPlayerId: string | null;
+    focusTeamId: TeamId | null;
   } | null>(null);
+  const preExportCameraRef = useRef<CameraState | null>(null);
 
-  const openClipExporter = useCallback(
-    (range?: { startMs: number; endMs: number; title?: string } | null) => {
-      setReelActive(false);
+  const openClipExporter = useCallback((range?: ClipExportInitialRange | null) => {
+    setReelActive(false);
+    setPlaying(false);
+    setActivePopover("none");
+    setClipInitialRange(range ?? null);
+    setClipModalOpen(true);
+  }, []);
+
+  // Pause playback cleanly when the Replay tab is hidden (kept alive in AppShell)
+  useEffect(() => {
+    if (!isActive) {
       setPlaying(false);
-      setActivePopover("none");
-      setClipInitialRange(range ?? null);
-      setClipModalOpen(true);
-    },
-    [],
-  );
+    }
+  }, [isActive]);
 
   // --- Tier 1.1: Live Synchronized Coach Film Room ---
   const [filmRoomId, setFilmRoomId] = useState<string | null>(() =>
@@ -1351,6 +1360,15 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const [filmRoomRole, setFilmRoomRole] = useState<FilmRoomRole>(() =>
     sanitizeFilmRoomCode(initialFilmRoomId) ? "viewer" : "host",
   );
+  useEffect(() => {
+    if (previewMode) return;
+    const nextCode = sanitizeFilmRoomCode(initialFilmRoomId);
+    if (nextCode && nextCode !== filmRoomId) {
+      setFilmRoomRole("viewer");
+      setFollowHost(true);
+      setFilmRoomId(nextCode);
+    }
+  }, [initialFilmRoomId, previewMode, filmRoomId]);
   const [filmRoomStatus, setFilmRoomStatus] = useState<"connecting" | "connected" | "disconnected">("disconnected");
   const [filmRoomTransport, setFilmRoomTransport] = useState<"supabase" | "broadcast_channel">("broadcast_channel");
   const [filmRoomParticipants, setFilmRoomParticipants] = useState<FilmRoomParticipant[]>([]);
@@ -1417,7 +1435,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
   // Keyboard shortcuts
   useEffect(() => {
-    if (previewMode) return;
+    if (previewMode || !isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -1516,6 +1534,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     previewMode,
+    isActive,
     activePopover,
     alignOpen,
     cleanFeed,
@@ -2504,44 +2523,64 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         ctx.restore();
       }
 
-      // Second pass: Player IGN labels with truncation, viewport clamping & vertical collision dodge
-      if (showNames) {
+      // Second pass: Player IGN labels with zoom-aware & clip-export scaling, truncation, viewport clamping & collision dodge
+      const exportOv = exportRenderOverrideRef.current;
+      const shouldDrawNames = exportOv ? exportOv.labelMode !== "off" : showNames;
+      if (shouldDrawNames) {
+        const curZoom = cameraRef.current.zoom;
+        const isCompactExport = exportOv?.labelMode === "compact";
+        const isZoomedOutNormal = !exportOv && curZoom <= 1.15;
+        const fontPx = isCompactExport ? 8.5 : isZoomedOutNormal ? 9.5 : 10.5;
+        const labelH = isCompactExport ? 11.5 : isZoomedOutNormal ? 12.5 : 14;
+        const maxChars = isCompactExport ? 9 : isZoomedOutNormal ? 10 : logicalW < 520 ? 11 : 14;
+        const padX = isCompactExport ? 6 : 8;
+        const yOffset = isCompactExport ? 20 : 23;
+        const bgStyle = isCompactExport ? "rgba(8, 9, 10, 0.72)" : isZoomedOutNormal ? "rgba(8, 9, 10, 0.78)" : "rgba(8, 9, 10, 0.84)";
+
         const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
-        const labelH = 14;
+        const activeFocusPid = exportOv?.focusPlayerId ?? followedPlayerId;
         const sortedForLabels = entities
-          .filter((e) => e.alive)
+          .filter((e) => {
+            if (!e.alive) return false;
+            if (exportOv?.labelMode === "focus_only") {
+              if (exportOv.focusPlayerId) return e.playerId === exportOv.focusPlayerId;
+              if (exportOv.focusTeamId !== null) return e.player.team === exportOv.focusTeamId;
+            }
+            return true;
+          })
           .sort((a, b) => {
-            const aPri = a.playerId === followedPlayerId || a.playerId === selectedPlayerId ? 1 : 0;
-            const bPri = b.playerId === followedPlayerId || b.playerId === selectedPlayerId ? 1 : 0;
+            const aPri = a.playerId === activeFocusPid || a.playerId === selectedPlayerId ? 1 : 0;
+            const bPri = b.playerId === activeFocusPid || b.playerId === selectedPlayerId ? 1 : 0;
             return bPri - aPri;
           });
         ctx.save();
-        ctx.font = "500 10.5px ui-sans-serif, system-ui, sans-serif";
+        ctx.font = `500 ${fontPx}px ui-sans-serif, system-ui, sans-serif`;
         ctx.textAlign = "center";
         for (const ent of sortedForLabels) {
           const pt = toCanvas(ent.x, ent.z);
-          const displayIgn = truncateIgn(ent.player.ign, logicalW < 520 ? 11 : 14);
-          const labelW = ctx.measureText(displayIgn).width + 8;
+          if (pt.cx < -40 || pt.cx > logicalW + 40 || pt.cy < -40 || pt.cy > logicalH + 40) continue;
+          const displayIgn = truncateIgn(ent.player.ign, maxChars);
+          const labelW = ctx.measureText(displayIgn).width + padX;
           let lx = Math.max(labelW / 2 + 2, Math.min(logicalW - labelW / 2 - 2, pt.cx));
-          let ly = pt.cy - 24;
+          let ly = pt.cy - yOffset;
           const overlaps = (x: number, y: number) =>
             placed.some(
               (b) => x - labelW / 2 < b.x1 + 2 && x + labelW / 2 > b.x0 - 2 && y < b.y1 + 1 && y + labelH > b.y0 - 1,
             );
           for (let attempt = 0; attempt < 4 && overlaps(lx, ly); attempt++) {
             const dir = attempt % 2 === 0 ? -1 : 1;
-            const step = Math.ceil((attempt + 1) / 2) * (labelH + 2);
-            ly = pt.cy - 24 + dir * step;
+            const step = Math.ceil((attempt + 1) / 2) * (labelH + 1.5);
+            ly = pt.cy - yOffset + dir * step;
           }
           ly = Math.max(2, Math.min(logicalH - labelH - 2, ly));
           placed.push({ x0: lx - labelW / 2, y0: ly, x1: lx + labelW / 2, y1: ly + labelH });
 
           const staleAlpha = (1 - 0.65 * ent.stale) * (ent.isEstimated ? 0.8 : 1);
           ctx.globalAlpha = Math.max(0.35, staleAlpha);
-          ctx.fillStyle = "rgba(8, 9, 10, 0.84)";
+          ctx.fillStyle = bgStyle;
           ctx.fillRect(lx - labelW / 2, ly, labelW, labelH);
-          ctx.fillStyle = ent.playerId === followedPlayerId ? "#facc15" : "#f1f5f9";
-          ctx.fillText(displayIgn, lx, ly + 10.5);
+          ctx.fillStyle = ent.playerId === activeFocusPid ? "#facc15" : "#f1f5f9";
+          ctx.fillText(displayIgn, lx, ly + labelH - 3);
         }
         ctx.restore();
       }
@@ -3000,7 +3039,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       window.removeEventListener("resize", syncStageAndBacking);
       document?.removeEventListener("fullscreenchange", onFsChange);
     };
-  }, []);
+  }, [isActive]);
 
   useEffect(() => {
     if (playing) return;
@@ -3111,7 +3150,199 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       reelIndexRef.current = idx;
       timeRef.current = pt.clipStartMs;
       onTimeChange(pt.clipStartMs);
+      if (pt.focusPos && cameraRef.current.zoom > 1.05) {
+        const { w: logicalW, h: logicalH } = stageDimsRef.current;
+        const mapW = Math.max(1, bgDims.w);
+        const mapH = Math.max(1, bgDims.h);
+        const baseScale = Math.min(logicalW / mapW, logicalH / mapH);
+        const cx0 = (logicalW - mapW * baseScale) / 2;
+        const cy0 = (logicalH - mapH * baseScale) / 2;
+        const p = worldToAlignedPixel(pt.focusPos.x, pt.focusPos.z);
+        const targetZoom = cameraRef.current.zoom;
+        const nextCam = clampCamera(
+          {
+            zoom: targetZoom,
+            panX: (logicalW / 2 - cx0) * targetZoom - p.x * baseScale * targetZoom,
+            panY: (logicalH / 2 - cy0) * targetZoom - p.y * baseScale * targetZoom,
+          },
+          logicalW,
+          logicalH,
+        );
+        cameraRef.current = nextCam;
+        setCamera(nextCam);
+      }
       setPlaying(true);
+    },
+    [onTimeChange, bgDims, worldToAlignedPixel],
+  );
+
+  // Compute smooth target camera for Tactical Video Clip Exporter (1 Player, Team Squad Bounding Box, Auto Action, Current, Full Map)
+  const computeExportCameraTarget = useCallback(
+    (frameMs: number, framing: ClipFramingConfig): CameraState | null => {
+      const { w: logicalW, h: logicalH } = stageDimsRef.current;
+      const mapW = Math.max(1, bgDims.w);
+      const mapH = Math.max(1, bgDims.h);
+      const baseScale = Math.min(logicalW / mapW, logicalH / mapH);
+      const cx0 = (logicalW - mapW * baseScale) / 2;
+      const cy0 = (logicalH - mapH * baseScale) / 2;
+
+      if (framing.cameraMode === "full_map") {
+        return { zoom: 1, panX: 0, panY: 0 };
+      }
+      if (framing.cameraMode === "current") {
+        return preExportCameraRef.current ? { ...preExportCameraRef.current } : { ...cameraRef.current };
+      }
+
+      const zoomMult =
+        framing.zoomPreset === "tight" ? 1.24 : framing.zoomPreset === "wide" ? 0.8 : 1.0;
+
+      const buildCamAtWorld = (wx: number, wz: number, targetZoom: number): CameraState => {
+        const clampedZoom = Math.max(1.1, Math.min(3.2, targetZoom));
+        const p = worldToAlignedPixel(wx, wz);
+        return clampCamera(
+          {
+            zoom: clampedZoom,
+            panX: (logicalW / 2 - cx0) * clampedZoom - p.x * baseScale * clampedZoom,
+            panY: (logicalH / 2 - cy0) * clampedZoom - p.y * baseScale * clampedZoom,
+          },
+          logicalW,
+          logicalH,
+        );
+      };
+
+      const entities = evaluateSmoothFrame(smoothCache, frameMs, playerMap);
+
+      if (framing.cameraMode === "player" && framing.focusPlayerId) {
+        const target = entities.find((e) => e.playerId === framing.focusPlayerId);
+        if (target) {
+          return buildCamAtWorld(target.x, target.z, 2.2 * zoomMult);
+        }
+        return null;
+      }
+
+      if (framing.cameraMode === "team") {
+        const targetTeam: TeamId =
+          framing.focusTeamSide === "us" ? effectiveUsTeam : effectiveUsTeam === 0 ? 1 : 0;
+        const aliveSquad = entities.filter((e) => e.alive && e.player.team === targetTeam);
+        if (aliveSquad.length > 0) {
+          let minPx = Infinity;
+          let maxPx = -Infinity;
+          let minPy = Infinity;
+          let maxPy = -Infinity;
+          for (const ent of aliveSquad) {
+            const p = worldToAlignedPixel(ent.x, ent.z);
+            if (p.x < minPx) minPx = p.x;
+            if (p.x > maxPx) maxPx = p.x;
+            if (p.y < minPy) minPy = p.y;
+            if (p.y > maxPy) maxPy = p.y;
+          }
+          const spanPx = Math.max(120, (maxPx - minPx) * 1.45);
+          const spanPy = Math.max(120, (maxPy - minPy) * 1.45);
+          const fitScale = Math.min(logicalW / spanPx, logicalH / spanPy);
+          const desiredZoom = Math.max(1.25, Math.min(2.45, fitScale / Math.max(0.0001, baseScale)));
+          const midPx = (minPx + maxPx) / 2;
+          const midPy = (minPy + maxPy) / 2;
+          return clampCamera(
+            {
+              zoom: desiredZoom,
+              panX: (logicalW / 2 - cx0) * desiredZoom - midPx * baseScale * desiredZoom,
+              panY: (logicalH / 2 - cy0) * desiredZoom - midPy * baseScale * desiredZoom,
+            },
+            logicalW,
+            logicalH,
+          );
+        }
+      }
+
+      // Default: "auto_action" — track active gunfights/kills cluster or active Hardpoint hill
+      const recentKills: Array<{ x: number; z: number }> = [];
+      for (const k of killEventsSorted) {
+        if (k.tMs >= frameMs - 3000 && k.tMs <= frameMs + 2500) {
+          if (typeof k.x === "number" && typeof k.z === "number") {
+            recentKills.push({ x: k.x, z: k.z });
+          } else if (k.actorId) {
+            const ent = entities.find((e) => e.playerId === k.actorId);
+            if (ent) recentKills.push({ x: ent.x, z: ent.z });
+          }
+        }
+      }
+      if (recentKills.length > 0) {
+        const avgX = recentKills.reduce((s, p) => s + p.x, 0) / recentKills.length;
+        const avgZ = recentKills.reduce((s, p) => s + p.z, 0) / recentKills.length;
+        return buildCamAtWorld(avgX, avgZ, 2.0 * zoomMult);
+      }
+      if (replay.meta.mode === "hardpoint" && effectiveHills.length > 0) {
+        const rnd = replay.rounds.find((r) => frameMs >= r.startMs && frameMs <= r.endMs) ?? replay.rounds[0];
+        const hill =
+          rnd?.hillIndex !== undefined ? effectiveHills.find((h) => h.index === rnd.hillIndex) : effectiveHills[0];
+        if (hill) {
+          return buildCamAtWorld(hill.x, hill.z, 1.8 * zoomMult);
+        }
+      }
+      const aliveAll = entities.filter((e) => e.alive);
+      if (aliveAll.length > 0) {
+        const avgX = aliveAll.reduce((s, e) => s + e.x, 0) / aliveAll.length;
+        const avgZ = aliveAll.reduce((s, e) => s + e.z, 0) / aliveAll.length;
+        return buildCamAtWorld(avgX, avgZ, 1.75 * zoomMult);
+      }
+      return { zoom: 1, panX: 0, panY: 0 };
+    },
+    [bgDims, worldToAlignedPixel, smoothCache, playerMap, effectiveUsTeam, killEventsSorted, replay.meta.mode, replay.rounds, effectiveHills],
+  );
+
+  const handleRenderExportFrame = useCallback(
+    (frameMs: number, dtMs: number, framing: ClipFramingConfig) => {
+      const targetTeamId: TeamId | null =
+        framing.cameraMode === "team"
+          ? framing.focusTeamSide === "us"
+            ? effectiveUsTeam
+            : effectiveUsTeam === 0
+              ? 1
+              : 0
+          : null;
+
+      exportRenderOverrideRef.current = {
+        labelMode: framing.labelMode,
+        focusPlayerId: framing.cameraMode === "player" ? framing.focusPlayerId : null,
+        focusTeamId: targetTeamId,
+      };
+
+      if (dtMs === 0) {
+        preExportCameraRef.current = { ...cameraRef.current };
+        const initialCam = computeExportCameraTarget(frameMs, framing);
+        if (initialCam) {
+          cameraRef.current = initialCam;
+        }
+      } else {
+        const targetCam = computeExportCameraTarget(frameMs, framing);
+        if (targetCam) {
+          const cur = cameraRef.current;
+          const alpha = 1 - Math.exp(-dtMs * 0.0085);
+          cameraRef.current = {
+            zoom: cur.zoom + (targetCam.zoom - cur.zoom) * alpha,
+            panX: cur.panX + (targetCam.panX - cur.panX) * alpha,
+            panY: cur.panY + (targetCam.panY - cur.panY) * alpha,
+          };
+        }
+      }
+
+      timeRef.current = frameMs;
+      renderFrameRef.current(frameMs);
+    },
+    [effectiveUsTeam, computeExportCameraTarget],
+  );
+
+  const handleFinishExport = useCallback(
+    (restoreTimeMs: number) => {
+      exportRenderOverrideRef.current = null;
+      if (preExportCameraRef.current) {
+        cameraRef.current = preExportCameraRef.current;
+        setCamera(preExportCameraRef.current);
+        preExportCameraRef.current = null;
+      }
+      timeRef.current = restoreTimeMs;
+      renderFrameRef.current(restoreTimeMs);
+      onTimeChange(restoreTimeMs);
     },
     [onTimeChange],
   );
@@ -3253,11 +3484,16 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
     };
   }, [previewMode, filmRoomId, filmRoomRole, replayId, replay.meta.mapId, filmRoomUserName, startPingAnimationLoop]);
 
-  // Host immediately broadcasts discrete state changes (play/pause, seek, speed, camera, layer, strokes)
+  // Host immediately broadcasts discrete state changes (play/pause, speed, camera, layer, and paused seeks)
   useEffect(() => {
     if (!filmRoomId || filmRoomRole !== "host") return;
     broadcastFilmRoomState();
-  }, [filmRoomId, filmRoomRole, playing, speed, layerMode, camera, timeMs, broadcastFilmRoomState]);
+  }, [filmRoomId, filmRoomRole, playing, speed, layerMode, camera, broadcastFilmRoomState]);
+
+  useEffect(() => {
+    if (!filmRoomId || filmRoomRole !== "host" || playing) return;
+    broadcastFilmRoomState({ timeMs });
+  }, [filmRoomId, filmRoomRole, playing, timeMs, broadcastFilmRoomState]);
 
   useEffect(() => {
     const session = filmRoomSessionRef.current;
@@ -3603,6 +3839,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       const [curP1, curP2] = Array.from(activePointersRef.current.values());
       if (followedPlayerIdRef.current) updateFollowedPlayer(null);
       if (autoFocusRef.current) setAutoFocus(false);
+      if (filmRoomRole === "viewer" && followHostRef.current) setFollowHost(false);
       setCamera(
         computePinchCamera(
           inter.baseCam,
@@ -3692,6 +3929,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       if (cameraRef.current.zoom > 1 && inter.moved) {
         if (followedPlayerIdRef.current) updateFollowedPlayer(null);
         if (autoFocusRef.current) setAutoFocus(false);
+        if (filmRoomRole === "viewer" && followHostRef.current) setFollowHost(false);
         setCamera((prev) =>
           clampCamera(
             {
@@ -5440,6 +5678,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                 startMs: pt.clipStartMs,
                 endMs: pt.clipEndMs,
                 title: pt.title,
+                actorId: pt.actorId,
+                team: pt.team,
               })
             }
           />
@@ -5452,26 +5692,23 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           open={clipModalOpen}
           onClose={() => setClipModalOpen(false)}
           sourceCanvas={canvasRef.current}
-          renderAtTime={(ms) => {
-            timeRef.current = ms;
-            renderFrameRef.current(ms);
-          }}
+          renderExportFrame={handleRenderExportFrame}
+          onFinishExport={handleFinishExport}
           currentTimeMs={timeMs}
           durationMs={durationMs}
           liveStartMs={replay.meta.liveStartMs ?? 0}
           rounds={replay.rounds}
           turningPoints={turningPoints}
+          players={replay.players}
+          usTeam={effectiveUsTeam}
+          selectedPlayerId={selectedPlayerId ?? null}
+          followedPlayerId={followedPlayerId}
           initialRange={clipInitialRange}
           mapName={activeBlueprintMap.displayName ?? replay.meta.mapName}
           modeLabel={modeLabel}
           scoreText={`${effectiveUsTeam === 1 ? liveHud.score1 : liveHud.score0}–${effectiveUsTeam === 1 ? liveHud.score0 : liveHud.score1}`}
           usTeamName={usTeamName}
           oppTeamName={oppTeamName}
-          onRestoreTime={(ms) => {
-            timeRef.current = ms;
-            renderFrameRef.current(ms);
-            onTimeChange(ms);
-          }}
         />
       )}
     </div>
