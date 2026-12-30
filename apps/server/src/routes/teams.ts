@@ -2,6 +2,12 @@ import crypto from "node:crypto";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { recordTeamAuditLog } from "../services/audit-log.js";
+import {
+  discordEmbedPayloadSchema,
+  maskDiscordWebhookUrl,
+  postDiscordWebhookEmbed,
+  validateDiscordWebhookUrl,
+} from "../services/discord-webhook.js";
 import { decodeAndValidateTeamLogo } from "../services/team-logo.js";
 import {
   getAdminSupabaseClient,
@@ -915,4 +921,257 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
 
     return { ok: true, deletedTeamId: teamId, deletedName: existing.name };
   });
+
+  // --- Team Discord Webhook Integrations (captain / coach / platform admin only) ---
+
+  fastify.get<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply.code(403).send({ error: "Captain or coach role required to view Discord integration" });
+      }
+
+      const { data, error } = await admin
+        .from("team_integrations")
+        .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+        .eq("team_id", teamId)
+        .maybeSingle();
+      if (error) {
+        if (error.code === "42P01") {
+          return { configured: false, maskedUrl: null, autoPostImports: false, updatedAt: null };
+        }
+        return reply.code(500).send({ error: "Failed to load Discord webhook settings" });
+      }
+
+      const rawUrl = (data?.discord_webhook_url as string | null) ?? null;
+      return {
+        configured: Boolean(rawUrl),
+        maskedUrl: maskDiscordWebhookUrl(rawUrl),
+        autoPostImports: Boolean(data?.discord_auto_post_imports),
+        updatedAt: (data?.updated_at as string | null) ?? null,
+      };
+    },
+  );
+
+  fastify.put<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+      const body = z
+        .object({
+          webhookUrl: z.string().nullable().optional(),
+          autoPostImports: z.boolean().optional(),
+        })
+        .parse(request.body ?? {});
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply.code(403).send({ error: "Captain or coach role required to configure Discord webhook" });
+      }
+
+      const { data: existing } = await admin
+        .from("team_integrations")
+        .select("discord_webhook_url, discord_auto_post_imports")
+        .eq("team_id", teamId)
+        .maybeSingle();
+
+      let nextUrl: string | null = (existing?.discord_webhook_url as string | null) ?? null;
+      let webhookChanged = false;
+      if (body.webhookUrl !== undefined) {
+        webhookChanged = true;
+        const trimmed = body.webhookUrl?.trim() ?? "";
+        if (!trimmed) {
+          nextUrl = null;
+        } else {
+          const check = validateDiscordWebhookUrl(trimmed);
+          if (!check.ok) {
+            return reply.code(400).send({ error: check.error });
+          }
+          nextUrl = check.url;
+        }
+      }
+
+      const nextAutoPost =
+        body.autoPostImports !== undefined
+          ? body.autoPostImports
+          : Boolean(existing?.discord_auto_post_imports);
+
+      const { data, error } = await admin
+        .from("team_integrations")
+        .upsert(
+          {
+            team_id: teamId,
+            discord_webhook_url: nextUrl,
+            discord_auto_post_imports: nextUrl ? nextAutoPost : false,
+            updated_at: new Date().toISOString(),
+            updated_by: user.userId,
+          },
+          { onConflict: "team_id" },
+        )
+        .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+        .maybeSingle();
+
+      if (error) {
+        return reply.code(500).send({ error: "Failed to save Discord webhook settings" });
+      }
+
+      await recordTeamAuditLog(admin, {
+        teamId,
+        user,
+        actorRole: user.isPlatformAdmin ? "admin" : membership?.role ?? "coach",
+        action: nextUrl ? "team.discord_webhook_update" : "team.discord_webhook_remove",
+        entityType: "team",
+        entityId: teamId,
+        summary: nextUrl
+          ? webhookChanged
+            ? "Updated team Discord webhook integration"
+            : `Updated Discord auto-post setting (${nextAutoPost ? "enabled" : "disabled"})`
+          : "Removed team Discord webhook integration",
+        metadata: {
+          configured: Boolean(nextUrl),
+          autoPostImports: Boolean(data?.discord_auto_post_imports),
+        },
+      });
+
+      const savedUrl = (data?.discord_webhook_url as string | null) ?? null;
+      return {
+        configured: Boolean(savedUrl),
+        maskedUrl: maskDiscordWebhookUrl(savedUrl),
+        autoPostImports: Boolean(data?.discord_auto_post_imports),
+        updatedAt: (data?.updated_at as string | null) ?? null,
+      };
+    },
+  );
+
+  fastify.post<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/test",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply.code(403).send({ error: "Captain or coach role required to test Discord webhook" });
+      }
+
+      const [teamRes, intRes] = await Promise.all([
+        admin.from("teams").select("name").eq("id", teamId).maybeSingle(),
+        admin.from("team_integrations").select("discord_webhook_url").eq("team_id", teamId).maybeSingle(),
+      ]);
+      const webhookUrl = (intRes.data?.discord_webhook_url as string | null) ?? null;
+      if (!webhookUrl) {
+        return reply.code(400).send({ error: "Save a Discord webhook URL before sending a test message." });
+      }
+
+      const teamName = (teamRes.data?.name as string | null) ?? "PRISM Team";
+      const result = await postDiscordWebhookEmbed(webhookUrl, {
+        title: `PRISM Connected · ${teamName}`,
+        description:
+          "Your team Discord webhook is active. Coaches can now post 1-click Scrim Debrief cards and Team Stats directly to this channel.",
+        color: 0xd4ff3b,
+        fields: [
+          { name: "Status", value: "Verified", inline: true },
+          { name: "Triggered By", value: user.email ? user.email.split("@")[0] : "Coach", inline: true },
+        ],
+      });
+      if (!result.ok) {
+        return reply.code(result.status).send({ error: result.error });
+      }
+      return { ok: true };
+    },
+  );
+
+  fastify.post<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/post",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+      const body = z
+        .object({
+          embed: discordEmbedPayloadSchema,
+        })
+        .parse(request.body ?? {});
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply.code(403).send({ error: "Captain or coach role required to post to Discord" });
+      }
+
+      const { data: integration } = await admin
+        .from("team_integrations")
+        .select("discord_webhook_url")
+        .eq("team_id", teamId)
+        .maybeSingle();
+      const webhookUrl = (integration?.discord_webhook_url as string | null) ?? null;
+      if (!webhookUrl) {
+        return reply.code(400).send({
+          error: "No Discord webhook configured for this team. Add one under Team Admin → Discord Webhook.",
+          code: "DISCORD_WEBHOOK_NOT_CONFIGURED",
+        });
+      }
+
+      const result = await postDiscordWebhookEmbed(webhookUrl, body.embed);
+      if (!result.ok) {
+        return reply.code(result.status).send({ error: result.error });
+      }
+
+      await recordTeamAuditLog(admin, {
+        teamId,
+        user,
+        actorRole: user.isPlatformAdmin ? "admin" : membership?.role ?? "coach",
+        action: "team.discord_post",
+        entityType: "team",
+        entityId: teamId,
+        summary: `Posted "${body.embed.title}" to team Discord`,
+        metadata: { title: body.embed.title },
+      });
+
+      return { ok: true };
+    },
+  );
 };

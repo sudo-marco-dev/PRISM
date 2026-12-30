@@ -29,6 +29,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Send,
   Shield,
   Target,
   X,
@@ -74,7 +75,8 @@ import {
   type ScrimRecord,
   type TeamRosterRecord,
 } from "../lib/api";
-import { formatOverviewDiscordBrief } from "../lib/discordBrief";
+import { postTeamDiscordEmbed } from "../lib/cloudApi";
+import { buildOverviewDiscordEmbed, formatOverviewDiscordBrief } from "../lib/discordBrief";
 import {
   getLocalSnapshot,
   getMemoryCache,
@@ -229,6 +231,7 @@ export const StatsPage: React.FC = () => {
     aliasOverride?: boolean;
   } | null>(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [postingDiscord, setPostingDiscord] = useState(false);
   const [renameMapInput, setRenameMapInput] = useState("");
   const [savingMapName, setSavingMapName] = useState(false);
   const [replays, setReplays] = useState<ReplaySummary[]>(
@@ -1393,6 +1396,31 @@ export const StatsPage: React.FC = () => {
     }
   }, [overview, appliedFilters, rosterOnly, visiblePlayers, pushToast]);
 
+  const handlePostOverviewDiscord = useCallback(async () => {
+    if (!overview || !activeTeam) return;
+    setPostingDiscord(true);
+    try {
+      const parts: string[] = ["Custom Scrims"];
+      if (appliedFilters.mode) parts.push(formatModeLabel(appliedFilters.mode as GameMode));
+      if (appliedFilters.opponent) parts.push(`vs ${appliedFilters.opponent}`);
+      const ratingRankedPlayers = [...visiblePlayers].sort(
+        (a, b) => (b.avgRating ?? -Infinity) - (a.avgRating ?? -Infinity) || b.kd - a.kd,
+      );
+      const embed = buildOverviewDiscordEmbed(overview, {
+        filterLabel: parts.join(" · ") || undefined,
+        rosterOnly,
+        topPlayers: ratingRankedPlayers,
+        url: typeof window !== "undefined" ? window.location.href : null,
+      });
+      await postTeamDiscordEmbed(activeTeam.teamId, embed);
+      pushToast("Posted Team Stats card to team Discord.");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Failed to post stats to Discord.");
+    } finally {
+      setPostingDiscord(false);
+    }
+  }, [overview, activeTeam, appliedFilters, rosterOnly, visiblePlayers, pushToast]);
+
   // Draw Opponent Opening 25s Routes on Scouting Canvas (strictly scoped to single explicit selected map)
   useEffect(() => {
     if (subTab !== "scouting" || !activeOpponent) return;
@@ -2012,6 +2040,23 @@ export const StatsPage: React.FC = () => {
                   My Roster
                 </button>
               </div>
+            )}
+            {authEnabled && activeTeam && isStaff && (
+              <button
+                type="button"
+                data-testid="post-stats-discord-btn"
+                onClick={() => void handlePostOverviewDiscord()}
+                disabled={!overview || overview.players.length === 0 || postingDiscord}
+                className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-indigo-400/40 bg-indigo-500/15 text-sm sm:text-xs text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40 whitespace-nowrap transition-colors"
+                title="Post Team Stats card straight to your team Discord channel"
+              >
+                {postingDiscord ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>{postingDiscord ? "Posting…" : "Post to Discord"}</span>
+              </button>
             )}
             <button
               type="button"

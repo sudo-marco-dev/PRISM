@@ -12,4 +12,5 @@ export * from "./scouting.js";
 export * from "./mapControl.js";
 export * from "./playerStats.js";
 export * from "./coaching.js";
+export * from "./turningPoints.js";
 export { shouldIncludeBots } from "./utils.js";

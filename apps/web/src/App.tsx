@@ -144,6 +144,7 @@ interface RouteState {
   replayId: string | null;
   timeMs: number;
   replayTabMode?: "replay" | "analysis";
+  filmRoomId?: string | null;
 }
 
 function safeDecodeSegment(raw: string): string | null {
@@ -152,6 +153,12 @@ function safeDecodeSegment(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+function parseRoomCode(raw: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  return cleaned.length >= 4 && cleaned.length <= 24 ? cleaned : null;
 }
 
 function parseLocation(): RouteState {
@@ -163,6 +170,7 @@ function parseLocation(): RouteState {
   const tRaw = Number(sp.get("t"));
   const timeMs = Number.isFinite(tRaw) && tRaw > 0 ? Math.floor(tRaw) : 0;
   const tabParam = sp.get("mode") === "analysis" ? "analysis" : "replay";
+  const filmRoomId = parseRoomCode(sp.get("room"));
 
   const replayMatch = pathname.match(/^\/replays\/([^/]+)/);
   if (replayMatch) {
@@ -173,6 +181,7 @@ function parseLocation(): RouteState {
         replayId: decoded,
         timeMs,
         replayTabMode: tabParam,
+        filmRoomId,
       };
     }
     return { view: "library", replayId: null, timeMs: 0 };
@@ -761,6 +770,7 @@ const AppShell: React.FC = () => {
               replayId={route.replayId}
               initialTimeMs={route.timeMs}
               initialViewMode={route.replayTabMode}
+              initialFilmRoomId={route.filmRoomId ?? null}
               onViewModeChange={(mode) => {
                 setRoute((prev) =>
                   prev.replayTabMode === mode ? prev : { ...prev, replayTabMode: mode },

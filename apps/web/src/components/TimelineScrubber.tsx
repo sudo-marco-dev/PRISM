@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import type { TurningPointItem } from "@codm/analytics";
 import type { GameMode, ReplayEvent, RoundSegment } from "@codm/replay-parser";
 import {
   ChevronLeft,
@@ -26,6 +27,7 @@ export interface TimelineScrubberProps {
   speed: number;
   rounds: RoundSegment[];
   events: ReplayEvent[];
+  turningPoints?: TurningPointItem[];
   onTimeChange: (nextMs: number) => void;
   onTogglePlay: () => void;
   onSpeedChange: (speed: number) => void;
@@ -47,6 +49,7 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
   speed,
   rounds,
   events,
+  turningPoints,
   onTimeChange,
   onTogglePlay,
   onSpeedChange,
@@ -172,11 +175,33 @@ export const TimelineScrubber: React.FC<TimelineScrubberProps> = ({
       }
     }
 
+    // Track overlay: Gold turning point diamond markers
+    if (turningPoints && turningPoints.length > 0) {
+      for (const tp of turningPoints) {
+        if (tp.tMs < windowStartMs) continue;
+        const tx = Math.round(toX(tp.tMs));
+        const ty = track1H + 2;
+        ctx.save();
+        ctx.fillStyle = "#facc15";
+        ctx.strokeStyle = "#08090a";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - 3.5);
+        ctx.lineTo(tx + 3.5, ty);
+        ctx.lineTo(tx, ty + 3.5);
+        ctx.lineTo(tx - 3.5, ty);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     ctx.restore();
 
     bgCacheRef.current =
       typeof ctx.getImageData === "function" ? ctx.getImageData(0, 0, canvas.width, canvas.height) : null;
-  }, [durationMs, windowStartMs, rounds, events, trackDims]);
+  }, [durationMs, windowStartMs, rounds, events, turningPoints, trackDims]);
 
   // Effect 2: Fast playhead + hover overlay using cached background ImageData
   useEffect(() => {

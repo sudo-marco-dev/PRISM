@@ -112,6 +112,7 @@ export interface ReplayPageProps {
   replayId: string;
   initialTimeMs?: number;
   initialViewMode?: ReplayViewMode;
+  initialFilmRoomId?: string | null;
   onViewModeChange?: (mode: ReplayViewMode) => void;
   onSelectReplay?: (replayId: string) => void;
   onBackToLibrary?: () => void;
@@ -121,6 +122,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   replayId,
   initialTimeMs = 0,
   initialViewMode = "replay",
+  initialFilmRoomId = null,
   onViewModeChange,
   onSelectReplay,
   onBackToLibrary,
@@ -1590,6 +1592,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 allowMapAlign={isDeveloper}
                 showDeveloperInfo={isDeveloper}
                 onOpenMergePov={() => setShowMergeModal((v) => !v)}
+                initialFilmRoomId={initialFilmRoomId}
+                filmRoomUserName={profile?.displayName || activeTeam?.name || "Coach"}
               />
 
               {/* Collapsible GSN Map Control Strip (Desktop lg+) */}

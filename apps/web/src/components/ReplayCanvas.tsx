@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   applyAffine,
   buildHeatmap,
+  detectTurningPoints,
   inverseAffine,
   inverseSmoothWarp,
   projectWithSmoothWarp,
@@ -9,6 +10,7 @@ import {
   type HardpointRotationAnalysis,
   type HeatmapKind,
   type PixelPoint2D,
+  type TurningPointItem,
   type WorldPoint2D,
 } from "@codm/analytics";
 import {
@@ -23,6 +25,7 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Film,
   Flame,
   Heart,
   HelpCircle,
@@ -35,6 +38,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Radio,
   RotateCcw,
   SlidersHorizontal,
   Smartphone,
@@ -64,6 +68,21 @@ import {
   drawUtilityEffect,
   type UtilityImpactBadge,
 } from "../lib/canvasIcons";
+import {
+  buildFilmRoomShareUrl,
+  createFilmRoomSession,
+  generateFilmRoomCode,
+  sanitizeFilmRoomCode,
+  type FilmRoomLaserEvent,
+  type FilmRoomParticipant,
+  type FilmRoomPingEvent,
+  type FilmRoomRole,
+  type FilmRoomSession,
+  type FilmRoomStrokeItem,
+} from "../lib/filmRoom";
+import { ClipExportModal } from "./ClipExportModal";
+import { FilmRoomBar } from "./FilmRoomBar";
+import { TurningPointsStrip } from "./TurningPointsStrip";
 import {
   adjustAffineMatrix,
   buildSmoothMotionTracks,
@@ -178,6 +197,8 @@ export interface ReplayCanvasProps {
   usLogoUrl?: string | null;
   oppLogoUrl?: string | null;
   fullscreenRequestNonce?: number;
+  initialFilmRoomId?: string | null;
+  filmRoomUserName?: string;
   gunfightStatsByPlayer?: Map<
     string,
     {
@@ -355,6 +376,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   usLogoUrl = null,
   oppLogoUrl = null,
   fullscreenRequestNonce = 0,
+  initialFilmRoomId = null,
+  filmRoomUserName = "Coach",
   gunfightStatsByPlayer,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1282,6 +1305,72 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
     setRedoStack([]);
     setLocalStrokes([]);
   }, []);
+
+  // --- Tier 1.4: Automated Turning Points & Highlight Reel ---
+  const turningPoints = useMemo<TurningPointItem[]>(
+    () => (previewMode ? [] : detectTurningPoints(replay, { focusTeam: effectiveUsTeam, maxItems: 12 })),
+    [previewMode, replay, effectiveUsTeam],
+  );
+  const [reelActive, setReelActive] = useState(false);
+  const [reelIndex, setReelIndex] = useState(0);
+  const reelActiveRef = useRef(reelActive);
+  reelActiveRef.current = reelActive;
+  const reelIndexRef = useRef(reelIndex);
+  reelIndexRef.current = reelIndex;
+  const turningPointsRef = useRef(turningPoints);
+  turningPointsRef.current = turningPoints;
+
+  useEffect(() => {
+    setReelActive(false);
+    setReelIndex(0);
+  }, [replayId]);
+
+  // --- Tier 1.2: Tactical Video Clip Exporter ---
+  const [clipModalOpen, setClipModalOpen] = useState(false);
+  const [clipInitialRange, setClipInitialRange] = useState<{
+    startMs: number;
+    endMs: number;
+    title?: string;
+  } | null>(null);
+
+  const openClipExporter = useCallback(
+    (range?: { startMs: number; endMs: number; title?: string } | null) => {
+      setReelActive(false);
+      setPlaying(false);
+      setActivePopover("none");
+      setClipInitialRange(range ?? null);
+      setClipModalOpen(true);
+    },
+    [],
+  );
+
+  // --- Tier 1.1: Live Synchronized Coach Film Room ---
+  const [filmRoomId, setFilmRoomId] = useState<string | null>(() =>
+    previewMode ? null : sanitizeFilmRoomCode(initialFilmRoomId),
+  );
+  const [filmRoomRole, setFilmRoomRole] = useState<FilmRoomRole>(() =>
+    sanitizeFilmRoomCode(initialFilmRoomId) ? "viewer" : "host",
+  );
+  const [filmRoomStatus, setFilmRoomStatus] = useState<"connecting" | "connected" | "disconnected">("disconnected");
+  const [filmRoomTransport, setFilmRoomTransport] = useState<"supabase" | "broadcast_channel">("broadcast_channel");
+  const [filmRoomParticipants, setFilmRoomParticipants] = useState<FilmRoomParticipant[]>([]);
+  const [followHost, setFollowHost] = useState(true);
+  const [laserMode, setLaserMode] = useState(false);
+  const [pingMode, setPingMode] = useState(false);
+  const [filmRoomNotice, setFilmRoomNotice] = useState<string | null>(null);
+
+  const filmRoomSessionRef = useRef<FilmRoomSession | null>(null);
+  const followHostRef = useRef(followHost);
+  followHostRef.current = followHost;
+  const laserModeRef = useRef(laserMode);
+  laserModeRef.current = laserMode;
+  const pingModeRef = useRef(pingMode);
+  pingModeRef.current = pingMode;
+  const remoteLaserRef = useRef<FilmRoomLaserEvent | null>(null);
+  const mapPingsRef = useRef<FilmRoomPingEvent[]>([]);
+  const remoteStrokesRef = useRef<FilmRoomStrokeItem[]>([]);
+  const lastHostSyncBroadcastRef = useRef(0);
+  const lastLaserBroadcastRef = useRef(0);
 
   const roundSavedAnnotations = useMemo(() => {
     if (!activeRound) return annotations;
@@ -2577,6 +2666,86 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         ctx.restore();
       }
 
+      // 13. Film Room Overlays: Remote Host Strokes, Pulsing Map Pings & Live Laser Pointer
+      const remoteStrokes = remoteStrokesRef.current;
+      if (remoteStrokes.length > 0) {
+        for (const rs of remoteStrokes) {
+          drawGeom(rs.geometry, rs.color);
+        }
+      }
+
+      const nowWallMs = Date.now();
+      const activePings = mapPingsRef.current.filter((p) => nowWallMs - p.createdAtMs <= 3500);
+      if (activePings.length !== mapPingsRef.current.length) {
+        mapPingsRef.current = activePings;
+      }
+      for (const ping of activePings) {
+        const age = (nowWallMs - ping.createdAtMs) / 3500;
+        const alpha = Math.max(0, 1 - age);
+        const c = toCanvas(ping.wx, ping.wz);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Expanding radar rings
+        const ringR = 10 + age * 28;
+        ctx.strokeStyle = ping.color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(c.cx, c.cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(c.cx, c.cy, 5, 0, Math.PI * 2);
+        ctx.fillStyle = ping.color;
+        ctx.fill();
+        ctx.strokeStyle = "#08090a";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        const lbl = truncateIgn(ping.senderName, 14);
+        ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
+        const lw = ctx.measureText(lbl).width + 10;
+        ctx.fillStyle = "rgba(8, 9, 10, 0.88)";
+        ctx.fillRect(c.cx - lw / 2, c.cy - 24, lw, 14);
+        ctx.strokeStyle = ping.color;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(c.cx - lw / 2, c.cy - 24, lw, 14);
+        ctx.fillStyle = "#f4f5f7";
+        ctx.textAlign = "center";
+        ctx.fillText(lbl, c.cx, c.cy - 13.5);
+        ctx.restore();
+      }
+
+      const laser = remoteLaserRef.current;
+      if (laser && laser.active) {
+        const c = toCanvas(laser.wx, laser.wz);
+        ctx.save();
+        const grad = ctx.createRadialGradient(c.cx, c.cy, 1, c.cx, c.cy, 16);
+        grad.addColorStop(0, laser.color);
+        grad.addColorStop(0.4, "rgba(212, 255, 59, 0.45)");
+        grad.addColorStop(1, "rgba(212, 255, 59, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(c.cx, c.cy, 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(c.cx, c.cy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (laser.senderName) {
+          const lbl = truncateIgn(laser.senderName, 14);
+          ctx.font = "600 10px ui-sans-serif, system-ui, sans-serif";
+          const lw = ctx.measureText(lbl).width + 8;
+          ctx.fillStyle = "rgba(8, 9, 10, 0.88)";
+          ctx.fillRect(c.cx + 10, c.cy - 8, lw, 14);
+          ctx.fillStyle = laser.color;
+          ctx.textAlign = "left";
+          ctx.fillText(lbl, c.cx + 14, c.cy + 2);
+        }
+        ctx.restore();
+      }
+
       ctx.restore();
     },
     [
@@ -2877,6 +3046,47 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           setCamera({ ...cameraRef.current });
         }
       }
+
+      // Film Room host throttled broadcast during continuous playback (~10Hz)
+      const session = filmRoomSessionRef.current;
+      if (session && session.role === "host" && now - lastHostSyncBroadcastRef.current >= 100) {
+        lastHostSyncBroadcastRef.current = now;
+        session.sendSyncState({
+          timeMs: Math.round(next),
+          playing: true,
+          speed,
+          camera: { ...cameraRef.current },
+          layerMode,
+        });
+      }
+
+      // Highlight Reel auto-stepping between detected Turning Points
+      if (reelActiveRef.current) {
+        const pts = turningPointsRef.current;
+        const curPt = pts[reelIndexRef.current];
+        if (!curPt) {
+          reelActiveRef.current = false;
+          setReelActive(false);
+        } else if (next >= curPt.clipEndMs) {
+          const nextIdx = reelIndexRef.current + 1;
+          if (nextIdx < pts.length) {
+            const nextPt = pts[nextIdx];
+            reelIndexRef.current = nextIdx;
+            setReelIndex(nextIdx);
+            timeRef.current = nextPt.clipStartMs;
+            onTimeChangeRef.current(Math.round(nextPt.clipStartMs));
+            rafId = requestAnimationFrame(step);
+            return;
+          } else {
+            reelActiveRef.current = false;
+            setReelActive(false);
+            setPlaying(false);
+            onTimeChangeRef.current(Math.round(next));
+            return;
+          }
+        }
+      }
+
       if (next >= durationMs) {
         if (loop) {
           timeRef.current = windowStartMs;
@@ -2892,7 +3102,221 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, speed, durationMs, loop, windowStartMs, renderFrame, computeFocusCameraTarget]);
+  }, [playing, speed, durationMs, loop, windowStartMs, layerMode, renderFrame, computeFocusCameraTarget]);
+
+  const handleSelectTurningPoint = useCallback(
+    (pt: TurningPointItem, idx: number) => {
+      audioEngineRef.current?.ensureContext();
+      setReelIndex(idx);
+      reelIndexRef.current = idx;
+      timeRef.current = pt.clipStartMs;
+      onTimeChange(pt.clipStartMs);
+      setPlaying(true);
+    },
+    [onTimeChange],
+  );
+
+  const handleToggleHighlightReel = useCallback(() => {
+    if (turningPoints.length === 0) return;
+    if (reelActive) {
+      setReelActive(false);
+      reelActiveRef.current = false;
+      setPlaying(false);
+      return;
+    }
+    audioEngineRef.current?.ensureContext();
+    const first = turningPoints[0];
+    setReelIndex(0);
+    reelIndexRef.current = 0;
+    setReelActive(true);
+    reelActiveRef.current = true;
+    timeRef.current = first.clipStartMs;
+    onTimeChange(first.clipStartMs);
+    setPlaying(true);
+  }, [turningPoints, reelActive, onTimeChange]);
+
+  const broadcastFilmRoomState = useCallback(
+    (overrides?: { timeMs?: number; playing?: boolean; speed?: number; camera?: CameraState; layerMode?: MapLayerMode }) => {
+      const session = filmRoomSessionRef.current;
+      if (!session || session.role !== "host") return;
+      lastHostSyncBroadcastRef.current = performance.now();
+      session.sendSyncState({
+        timeMs: Math.round(overrides?.timeMs ?? timeRef.current),
+        playing: overrides?.playing ?? playing,
+        speed: overrides?.speed ?? speed,
+        camera: overrides?.camera ?? { ...cameraRef.current },
+        layerMode: overrides?.layerMode ?? layerMode,
+      });
+    },
+    [playing, speed, layerMode],
+  );
+  const broadcastFilmRoomStateRef = useRef(broadcastFilmRoomState);
+  broadcastFilmRoomStateRef.current = broadcastFilmRoomState;
+
+  // Trigger ping fade animation loop even while paused so radar pings always animate smoothly
+  const startPingAnimationLoop = useCallback(() => {
+    let rafId = 0;
+    const tick = () => {
+      const alive = mapPingsRef.current.some((p) => Date.now() - p.createdAtMs <= 3500);
+      renderFrameRef.current(timeRef.current);
+      if (alive) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Connect / disconnect Coach Film Room realtime session
+  useEffect(() => {
+    if (previewMode || !filmRoomId) {
+      filmRoomSessionRef.current?.leave();
+      filmRoomSessionRef.current = null;
+      remoteLaserRef.current = null;
+      remoteStrokesRef.current = [];
+      setFilmRoomStatus("disconnected");
+      setFilmRoomParticipants([]);
+      return;
+    }
+
+    const session = createFilmRoomSession({
+      replayId: String(replayId ?? replay.meta.mapId ?? "replay"),
+      roomId: filmRoomId,
+      role: filmRoomRole,
+      userName: filmRoomUserName,
+      handlers: {
+        onStatusChange: setFilmRoomStatus,
+        onParticipantsChange: setFilmRoomParticipants,
+        onSyncState: (state) => {
+          if (filmRoomRole !== "viewer" || !followHostRef.current) return;
+          const drift = Math.abs(timeRef.current - state.timeMs);
+          if (drift > 350 || !state.playing) {
+            timeRef.current = state.timeMs;
+            onTimeChangeRef.current(state.timeMs);
+          }
+          setPlaying(state.playing);
+          if (VALID_PLAYBACK_SPEEDS.has(state.speed)) {
+            setSpeed(state.speed);
+          }
+          if (state.camera) {
+            const clamped = clampCamera(state.camera, stageDimsRef.current.w, stageDimsRef.current.h);
+            cameraRef.current = clamped;
+            setCamera(clamped);
+          }
+          if (state.layerMode) {
+            setLayerMode(state.layerMode as MapLayerMode);
+          }
+          renderFrameRef.current(timeRef.current);
+        },
+        onLaser: (laser) => {
+          remoteLaserRef.current = laser.active ? laser : null;
+          renderFrameRef.current(timeRef.current);
+        },
+        onPing: (ping) => {
+          mapPingsRef.current = [...mapPingsRef.current.slice(-8), ping];
+          startPingAnimationLoop();
+        },
+        onStrokes: ({ strokes }) => {
+          remoteStrokesRef.current = strokes;
+          renderFrameRef.current(timeRef.current);
+        },
+        onSyncRequested: () => {
+          broadcastFilmRoomStateRef.current();
+          if (localStrokesRef.current.length > 0) {
+            session.sendStrokes(
+              localStrokesRef.current.map((s) => ({
+                id: s.id,
+                color: s.color,
+                geometry: s.geometry,
+              })),
+            );
+          }
+        },
+        onHostEnded: () => {
+          setFilmRoomNotice("Coach ended this Film Room session.");
+          setFilmRoomId(null);
+        },
+      },
+    });
+
+    filmRoomSessionRef.current = session;
+    setFilmRoomTransport(session.transport);
+    setFilmRoomNotice(null);
+
+    return () => {
+      session.leave();
+      if (filmRoomSessionRef.current === session) {
+        filmRoomSessionRef.current = null;
+      }
+      remoteLaserRef.current = null;
+      remoteStrokesRef.current = [];
+    };
+  }, [previewMode, filmRoomId, filmRoomRole, replayId, replay.meta.mapId, filmRoomUserName, startPingAnimationLoop]);
+
+  // Host immediately broadcasts discrete state changes (play/pause, seek, speed, camera, layer, strokes)
+  useEffect(() => {
+    if (!filmRoomId || filmRoomRole !== "host") return;
+    broadcastFilmRoomState();
+  }, [filmRoomId, filmRoomRole, playing, speed, layerMode, camera, timeMs, broadcastFilmRoomState]);
+
+  useEffect(() => {
+    const session = filmRoomSessionRef.current;
+    if (!session || session.role !== "host") return;
+    session.sendStrokes(
+      localStrokes.map((s) => ({
+        id: s.id,
+        color: s.color,
+        geometry: s.geometry,
+      })),
+    );
+  }, [localStrokes, filmRoomId, filmRoomRole]);
+
+  const handleStartFilmRoom = useCallback(() => {
+    if (filmRoomId) return;
+    const code = generateFilmRoomCode();
+    setFilmRoomNotice(null);
+    setFilmRoomRole("host");
+    setFilmRoomId(code);
+    setFollowHost(true);
+    setActivePopover("none");
+    if (typeof window !== "undefined" && replayId) {
+      const url = buildFilmRoomShareUrl(replayId, code, timeRef.current);
+      window.history.replaceState({}, "", url);
+      navigator.clipboard?.writeText(url).catch(() => {});
+    }
+  }, [filmRoomId, replayId]);
+
+  const handleCopyFilmRoomInvite = useCallback(() => {
+    if (!filmRoomId || typeof window === "undefined") return;
+    const url = replayId
+      ? buildFilmRoomShareUrl(replayId, filmRoomId, timeRef.current)
+      : (() => {
+          const u = new URL(window.location.href);
+          u.searchParams.set("room", filmRoomId);
+          return u.toString();
+        })();
+    navigator.clipboard?.writeText(url).catch(() => {});
+  }, [filmRoomId, replayId]);
+
+  const handleLeaveFilmRoom = useCallback(() => {
+    const session = filmRoomSessionRef.current;
+    if (session) {
+      if (filmRoomRole === "host") session.endRoom();
+      else session.leave();
+    }
+    setFilmRoomId(null);
+    setLaserMode(false);
+    setPingMode(false);
+    remoteLaserRef.current = null;
+    remoteStrokesRef.current = [];
+    if (typeof window !== "undefined") {
+      const u = new URL(window.location.href);
+      if (u.searchParams.has("room")) {
+        u.searchParams.delete("room");
+        window.history.replaceState({}, "", u.toString());
+      }
+    }
+  }, [filmRoomRole]);
 
   const clientToLogical = (clientX: number, clientY: number): { x: number; y: number } => {
     const c = canvasRef.current!;
@@ -3081,6 +3505,18 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       return;
     }
 
+    if (pingModeRef.current && filmRoomSessionRef.current && drawTool === "select" && !alignOpen) {
+      const world = logicalToWorld(pt.x, pt.y);
+      const ping = filmRoomSessionRef.current.sendPing({
+        wx: Math.round(world.x * 100) / 100,
+        wz: Math.round(world.z * 100) / 100,
+        color: filmRoomRole === "host" ? "#d4ff3b" : "#38bdf8",
+      });
+      mapPingsRef.current = [...mapPingsRef.current.slice(-8), ping];
+      startPingAnimationLoop();
+      return;
+    }
+
     if (alignOpen && editZonesMode && drawTool === "select") {
       const { scale, offsetX, offsetY } = getViewportTransform(
         stageDimsRef.current.w,
@@ -3136,6 +3572,30 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
     if (activePointersRef.current.has(e.pointerId)) {
       activePointersRef.current.set(e.pointerId, pt);
     }
+
+    // Film Room Host live laser pointer (world-space coordinates so it aligns across all screen sizes)
+    if (laserModeRef.current && filmRoomSessionRef.current?.role === "host") {
+      const now = performance.now();
+      const world = logicalToWorld(pt.x, pt.y);
+      remoteLaserRef.current = {
+        wx: world.x,
+        wz: world.z,
+        active: true,
+        senderId: filmRoomSessionRef.current.participantId,
+        senderName: filmRoomUserName,
+        color: "#d4ff3b",
+      };
+      if (now - lastLaserBroadcastRef.current >= 45) {
+        lastLaserBroadcastRef.current = now;
+        filmRoomSessionRef.current.sendLaser({
+          wx: Math.round(world.x * 100) / 100,
+          wz: Math.round(world.z * 100) / 100,
+          active: true,
+        });
+      }
+      renderFrameRef.current(timeRef.current);
+    }
+
     const inter = interactionRef.current;
     if (inter.kind === "none") return;
 
@@ -3671,6 +4131,71 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
               : "relative rounded-lg border border-white/10"
       }`}
     >
+      {/* Live Synchronized Coach Film Room Bar */}
+      {!previewMode && !cleanFeed && filmRoomId && (
+        <FilmRoomBar
+          roomId={filmRoomId}
+          role={filmRoomRole}
+          status={filmRoomStatus}
+          transport={filmRoomTransport}
+          participants={filmRoomParticipants}
+          followHost={followHost}
+          laserMode={laserMode}
+          pingMode={pingMode}
+          onCopyInvite={handleCopyFilmRoomInvite}
+          onToggleFollowHost={() => {
+            setFollowHost((prev) => {
+              const next = !prev;
+              if (next) filmRoomSessionRef.current?.requestSync();
+              return next;
+            });
+          }}
+          onResyncNow={() => {
+            setFollowHost(true);
+            filmRoomSessionRef.current?.requestSync();
+          }}
+          onToggleLaser={() => {
+            setLaserMode((prev) => {
+              const next = !prev;
+              if (!next) {
+                remoteLaserRef.current = null;
+                filmRoomSessionRef.current?.sendLaser({ wx: 0, wz: 0, active: false });
+                renderFrameRef.current(timeRef.current);
+              } else {
+                setPingMode(false);
+                setDrawTool("select");
+              }
+              return next;
+            });
+          }}
+          onTogglePing={() => {
+            setPingMode((prev) => {
+              const next = !prev;
+              if (next) {
+                setLaserMode(false);
+                setDrawTool("select");
+              }
+              return next;
+            });
+          }}
+          onLeave={handleLeaveFilmRoom}
+        />
+      )}
+
+      {!previewMode && !cleanFeed && !filmRoomId && filmRoomNotice && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200">
+          <span>{filmRoomNotice}</span>
+          <button
+            type="button"
+            onClick={() => setFilmRoomNotice(null)}
+            aria-label="Dismiss Film Room notice"
+            className="text-amber-300 hover:text-white"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* CODM-Style Horizontal Spectator Top Bar (hidden in Clean Feed OBS capture mode) */}
       {isFullscreen && !cleanFeed && broadcastSnapshots && orderedBroadcastPlayers && (
         <SpectatorHudBar
@@ -3720,6 +4245,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             renderFrameRef.current(timeRef.current);
           }}
           onPointerLeave={(e) => {
+            if (laserModeRef.current && filmRoomSessionRef.current?.role === "host") {
+              remoteLaserRef.current = null;
+              filmRoomSessionRef.current.sendLaser({ wx: 0, wz: 0, active: false });
+              renderFrameRef.current(timeRef.current);
+            }
             if (
               !e.currentTarget.hasPointerCapture?.(e.pointerId) &&
               interactionRef.current.kind !== "none" &&
@@ -4205,6 +4735,39 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             >
               <Pencil className="w-3.5 h-3.5 shrink-0" />
               Draw
+            </button>
+
+            <button
+              type="button"
+              data-testid="open-clip-exporter-btn"
+              onClick={() => openClipExporter(null)}
+              title="Record and download a tactical video clip (.mp4 / .webm)"
+              className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
+                clipModalOpen
+                  ? "border-prism/60 bg-prism/15 text-prism-soft"
+                  : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
+              }`}
+            >
+              <Film className="w-3.5 h-3.5 text-prism shrink-0" />
+              Clip
+            </button>
+
+            <button
+              type="button"
+              data-testid="start-film-room-btn"
+              onClick={() => {
+                if (filmRoomId) handleCopyFilmRoomInvite();
+                else handleStartFilmRoom();
+              }}
+              title={filmRoomId ? "Copy active Film Room invite link" : "Start a live synchronized Coach Film Room"}
+              className={`w-full min-h-[44px] lg:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border backdrop-blur-md transition-colors text-[11px] font-medium ${
+                filmRoomId
+                  ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-200"
+                  : "border-white/10 bg-[#101214]/92 text-slate-200 hover:border-white/25"
+              }`}
+            >
+              <Radio className={`w-3.5 h-3.5 shrink-0 ${filmRoomId ? "text-emerald-400 animate-pulse" : "text-prism"}`} />
+              {filmRoomId ? "Live" : "Room"}
             </button>
 
             {onOpenMergePov && (
@@ -4830,32 +5393,85 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
       {/* Multi-Track Hill / Round / Kill Scrubber & Transport (hidden in Fullscreen and Preview; floating pill takes over) */}
       {!isFullscreen && !previewMode && (
-        <TimelineScrubber
-          durationMs={durationMs}
-          timeMs={timeMs}
-          liveStartMs={replay.meta.liveStartMs ?? 0}
-          showPreMatch={showPreMatch}
-          onTogglePreMatch={() => setShowPreMatch((v) => !v)}
-          playing={playing}
-          speed={speed}
-          rounds={replay.rounds}
-          events={replay.events}
-          onTimeChange={(ms) => {
+        <>
+          <TimelineScrubber
+            durationMs={durationMs}
+            timeMs={timeMs}
+            liveStartMs={replay.meta.liveStartMs ?? 0}
+            mode={replay.meta.mode}
+            showPreMatch={showPreMatch}
+            onTogglePreMatch={() => setShowPreMatch((v) => !v)}
+            playing={playing}
+            speed={speed}
+            rounds={replay.rounds}
+            events={replay.events}
+            turningPoints={turningPoints}
+            onTimeChange={(ms) => {
+              setReelActive(false);
+              reelActiveRef.current = false;
+              timeRef.current = ms;
+              onTimeChange(ms);
+            }}
+            onTogglePlay={() => {
+              setPlaying((p) => {
+                if (!p) audioEngineRef.current?.ensureContext();
+                return !p;
+              });
+            }}
+            onSpeedChange={handleSpeedChange}
+            onJumpRoundDelta={jumpToRoundIndex}
+            onJumpKillDelta={jumpToKillDelta}
+            onShareTimestamp={handleShareClick}
+            copiedLink={copiedLink}
+            mobileOverflowSlot={mobileOverflowSlot}
+          />
+          <TurningPointsStrip
+            items={turningPoints}
+            timeMs={timeMs}
+            liveStartMs={replay.meta.liveStartMs ?? 0}
+            showPreMatch={showPreMatch}
+            usTeam={effectiveUsTeam}
+            reelActive={reelActive}
+            reelIndex={reelIndex}
+            onToggleReel={handleToggleHighlightReel}
+            onSelectPoint={handleSelectTurningPoint}
+            onExportPoint={(pt) =>
+              openClipExporter({
+                startMs: pt.clipStartMs,
+                endMs: pt.clipEndMs,
+                title: pt.title,
+              })
+            }
+          />
+        </>
+      )}
+
+      {/* One-Click Tactical Video Clip Exporter Modal */}
+      {!previewMode && (
+        <ClipExportModal
+          open={clipModalOpen}
+          onClose={() => setClipModalOpen(false)}
+          sourceCanvas={canvasRef.current}
+          renderAtTime={(ms) => {
             timeRef.current = ms;
+            renderFrameRef.current(ms);
+          }}
+          currentTimeMs={timeMs}
+          durationMs={durationMs}
+          liveStartMs={replay.meta.liveStartMs ?? 0}
+          rounds={replay.rounds}
+          turningPoints={turningPoints}
+          initialRange={clipInitialRange}
+          mapName={activeBlueprintMap.displayName ?? replay.meta.mapName}
+          modeLabel={modeLabel}
+          scoreText={`${effectiveUsTeam === 1 ? liveHud.score1 : liveHud.score0}–${effectiveUsTeam === 1 ? liveHud.score0 : liveHud.score1}`}
+          usTeamName={usTeamName}
+          oppTeamName={oppTeamName}
+          onRestoreTime={(ms) => {
+            timeRef.current = ms;
+            renderFrameRef.current(ms);
             onTimeChange(ms);
           }}
-          onTogglePlay={() => {
-            setPlaying((p) => {
-              if (!p) audioEngineRef.current?.ensureContext();
-              return !p;
-            });
-          }}
-          onSpeedChange={handleSpeedChange}
-          onJumpRoundDelta={jumpToRoundIndex}
-          onJumpKillDelta={jumpToKillDelta}
-          onShareTimestamp={handleShareClick}
-          copiedLink={copiedLink}
-          mobileOverflowSlot={mobileOverflowSlot}
         />
       )}
     </div>

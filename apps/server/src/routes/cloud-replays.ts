@@ -12,6 +12,7 @@ import {
   REPLAYS_CREP_BUCKET,
 } from "../services/cloud-ingest.js";
 import { sanitizeFilename } from "../services/replay-ingest.js";
+import { postDiscordWebhookEmbed } from "../services/discord-webhook.js";
 import {
   getAdminSupabaseClient,
   isCloudSupabaseEnabled,
@@ -275,6 +276,48 @@ export const cloudReplaysRoutes: FastifyPluginAsync = async (fastify) => {
       batchId: body.batchId ?? null,
       rawUploadPath: body.storagePath,
     });
+
+    if (!result.duplicate && !result.merged && result.matchId) {
+      void (async () => {
+        try {
+          const { data: integration } = await admin
+            .from("team_integrations")
+            .select("discord_webhook_url, discord_auto_post_imports")
+            .eq("team_id", ctx.teamId)
+            .maybeSingle();
+          const hookUrl = (integration?.discord_webhook_url as string | null) ?? null;
+          if (!hookUrl || !integration?.discord_auto_post_imports) return;
+          const s = result.summary;
+          const scoreStr = s.finalScore ? `${s.finalScore[0]}–${s.finalScore[1]}` : "Recorded";
+          const modeLabel =
+            s.mode === "hardpoint"
+              ? "Hardpoint"
+              : s.mode === "snd"
+                ? "S&D"
+                : s.mode === "control"
+                  ? "Control"
+                  : s.mode;
+          const originHeader = typeof request.headers.origin === "string" ? request.headers.origin : "";
+          const appUrl = /^https?:\/\//i.test(originHeader)
+            ? `${originHeader.replace(/\/+$/, "")}/replays/${encodeURIComponent(result.matchId)}`
+            : undefined;
+          await postDiscordWebhookEmbed(hookUrl, {
+            title: `New Scrim Replay Imported · ${s.mapName} (${modeLabel})`,
+            description: `Score: **${scoreStr}** · Open in PRISM to review turning points, heatmaps, and debrief.`,
+            ...(appUrl ? { url: appUrl } : {}),
+            color: 0xd4ff3b,
+            fields: [
+              { name: "Map", value: s.mapName, inline: true },
+              { name: "Mode", value: modeLabel, inline: true },
+              { name: "Score", value: scoreStr, inline: true },
+            ],
+            footer: "PRISM · Auto-Import Feed",
+          });
+        } catch {
+          // Best-effort webhook delivery must never impact replay ingest
+        }
+      })();
+    }
 
     return reply.code(result.duplicate ? 200 : 201).send(result);
   });
