@@ -70,6 +70,11 @@ export const DiscordWebhookManager: React.FC<DiscordWebhookManagerProps> = ({
         autoPostImports: autoPost,
       };
       if (trimmed) {
+        if (!/^https:\/\/(discord\.com|discordapp\.com|ptb\.discord\.com|canary\.discord\.com)\/api(\/v\d+)?\/webhooks\/\d+\/[A-Za-z0-9_-]+/i.test(trimmed)) {
+          setErrorMsg("Enter an official Discord webhook URL (https://discord.com/api/webhooks/...).");
+          setSaving(false);
+          return;
+        }
         payload.webhookUrl = trimmed;
       } else if (!status.configured) {
         setErrorMsg("Paste your Discord webhook URL first.");

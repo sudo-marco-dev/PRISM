@@ -228,18 +228,22 @@ export function createFilmRoomSession(opts: CreateFilmRoomOptions): FilmRoomSess
     const syncPresenceList = () => {
       if (!sbChannel) return;
       const state = sbChannel.presenceState<FilmRoomParticipant>();
-      const list: FilmRoomParticipant[] = [];
+      const byId = new Map<string, FilmRoomParticipant>();
       for (const entries of Object.values(state)) {
         for (const item of entries) {
           if (item && item.id) {
-            list.push({ id: item.id, name: item.name || "Member", role: item.role === "host" ? "host" : "viewer" });
+            byId.set(item.id, {
+              id: item.id,
+              name: item.name || "Member",
+              role: item.role === "host" ? "host" : "viewer",
+            });
           }
         }
       }
-      if (!list.some((p) => p.id === participantId)) {
-        list.unshift(selfParticipant);
+      if (!byId.has(participantId)) {
+        byId.set(participantId, selfParticipant);
       }
-      opts.handlers.onParticipantsChange?.(list);
+      opts.handlers.onParticipantsChange?.([...byId.values()]);
     };
 
     sbChannel

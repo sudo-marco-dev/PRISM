@@ -279,7 +279,7 @@ export const TeamAdminPage: React.FC = () => {
     } finally {
       if (reqId === appsSeqRef.current) setAppsLoading(false);
     }
-  }, [authEnabled, activeTeam, canManage, appStatusFilter]);
+  }, [authEnabled, activeTeam?.teamId, canManage, appStatusFilter]);
 
   const loadData = useCallback(async () => {
     if (!authEnabled || !activeTeam || !supabase) return;
@@ -357,7 +357,7 @@ export const TeamAdminPage: React.FC = () => {
     } finally {
       if (reqId === dataSeqRef.current) setLoading(false);
     }
-  }, [authEnabled, activeTeam, canManage]);
+  }, [authEnabled, activeTeam?.teamId, canManage]);
 
   const loadAuditLogs = useCallback(
     async (offset = 0, append = false) => {
@@ -392,7 +392,7 @@ export const TeamAdminPage: React.FC = () => {
         }
       }
     },
-    [authEnabled, activeTeam, canManage, auditEntityFilter, debouncedAuditSearch],
+    [authEnabled, activeTeam?.teamId, canManage, auditEntityFilter, debouncedAuditSearch],
   );
 
   useEffect(() => {

@@ -131,26 +131,77 @@ export function getPrismAuthHeaders(): Record<string, string> {
 }
 
 let inFlightRefresh: Promise<string | null> | null = null;
+let onPermanentSessionExpired: ((reason: string) => void) | null = null;
+
+function isPermanentRefreshError(error: { status?: number; message?: string; code?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.status === 400) return true;
+  const code = (error.code ?? "").toLowerCase();
+  const msg = (error.message ?? "").toLowerCase();
+  return (
+    code.includes("refresh_token") ||
+    code.includes("invalid_grant") ||
+    msg.includes("refresh token") ||
+    msg.includes("invalid_grant") ||
+    msg.includes("already used") ||
+    msg.includes("session not found")
+  );
+}
+
+function isTokenFresh(session: Session | null | undefined): boolean {
+  if (!session?.access_token) return false;
+  if (typeof session.expires_at !== "number") return true;
+  return session.expires_at * 1000 > Date.now() + 10_000;
+}
 
 /**
  * Refreshes the Supabase access token when an idle tab receives HTTP 401.
- * Coalesces concurrent 401 retries into a single session lookup/refresh call.
+ * Coalesces concurrent 401 retries, avoids racing with Supabase's own visibilitychange
+ * auto-refresh or another tab's rotation, and cleanly signs out locally if the refresh
+ * token was permanently revoked/expired (HTTP 400) instead of trapping the user in 401 loops.
  */
 export async function refreshPrismAuthToken(): Promise<string | null> {
   if (!supabase) return null;
   if (!inFlightRefresh) {
+    const failedToken = currentAuthToken;
     inFlightRefresh = (async () => {
       try {
+        // 1. Check if Supabase auto-refresh or another tab already stored a fresh access token.
         const { data: sessData } = await supabase.auth.getSession();
-        const curToken = sessData.session?.access_token ?? null;
-        if (curToken && curToken !== currentAuthToken) {
-          currentAuthToken = curToken;
-          return curToken;
+        const curSession = sessData.session;
+        if (curSession?.access_token && curSession.access_token !== failedToken && isTokenFresh(curSession)) {
+          currentAuthToken = curSession.access_token;
+          return curSession.access_token;
         }
+
+        // 2. Give an in-flight visibilitychange autoRefreshToken a brief moment before manually refreshing.
+        await new Promise((r) => setTimeout(r, 150));
+        const { data: recheckData } = await supabase.auth.getSession();
+        const recheckSession = recheckData.session;
+        if (
+          recheckSession?.access_token &&
+          recheckSession.access_token !== failedToken &&
+          isTokenFresh(recheckSession)
+        ) {
+          currentAuthToken = recheckSession.access_token;
+          return recheckSession.access_token;
+        }
+
+        // 3. No fresh token in storage — perform a single coalesced refreshSession().
         const { data: refData, error } = await supabase.auth.refreshSession();
-        if (error || !refData.session?.access_token) return null;
-        currentAuthToken = refData.session.access_token;
-        return currentAuthToken;
+        if (!error && refData.session?.access_token) {
+          currentAuthToken = refData.session.access_token;
+          return currentAuthToken;
+        }
+
+        // 4. Permanent refresh failure (HTTP 400 / rotated or revoked refresh token):
+        // clear the dead local session cleanly so the user gets a sign-in prompt instead of endless 401s.
+        if (isPermanentRefreshError(error)) {
+          currentAuthToken = null;
+          await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+          onPermanentSessionExpired?.("Your session expired while this tab was idle. Please sign in again.");
+        }
+        return null;
       } catch {
         return null;
       } finally {
@@ -193,6 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     () => INITIAL_NEEDS_PASSWORD_SETUP || hasInviteOrRecoveryHash(),
   );
   const prevTeamIdRef = useRef<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
   const loadSeqRef = useRef(0);
   const initialUrlErrorPendingRef = useRef<boolean>(Boolean(INITIAL_URL_AUTH_ERROR));
 
@@ -212,7 +264,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     prevTeamIdRef.current = nextTeamId;
     currentActiveTeamId = nextTeamId;
-    setActiveTeamIdState(nextTeamId);
+    setActiveTeamIdState((prev) => (prev === nextTeamId ? prev : nextTeamId));
     try {
       if (typeof window !== "undefined") {
         if (nextTeamId) {
@@ -231,8 +283,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const seq = ++loadSeqRef.current;
       currentAuthToken = activeSession?.access_token ?? null;
       if (!supabase || !activeSession?.user) {
+        loadedUserIdRef.current = null;
         setProfile(null);
-        setTeams([]);
+        setTeams((prev) => (prev.length === 0 ? prev : []));
         applyActiveTeam(null);
         if (!initialUrlErrorPendingRef.current) {
           setError(null);
@@ -279,7 +332,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           isPlatformAdmin: Boolean(pRow?.is_platform_admin),
           defaultTeamId: pRow?.default_team_id ?? null,
         };
-        setProfile(resolvedProfile);
+        setProfile((prev) =>
+          prev && JSON.stringify(prev) === JSON.stringify(resolvedProfile) ? prev : resolvedProfile,
+        );
 
         const memberships: TeamMembership[] = [];
         for (const row of (memberRes.data ?? []) as Array<{
@@ -304,7 +359,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         memberships.sort((a, b) => a.name.localeCompare(b.name));
-        setTeams(memberships);
+        setTeams((prev) =>
+          JSON.stringify(prev) === JSON.stringify(memberships) ? prev : memberships,
+        );
 
         const savedId =
           typeof window !== "undefined" ? window.localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY) : null;
@@ -314,6 +371,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           memberships[0]?.teamId ??
           null;
         applyActiveTeam(candidate);
+        loadedUserIdRef.current = uid;
       } catch (err) {
         if (seq !== loadSeqRef.current) return;
         setError(err instanceof Error ? err.message : "Failed to load PRISM account");
@@ -325,6 +383,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [applyActiveTeam],
   );
+
+  useEffect(() => {
+    onPermanentSessionExpired = (reason: string) => {
+      loadSeqRef.current += 1;
+      loadedUserIdRef.current = null;
+      currentAuthToken = null;
+      setSession(null);
+      setProfile(null);
+      setTeams([]);
+      applyActiveTeam(null);
+      setNeedsPasswordSetup(false);
+      setError(reason);
+      setLoading(false);
+    };
+    return () => {
+      onPermanentSessionExpired = null;
+    };
+  }, [applyActiveTeam]);
 
   useEffect(() => {
     if (!supabase) {
@@ -343,12 +419,44 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (event === "PASSWORD_RECOVERY") {
         setNeedsPasswordSetup(true);
       } else if (event === "SIGNED_OUT") {
+        loadedUserIdRef.current = null;
         setNeedsPasswordSetup(false);
       }
+
+      const nextToken = nextSession?.access_token ?? null;
+      currentAuthToken = nextToken;
+
+      // Avoid replacing React state or re-fetching profile/teams on routine background token refreshes
+      // or duplicate SIGNED_IN events that Supabase JS emits on window focus / Alt-Tab.
+      const nextUid = nextSession?.user?.id ?? null;
+      if (
+        (event === "TOKEN_REFRESHED" || event === "SIGNED_IN") &&
+        nextUid &&
+        loadedUserIdRef.current === nextUid
+      ) {
+        setSession((prev) => (prev?.access_token === nextToken ? prev : nextSession ?? null));
+        return;
+      }
+
       setSession(nextSession ?? null);
-      currentAuthToken = nextSession?.access_token ?? null;
       void loadAccountState(nextSession ?? null);
     });
+
+    // Silently sync the latest access token from storage when returning to a tab (e.g. after Alt-Tab
+    // or token rotation in another tab) without disturbing component state or triggering animations.
+    const onVisibilityChange = () => {
+      if (cancelled || !supabase || document.visibilityState !== "visible") return;
+      void supabase.auth.getSession().then(({ data }) => {
+        if (cancelled) return;
+        const fresh = data.session?.access_token ?? null;
+        if (fresh && fresh !== currentAuthToken) {
+          currentAuthToken = fresh;
+        }
+      }).catch(() => {});
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
 
     // Fallback in case a mock or older client does not emit INITIAL_SESSION immediately
     void supabase.auth.getSession().then(({ data }) => {
@@ -361,6 +469,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       cancelled = true;
       loadSeqRef.current += 1;
       sub.subscription.unsubscribe();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [loadAccountState]);
 

@@ -76,7 +76,12 @@ export function detectTurningPoints(
   replay: MatchReplayV1,
   options?: DetectTurningPointsOptions,
 ): TurningPointItem[] {
-  const durationMs = Math.max(0, replay.meta.durationMs || 0);
+  let durationMs = Math.max(0, replay.meta.durationMs || 0);
+  if (durationMs <= 0) {
+    const maxEv = replay.events.reduce((m, e) => (e.tMs > m ? e.tMs : m), 0);
+    const maxTick = replay.ticks.reduce((m, t) => (t.tMs > m ? t.tMs : m), 0);
+    durationMs = Math.max(maxEv, maxTick);
+  }
   if (durationMs <= 0 && replay.events.length === 0) return [];
 
   const liveStartMs = Math.max(0, replay.meta.liveStartMs ?? 0);

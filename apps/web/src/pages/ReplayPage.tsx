@@ -113,6 +113,8 @@ export interface ReplayPageProps {
   initialTimeMs?: number;
   initialViewMode?: ReplayViewMode;
   initialFilmRoomId?: string | null;
+  isActive?: boolean;
+  seekRequest?: { timeMs: number; nonce: number } | null;
   onViewModeChange?: (mode: ReplayViewMode) => void;
   onSelectReplay?: (replayId: string) => void;
   onBackToLibrary?: () => void;
@@ -123,11 +125,14 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   initialTimeMs = 0,
   initialViewMode = "replay",
   initialFilmRoomId = null,
+  isActive = true,
+  seekRequest = null,
   onViewModeChange,
   onSelectReplay,
   onBackToLibrary,
 }) => {
   const { authEnabled, activeTeam, profile } = useAuth();
+  const activeTeamId = activeTeam?.teamId ?? null;
   const { confirm, prompt } = usePrismDialog();
   const pushToast = usePrismToast();
   const isDeveloper = !authEnabled || Boolean(profile?.isPlatformAdmin);
@@ -156,7 +161,44 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   const [showAllLoadouts, setShowAllLoadouts] = useState(false);
   const [showAllFlips, setShowAllFlips] = useState(false);
 
-  const [timeMs, setTimeMs] = useState<number>(initialTimeMs);
+  const initialTimeMsRef = useRef<number>(initialTimeMs);
+  initialTimeMsRef.current = initialTimeMs;
+  const restoredPosRef = useRef<boolean>(false);
+
+  const [timeMs, setTimeMs] = useState<number>(() => {
+    if (initialTimeMs > 0) return initialTimeMs;
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        const raw = window.sessionStorage.getItem(`prism:replay-pos:${replayId}`);
+        const parsed = raw ? Number(raw) : NaN;
+        if (Number.isFinite(parsed) && parsed > 0) {
+          restoredPosRef.current = true;
+          return Math.round(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    return 0;
+  });
+
+  useEffect(() => {
+    if (timeMs <= 0) return;
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage) {
+        window.sessionStorage.setItem(`prism:replay-pos:${replayId}`, String(Math.round(timeMs)));
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }, [replayId, timeMs]);
+
+  useEffect(() => {
+    if (seekRequest && seekRequest.timeMs > 0) {
+      setTimeMs(seekRequest.timeMs);
+    }
+  }, [seekRequest?.nonce, seekRequest?.timeMs]);
+
   const [viewMode, setViewMode] = useState<ReplayViewMode>(initialViewMode);
   useEffect(() => {
     onViewModeChange?.(viewMode);
@@ -300,7 +342,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         setCalibration(cachedMap.calibration);
         setUserImageUrl(cachedMap.userImageUrl);
       }
-      if (initialTimeMs <= 0 && (cachedBundle.detail.replay.meta.liveStartMs ?? 0) > 3500) {
+      if (initialTimeMsRef.current <= 0 && !restoredPosRef.current && (cachedBundle.detail.replay.meta.liveStartMs ?? 0) > 3500) {
         setTimeMs(Math.max(0, (cachedBundle.detail.replay.meta.liveStartMs ?? 0) - 3000));
       }
       setNotesDraft(cachedBundle.detail.metaRow.notes ?? "");
@@ -317,7 +359,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     setAnalyticsLoading(true);
 
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(replayId);
-    if (authEnabled && activeTeam && isUuid) {
+    if (authEnabled && activeTeamId && isUuid) {
       try {
         const cloud = await fetchCloudReplayInstant(replayId, controller.signal);
         if (controller.signal.aborted) return;
@@ -363,7 +405,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           })),
         };
         setDetail(det);
-        if (initialTimeMs <= 0 && (det.replay.meta.liveStartMs ?? 0) > 3500) {
+        if (initialTimeMsRef.current <= 0 && !restoredPosRef.current && (det.replay.meta.liveStartMs ?? 0) > 3500) {
           setTimeMs(Math.max(0, (det.replay.meta.liveStartMs ?? 0) - 3000));
         }
         setNotesDraft(det.metaRow.notes ?? "");
@@ -466,7 +508,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       if (controller.signal.aborted) return;
 
       setDetail(det);
-      if (!cachedBundle?.detail && initialTimeMs <= 0 && (det.replay.meta.liveStartMs ?? 0) > 3500) {
+      if (!cachedBundle?.detail && initialTimeMsRef.current <= 0 && !restoredPosRef.current && (det.replay.meta.liveStartMs ?? 0) > 3500) {
         setTimeMs(Math.max(0, (det.replay.meta.liveStartMs ?? 0) - 3000));
       }
       setNotesDraft(det.metaRow.notes ?? "");
@@ -509,7 +551,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       }
       setAnalyticsLoading(false);
     }
-  }, [replayId, authEnabled, activeTeam, initialTimeMs]);
+  }, [replayId, authEnabled, activeTeamId]);
 
   useEffect(() => {
     loadReplay();
@@ -1594,6 +1636,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 onOpenMergePov={() => setShowMergeModal((v) => !v)}
                 initialFilmRoomId={initialFilmRoomId}
                 filmRoomUserName={profile?.displayName || activeTeam?.name || "Coach"}
+                isActive={isActive}
               />
 
               {/* Collapsible GSN Map Control Strip (Desktop lg+) */}

@@ -5,6 +5,20 @@ export interface ClipMimeSelection {
   ext: "mp4" | "webm";
 }
 
+export type ClipAspectRatio = "1:1" | "16:9" | "9:16";
+export type ClipCameraMode = "auto_action" | "player" | "team" | "current" | "full_map";
+export type ClipLabelMode = "compact" | "focus_only" | "off" | "full";
+export type ClipZoomPreset = "wide" | "balanced" | "tight";
+
+export interface ClipFramingConfig {
+  cameraMode: ClipCameraMode;
+  focusPlayerId: string | null;
+  focusTeamSide: "us" | "opponent";
+  zoomPreset: ClipZoomPreset;
+  labelMode: ClipLabelMode;
+  aspectRatio: ClipAspectRatio;
+}
+
 const PREFERRED_MIME_TYPES: Array<ClipMimeSelection> = [
   { mimeType: "video/mp4;codecs=avc1.42E01E", ext: "mp4" },
   { mimeType: "video/mp4;codecs=avc1", ext: "mp4" },
@@ -62,6 +76,53 @@ export function clampClipRange(
   return { startMs: s, endMs: e };
 }
 
+export function resolveClipDimensions(aspectRatio: ClipAspectRatio): { width: number; height: number } {
+  switch (aspectRatio) {
+    case "1:1":
+      return { width: 960, height: 960 };
+    case "9:16":
+      return { width: 720, height: 1280 };
+    case "16:9":
+    default:
+      return { width: 1280, height: 720 };
+  }
+}
+
+/**
+ * Computes an aspect-preserving center-crop ("cover") source rectangle so circles
+ * and maps are never stretched when exporting to 1:1 Square, 16:9 Wide, or 9:16 Vertical.
+ */
+export function computeCoverCropRect(
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number,
+): { sx: number; sy: number; sw: number; sh: number } {
+  const safeSrcW = Math.max(1, srcW);
+  const safeSrcH = Math.max(1, srcH);
+  const srcAspect = safeSrcW / safeSrcH;
+  const dstAspect = Math.max(0.1, dstW / Math.max(1, dstH));
+
+  if (srcAspect > dstAspect) {
+    // Source is wider than destination -> crop left/right equally
+    const sw = safeSrcH * dstAspect;
+    return {
+      sx: (safeSrcW - sw) / 2,
+      sy: 0,
+      sw,
+      sh: safeSrcH,
+    };
+  }
+  // Source is taller than destination -> crop top/bottom equally
+  const sh = safeSrcW / dstAspect;
+  return {
+    sx: 0,
+    sy: (safeSrcH - sh) / 2,
+    sw: safeSrcW,
+    sh,
+  };
+}
+
 function slugPart(raw: string): string {
   return raw
     .toLowerCase()
@@ -97,11 +158,13 @@ export function buildClipFilename(opts: {
 
 export interface TacticalClipExportOptions {
   sourceCanvas: HTMLCanvasElement;
-  renderAtTime: (tMs: number) => void;
+  /** Called synchronously before each frame is composited. dtMs === 0 on frame 0 (initial snap). */
+  renderAtTime: (tMs: number, dtMs: number) => void;
   startMs: number;
   endMs: number;
   speed?: number;
   fps?: 30 | 60;
+  aspectRatio?: ClipAspectRatio;
   includeHudBar?: boolean;
   includeWatermark?: boolean;
   hudMeta: {
@@ -109,6 +172,7 @@ export interface TacticalClipExportOptions {
     modeLabel: string;
     scoreText?: string;
     clipTitle?: string;
+    focusBadge?: string;
     usTeamName?: string;
     oppTeamName?: string;
     liveStartMs?: number;
@@ -126,11 +190,6 @@ export interface TacticalClipExportResult {
   sizeBytes: number;
 }
 
-function evenDim(n: number): number {
-  const rounded = Math.max(2, Math.round(n));
-  return rounded % 2 === 0 ? rounded : rounded + 1;
-}
-
 function drawBurnedOverlays(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -139,20 +198,19 @@ function drawBurnedOverlays(
   opts: TacticalClipExportOptions,
 ) {
   if (opts.includeHudBar) {
-    const barH = Math.max(36, Math.round(h * 0.062));
+    const barH = Math.max(38, Math.round(Math.min(w, h) * 0.056));
     ctx.save();
-    ctx.fillStyle = "rgba(8, 9, 10, 0.86)";
+    ctx.fillStyle = "rgba(8, 9, 10, 0.88)";
     ctx.fillRect(0, 0, w, barH);
     ctx.fillStyle = "rgba(212, 255, 59, 0.35)";
     ctx.fillRect(0, barH - 1.5, w, 1.5);
 
-    // Left: PRISM + Map · Mode · Title
     ctx.fillStyle = "#d4ff3b";
     ctx.beginPath();
     ctx.arc(16, barH / 2, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    const fontPx = Math.max(12, Math.round(barH * 0.36));
+    const fontPx = Math.max(12, Math.round(barH * 0.35));
     ctx.font = `700 ${fontPx}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = "#f4f5f7";
     ctx.textBaseline = "middle";
@@ -160,23 +218,19 @@ function drawBurnedOverlays(
     const leftText = [
       opts.hudMeta.mapName,
       opts.hudMeta.modeLabel,
-      opts.hudMeta.clipTitle,
+      opts.hudMeta.clipTitle || opts.hudMeta.focusBadge,
     ]
       .filter(Boolean)
       .join(" · ");
-    ctx.fillText(leftText, 28, barH / 2);
+    ctx.fillText(leftText, 28, barH / 2, w * 0.62);
 
-    // Right: Score + Clock
     ctx.textAlign = "right";
     ctx.font = `600 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     const relMs =
       opts.hudMeta.liveStartMs && opts.hudMeta.liveStartMs > 3500
         ? Math.max(0, frameMs - opts.hudMeta.liveStartMs)
         : frameMs;
-    const rightParts = [
-      opts.hudMeta.scoreText || "",
-      formatClockMs(relMs),
-    ].filter(Boolean);
+    const rightParts = [opts.hudMeta.scoreText || "", formatClockMs(relMs)].filter(Boolean);
     ctx.fillStyle = "#d4ff3b";
     ctx.fillText(rightParts.join("  |  "), w - 16, barH / 2);
     ctx.restore();
@@ -186,22 +240,24 @@ function drawBurnedOverlays(
     ctx.save();
     const padX = 14;
     const padY = 12;
-    const label = "PRISM · TACTICAL REPLAY";
+    const label = opts.hudMeta.focusBadge
+      ? `PRISM · ${opts.hudMeta.focusBadge}`
+      : "PRISM · TACTICAL REPLAY";
     ctx.font = "700 11px ui-monospace, SFMono-Regular, Menlo, monospace";
     const tw = ctx.measureText(label).width;
-    const bw = tw + 18;
+    const bw = Math.min(w - 28, tw + 18);
     const bh = 22;
     const bx = w - bw - padX;
     const by = h - bh - padY;
-    ctx.fillStyle = "rgba(8, 9, 10, 0.72)";
+    ctx.fillStyle = "rgba(8, 9, 10, 0.76)";
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeStyle = "rgba(212, 255, 59, 0.35)";
     ctx.lineWidth = 1;
     ctx.strokeRect(bx, by, bw, bh);
-    ctx.fillStyle = "rgba(244, 245, 247, 0.88)";
+    ctx.fillStyle = "rgba(244, 245, 247, 0.9)";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+    ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5, bw - 10);
     ctx.restore();
   }
 }
@@ -214,15 +270,14 @@ export async function exportTacticalVideoClip(
     throw new Error("This browser does not support video clip recording (MediaRecorder).");
   }
   const { sourceCanvas, renderAtTime, startMs, endMs, onProgress, signal } = opts;
+  if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) {
+    throw new Error("Replay canvas is hidden or not sized yet. Switch to the 2D Replay view first.");
+  }
+
   const speed = Math.max(0.25, Math.min(4, opts.speed ?? 1));
   const fps = opts.fps ?? 30;
   const spanMs = Math.max(MIN_TACTICAL_CLIP_MS, endMs - startMs);
-
-  const srcW = Math.max(320, sourceCanvas.width || 960);
-  const srcH = Math.max(240, sourceCanvas.height || 660);
-  const aspect = srcW / srcH;
-  const outW = evenDim(Math.min(1280, Math.max(720, srcW)));
-  const outH = evenDim(outW / aspect);
+  const { width: outW, height: outH } = resolveClipDimensions(opts.aspectRatio ?? "1:1");
 
   const composite = document.createElement("canvas");
   composite.width = outW;
@@ -236,7 +291,7 @@ export async function exportTacticalVideoClip(
   const chunks: BlobPart[] = [];
   const recorder = new MediaRecorder(stream, {
     mimeType: selected.mimeType,
-    videoBitsPerSecond: 4_500_000,
+    videoBitsPerSecond: 5_000_000,
   });
 
   recorder.ondataavailable = (ev) => {
@@ -253,16 +308,16 @@ export async function exportTacticalVideoClip(
     };
   });
 
-  const paintFrame = (frameMs: number) => {
-    renderAtTime(frameMs);
+  const paintFrame = (frameMs: number, dtMs: number) => {
+    renderAtTime(frameMs, dtMs);
+    const crop = computeCoverCropRect(sourceCanvas.width, sourceCanvas.height, outW, outH);
     ctx.fillStyle = "#08090a";
     ctx.fillRect(0, 0, outW, outH);
-    ctx.drawImage(sourceCanvas, 0, 0, outW, outH);
+    ctx.drawImage(sourceCanvas, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, outW, outH);
     drawBurnedOverlays(ctx, outW, outH, frameMs, opts);
   };
 
-  // Paint initial frame before starting recorder so frame 0 is crisp
-  paintFrame(startMs);
+  paintFrame(startMs, 0);
   onProgress?.(0);
   recorder.start(250);
 
@@ -300,7 +355,7 @@ export async function exportTacticalVideoClip(
         const dt = Math.min(100, Math.max(0, now - lastWall));
         lastWall = now;
         currentMs = Math.min(endMs, currentMs + dt * speed);
-        paintFrame(currentMs);
+        paintFrame(currentMs, dt);
         const pct = Math.min(100, Math.round(((currentMs - startMs) / spanMs) * 100));
         onProgress?.(pct);
 
@@ -336,7 +391,7 @@ export async function exportTacticalVideoClip(
   const filename = buildClipFilename({
     mapName: opts.hudMeta.mapName,
     modeLabel: opts.hudMeta.modeLabel,
-    label: opts.hudMeta.clipTitle,
+    label: opts.hudMeta.clipTitle || opts.hudMeta.focusBadge,
     startMs,
     endMs,
     ext: selected.ext,

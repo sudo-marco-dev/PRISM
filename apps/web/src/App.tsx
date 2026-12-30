@@ -1,4 +1,4 @@
-import React, { Component, Suspense, lazy, useCallback, useEffect, useState } from "react";
+import React, { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   AlertTriangle,
@@ -232,6 +232,26 @@ const AppShell: React.FC = () => {
   const { authEnabled, profile, teams, activeTeam, setActiveTeam, signOut, updatePassword } = useAuth();
   const isDeveloper = !authEnabled || Boolean(profile?.isPlatformAdmin);
   const [route, setRoute] = useState<RouteState>(() => parseLocation());
+  const activeTeamId = activeTeam?.teamId ?? null;
+  const [keptReplayId, setKeptReplayId] = useState<string | null>(() =>
+    route.view === "replay" && route.replayId ? route.replayId : null,
+  );
+  const [seekNonce, setSeekNonce] = useState(0);
+  const prevActiveTeamIdRef = useRef<string | null>(activeTeamId);
+  useEffect(() => {
+    if (prevActiveTeamIdRef.current !== activeTeamId) {
+      prevActiveTeamIdRef.current = activeTeamId;
+      setKeptReplayId(route.view === "replay" && route.replayId ? route.replayId : null);
+    }
+  }, [activeTeamId, route.view, route.replayId]);
+  useEffect(() => {
+    if (route.view === "replay" && route.replayId) {
+      setKeptReplayId(route.replayId);
+      if (route.timeMs > 0) {
+        setSeekNonce((n) => n + 1);
+      }
+    }
+  }, [route.view, route.replayId, route.timeMs]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [installSheetOpen, setInstallSheetOpen] = useState(false);
@@ -385,7 +405,7 @@ const AppShell: React.FC = () => {
       window.history.pushState({}, "", urlMap[view]);
     }
     setRoute((prev) => ({ ...prev, view, timeMs: 0 }));
-  }, [route.replayId, authEnabled, activeTeam]);
+  }, [route.replayId, authEnabled, activeTeam?.teamId]);
 
   const navItems: Array<{
     group: string;
@@ -748,42 +768,60 @@ const AppShell: React.FC = () => {
                   }`
           }
         >
+          {keptReplayId && (
+            <div
+              className={
+                route.view === "replay"
+                  ? isMobileReplayLocked
+                    ? "flex-1 min-h-0 flex flex-col overflow-hidden lg:block lg:overflow-visible"
+                    : ""
+                  : "hidden"
+              }
+              aria-hidden={route.view !== "replay"}
+            >
+              <ReplayPage
+                key={`${activeTeamId ?? "local"}:${keptReplayId}`}
+                replayId={keptReplayId}
+                initialTimeMs={route.view === "replay" ? route.timeMs : 0}
+                initialViewMode={route.replayTabMode}
+                initialFilmRoomId={route.view === "replay" ? route.filmRoomId ?? null : null}
+                isActive={route.view === "replay"}
+                seekRequest={
+                  route.view === "replay" && route.timeMs > 0
+                    ? { timeMs: route.timeMs, nonce: seekNonce }
+                    : null
+                }
+                onViewModeChange={(mode) => {
+                  setRoute((prev) =>
+                    prev.replayTabMode === mode ? prev : { ...prev, replayTabMode: mode },
+                  );
+                }}
+                onSelectReplay={(id) =>
+                  navigate("replay", {
+                    replayId: id,
+                    timeMs: 0,
+                    replayTabMode: route.replayTabMode ?? "replay",
+                  })
+                }
+                onBackToLibrary={() => navigate("library")}
+              />
+            </div>
+          )}
+
+          {route.view !== "replay" && (
           <AnimatePresence mode="wait">
             <PageTransition
-              key={`${activeTeam?.teamId ?? "local"}:${route.view}:${route.replayId ?? ""}`}
+              key={`${activeTeamId ?? "local"}:${route.view}`}
               className={
                 isStudio
                   ? "flex-1 min-h-0 flex flex-col overflow-hidden"
-                  : isMobileReplayLocked
-                    ? "flex-1 min-h-0 flex flex-col overflow-hidden lg:block lg:overflow-visible"
-                    : ""
+                  : ""
               }
             >
           {route.view === "library" && (
             <LibraryPage
               onOpenReplay={(id) => navigate("replay", { replayId: id, timeMs: 0, replayTabMode: "replay" })}
               onOpenAnalysis={(id) => navigate("replay", { replayId: id, timeMs: 0, replayTabMode: "analysis" })}
-            />
-          )}
-          {route.view === "replay" && route.replayId && (
-            <ReplayPage
-              replayId={route.replayId}
-              initialTimeMs={route.timeMs}
-              initialViewMode={route.replayTabMode}
-              initialFilmRoomId={route.filmRoomId ?? null}
-              onViewModeChange={(mode) => {
-                setRoute((prev) =>
-                  prev.replayTabMode === mode ? prev : { ...prev, replayTabMode: mode },
-                );
-              }}
-              onSelectReplay={(id) =>
-                navigate("replay", {
-                  replayId: id,
-                  timeMs: 0,
-                  replayTabMode: route.replayTabMode ?? "replay",
-                })
-              }
-              onBackToLibrary={() => navigate("library")}
             />
           )}
           {route.view === "debrief" && (
@@ -824,6 +862,7 @@ const AppShell: React.FC = () => {
           {route.view === "development" && <DevelopmentPage />}
             </PageTransition>
           </AnimatePresence>
+          )}
         </main>
       </div>
 
