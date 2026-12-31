@@ -13,4 +13,7 @@ export * from "./mapControl.js";
 export * from "./playerStats.js";
 export * from "./coaching.js";
 export * from "./turningPoints.js";
+export * from "./ultEconomy.js";
+export * from "./crossfire.js";
+export * from "./vetoStrategist.js";
 export { shouldIncludeBots } from "./utils.js";

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { MatchDebrief, UtilityAnalysis } from "@codm/analytics";
+import { analyzeCrossfires, type MatchDebrief, type UtilityAnalysis } from "@codm/analytics";
 import { getTacticalMapById } from "@codm/maps";
 import { lookupWeapon, type MatchReplayV1, type TeamId } from "@codm/replay-parser";
 import {
@@ -31,6 +31,7 @@ import {
   Upload,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import {
   InlineErrorBanner,
@@ -43,7 +44,9 @@ import {
 import { usePrismToast } from "../components/MotionPrimitives";
 import { MapCalibrator } from "../components/MapCalibrator";
 import { CoachingInsightsPanel } from "../components/CoachingInsightsPanel";
+import { DuoSynergyMatrix } from "../components/DuoSynergyMatrix";
 import { ReplayCanvas } from "../components/ReplayCanvas";
+import { UltEconomyTimeline } from "../components/UltEconomyTimeline";
 import { useAuth } from "../context/AuthContext";
 import { fetchCloudReplayInstant, fetchCloudReplays } from "../lib/cloudApi";
 import {
@@ -217,6 +220,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   const [fsRequestNonce, setFsRequestNonce] = useState(0);
   const [loading, setLoading] = useState(true);
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
+  const matchCrossfire = useMemo(
+    () => (detail?.replay ? analyzeCrossfires(detail.replay) : null),
+    [detail?.replay],
+  );
   const [loadStages, setLoadStages] = useState<{
     detail: "loading" | "done" | "error";
     map: "pending" | "loading" | "done";
@@ -1335,10 +1342,16 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     .join("\n");
                   return (
                     <span
-                      className="px-1.5 py-0.5 rounded bg-prism/15 text-[10px] font-mono text-prism-soft cursor-help whitespace-nowrap"
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono cursor-help whitespace-nowrap ${
+                        povDisplayCount >= 2
+                          ? "bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-semibold"
+                          : "bg-prism/15 text-prism-soft"
+                      }`}
                       title={tooltip || undefined}
                     >
-                      {povDisplayCount} POV{povDisplayCount === 1 ? "" : "s"}
+                      {povDisplayCount >= 2
+                        ? `${povDisplayCount} POV Full-Vision`
+                        : `${povDisplayCount} POV`}
                     </span>
                   );
                 })()}
@@ -2673,6 +2686,42 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                     }
                   }}
                 />
+              )}
+
+              {/* Tier 2.1: Operator Skill & Scorestreak Economy Timeline ("Ult Tempo") */}
+              <div className="rounded-lg border border-white/10 bg-[#101214] p-4 space-y-3 print-card">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-cyan-400" />
+                    <h3 className="text-sm font-bold text-slate-100">
+                      Operator &amp; Scorestreak Economy Timeline (Ult Tempo)
+                    </h3>
+                  </div>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Click any marker to jump into 2D Replay
+                  </span>
+                </div>
+                <UltEconomyTimeline
+                  replay={replay}
+                  focusTeam={usTeam}
+                  usLabel={usTeamLabel}
+                  oppLabel={oppTeamLabel}
+                  onSeekMs={watchAtTime}
+                />
+              </div>
+
+              {/* Tier 2.3: Crossfire, Pinch & Duo Synergy Matrix */}
+              {matchCrossfire && (
+                <div className="rounded-lg border border-white/10 bg-[#101214] p-4 print-card">
+                  <DuoSynergyMatrix
+                    duos={matchCrossfire.duos.filter((d) => d.team === usTeam)}
+                    title={`Crossfire, Pinch & Duo Synergy — ${usTeamLabel}`}
+                    subtitle="50°–140° pinch kills, trade reliability, and stacked-angle discipline in this map."
+                    matchAnalysis={matchCrossfire}
+                    focusTeam={usTeam}
+                    onSeekMs={watchAtTime}
+                  />
+                </div>
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-4 text-xs">

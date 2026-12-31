@@ -7,6 +7,8 @@ import { decodeCrepV1 } from "@codm/replay-parser/crep";
 import type { ReplayFlagOverride } from "@codm/replay-parser";
 import type { MapCalibrationRecord, ReplaySummary } from "../types.js";
 import { recordTeamAuditLog, resolveProfileNameMap } from "../services/audit-log.js";
+import { ingestRawBufferToTeam, mergeExistingCloudMatches } from "../services/cloud-ingest.js";
+import { sanitizeFilename } from "../services/replay-ingest.js";
 import {
   applyAliasesToSummary,
   computeMentalStats,
@@ -862,6 +864,62 @@ export const cloudCompatRoutes: FastifyPluginAsync = async (fastify) => {
       metadata: { filename: match.filename, mapName: match.map_name, mode: match.mode, qualityFlags: match.quality_flags ?? [] },
     });
     return { deleted: true, id: match.id };
+  });
+
+  fastify.post<{ Params: { id: string } }>("/api/replays/:id/merge-pov", async (request, reply) => {
+    const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
+    if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+
+    const primaryId = uuidSchema.safeParse(request.params.id);
+    if (!primaryId.success) return reply.code(400).send({ error: "Invalid primary replay ID" });
+
+    try {
+      if (request.isMultipart()) {
+        const part = await request.file();
+        if (!part) return reply.code(400).send({ error: "No POV file uploaded" });
+        const buf = await part.toBuffer();
+        const res = await ingestRawBufferToTeam({
+          teamId: ctx.teamId,
+          buffer: new Uint8Array(buf),
+          filename: sanitizeFilename(part.filename || "pov.bin"),
+          uploadedBy: ctx.user.userId,
+        });
+        return {
+          ok: true,
+          merged: res.merged,
+          matchId: res.matchId,
+          povCount: res.povCount,
+          summary: res.summary,
+        };
+      }
+
+      const bodySchema = z.object({ secondaryReplayId: z.string().uuid() });
+      const parsedBody = bodySchema.safeParse(request.body);
+      if (!parsedBody.success) {
+        return reply.code(400).send({ error: "Valid secondaryReplayId UUID is required" });
+      }
+
+      const out = await mergeExistingCloudMatches({
+        teamId: ctx.teamId,
+        primaryMatchId: primaryId.data,
+        secondaryMatchId: parsedBody.data.secondaryReplayId,
+        actorUserId: ctx.user.userId,
+      });
+
+      return {
+        ok: true,
+        merged: true,
+        id: out.matchId,
+        removedSecondaryId: out.removedSecondaryId,
+        povCount: out.povCount,
+        replay: out.replay,
+        summary: out.summary,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to merge POV replays";
+      const status = msg.includes("not found") ? 404 : 400;
+      return reply.code(status).send({ error: msg });
+    }
   });
 
   // --- Scrims / Teams / Rosters / Players / Perspective ---

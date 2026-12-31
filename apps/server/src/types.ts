@@ -2,6 +2,7 @@ import type {
   AffineMatrix,
   CoachingAnalysis,
   ControlAnalysis,
+  DuoSynergyPair,
   GunfightAnalysis,
   HardpointAnalysis,
   MapControlAnalysis,
@@ -375,6 +376,7 @@ export interface CachedReplayAnalyticsV1 {
   snd?: SnDAnalysis;
   control?: ControlAnalysis;
   coaching?: CoachingAnalysis;
+  duoSynergy?: DuoSynergyPair[];
   debrief: MatchDebrief;
 }
 

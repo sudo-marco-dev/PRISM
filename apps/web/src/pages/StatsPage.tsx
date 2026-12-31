@@ -31,9 +31,13 @@ import {
   Search,
   Send,
   Shield,
+  Swords,
   Target,
+  Users,
   X,
 } from "lucide-react";
+import { DuoSynergyMatrix } from "../components/DuoSynergyMatrix";
+import { VetoStrategistPanel } from "../components/VetoStrategistPanel";
 import {
   ActiveFilterChips,
   FloatingFilterButton,
@@ -56,6 +60,7 @@ import {
 } from "../components/LoadingUI";
 import { TeamRosterModal } from "../components/TeamRosterModal";
 import {
+  fetchDuoSynergy,
   fetchHardpointSpawns,
   fetchHeatmap,
   fetchKnownPlayers,
@@ -68,6 +73,7 @@ import {
   fetchUtilityMetaOverview,
   updateMapDisplayName,
   type CatalogMapEntry,
+  type DuoSynergyResponse,
   type KnownPlayerRecord,
   type OverviewAnalyticsResponse,
   type PerspectiveSettings,
@@ -88,7 +94,15 @@ import { formatModeLabel } from "../lib/telemetry";
 import { PrismSelect } from "../components/PrismSelect";
 import { PrismDatePicker } from "../components/PrismDatePicker";
 
-export type StatsSubTab = "overview" | "heatmaps" | "profile" | "utility" | "spawns" | "scouting";
+export type StatsSubTab =
+  | "overview"
+  | "synergy"
+  | "heatmaps"
+  | "profile"
+  | "utility"
+  | "spawns"
+  | "scouting"
+  | "veto";
 
 interface StatsFilterState {
   roomType: "custom";
@@ -286,6 +300,7 @@ export const StatsPage: React.FC = () => {
     timing: "all",
   });
   const [scouting, setScouting] = useState<ScoutingAnalysis | null>(null);
+  const [duoSynergy, setDuoSynergy] = useState<DuoSynergyResponse | null>(null);
   const [selectedOpponentKey, setSelectedOpponentKey] = useState<string>("");
   const [scoutMapId, setScoutMapId] = useState<string>(initialSavedFilters.mapId || "");
   const [loadingOverview, setLoadingOverview] = useState(() => overview === null);
@@ -710,7 +725,38 @@ export const StatsPage: React.FC = () => {
           }
         })
         .finally(finish);
-    } else if (subTab === "scouting") {
+    } else if (subTab === "synergy") {
+      const synKey = `duo-synergy:${JSON.stringify(appliedFilters)}`;
+      const cached = getMemoryCache<DuoSynergyResponse>(synKey);
+      if (cached) {
+        setDuoSynergy(cached);
+      }
+
+      fetchDuoSynergy({
+        mapId: appliedFilters.mapId ? Number(appliedFilters.mapId) : undefined,
+        mode: (appliedFilters.mode as GameMode) || undefined,
+        scrimId: appliedFilters.scrimId || undefined,
+        opponent: appliedFilters.opponent.trim() || undefined,
+        from: appliedFilters.fromDate || undefined,
+        to: appliedFilters.toDate || undefined,
+        teamTag: appliedFilters.teamTag || undefined,
+        roomType: appliedFilters.roomType,
+        includeBots: appliedFilters.includeBots || undefined,
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setDuoSynergy(res);
+          setMemoryCache(synKey, res);
+        })
+        .catch((err) => {
+          if (!isAbortError(err)) {
+            setDuoSynergy(null);
+            setLoadError(err instanceof Error ? err.message : "Failed to load duo synergy matrix");
+          }
+        })
+        .finally(finish);
+    } else if (subTab === "scouting" || subTab === "veto") {
       const scoutKey = `scouting:${JSON.stringify(appliedFilters)}`;
       const cached = getMemoryCache<ScoutingAnalysis>(scoutKey);
       if (cached) {
@@ -763,7 +809,13 @@ export const StatsPage: React.FC = () => {
       void runHeatmap();
       return;
     }
-    if (subTab === "utility" || subTab === "spawns" || subTab === "scouting") {
+    if (
+      subTab === "utility" ||
+      subTab === "spawns" ||
+      subTab === "scouting" ||
+      subTab === "synergy" ||
+      subTab === "veto"
+    ) {
       loadSubTab();
       return;
     }
@@ -1467,8 +1519,8 @@ export const StatsPage: React.FC = () => {
     });
   }, [subTab, activeOpponent, bgImg, bgDims, activeMapMatrix, scopedScoutRoutes]);
 
-  const showTopMapFilter = subTab === "overview" || subTab === "utility";
-  const showTopModeFilter = subTab !== "spawns";
+  const showTopMapFilter = subTab === "overview" || subTab === "utility" || subTab === "synergy";
+  const showTopModeFilter = subTab !== "spawns" && subTab !== "veto";
   const filterGridColsClass =
     showTopMapFilter && showTopModeFilter
       ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-7"
@@ -1476,7 +1528,7 @@ export const StatsPage: React.FC = () => {
         ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
         : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5";
   const showCompactFilterSummary =
-    subTab === "utility" || subTab === "spawns" || subTab === "scouting";
+    subTab === "utility" || subTab === "spawns" || subTab === "scouting" || subTab === "synergy";
   const showFullFilterPanel =
     subTab === "overview" ||
     subTab === "heatmaps" ||
@@ -1639,11 +1691,13 @@ export const StatsPage: React.FC = () => {
           {(
             [
               { id: "overview", label: "Team Overview", Icon: BarChart3 },
+              { id: "synergy", label: "Duo Synergy", Icon: Users },
               { id: "heatmaps", label: "Team Heatmaps", Icon: Flame },
               { id: "profile", label: "Player Profile", Icon: Award },
               { id: "utility", label: "Utility Meta", Icon: Shield },
               { id: "spawns", label: "HP Spawns", Icon: Target },
               { id: "scouting", label: "Opponent Scouting", Icon: Compass },
+              { id: "veto", label: "Veto Strategist", Icon: Swords },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = subTab === id;
@@ -1700,7 +1754,7 @@ export const StatsPage: React.FC = () => {
         />
       )}
 
-      {subTab !== "profile" && (
+      {subTab !== "profile" && subTab !== "veto" && (
         <>
           <ActiveFilterChips
             chips={removableActiveChips}
@@ -3372,6 +3426,72 @@ export const StatsPage: React.FC = () => {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {subTab === "synergy" && (
+        <div className="space-y-4">
+          {!duoSynergy && loadingSubTab ? (
+            <div className="rounded-xl border border-white/10 bg-[#101214] p-6 space-y-3">
+              <div className="flex items-center gap-2 text-xs text-prism-soft">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Computing multi-scrim crossfire &amp; duo trade synergy…
+              </div>
+              <SkeletonBlock className="h-32 w-full" />
+              <SkeletonBlock className="h-48 w-full" />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-white/10 bg-[#101214] p-4">
+              <DuoSynergyMatrix
+                duos={duoSynergy?.duos ?? []}
+                title={`Team Duo Synergy Matrix${duoSynergy ? ` (${duoSynergy.matchesAnalyzed} maps)` : ""}`}
+                subtitle="Aggregated pair trade rate, 50°–140° crossfire kills, and stacked-angle warnings across filtered scrims."
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === "veto" && (
+        <div className="space-y-4">
+          <VetoStrategistPanel
+            teamName={activeTeam?.name ?? "Our Team"}
+            ourMapStats={(() => {
+              const mapModeAgg = new Map<
+                string,
+                { mapId: number; mapName: string; mode: GameMode; matches: number; wins: number; losses: number }
+              >();
+              for (const r of replays) {
+                if (r.mode !== "hardpoint" && r.mode !== "snd" && r.mode !== "control") continue;
+                if (r.roomType && r.roomType !== "custom") continue;
+                const cat = getTacticalMapById(r.mapId);
+                const canonicalId = cat?.mapId ?? r.mapId;
+                const displayName = cat?.displayName ?? r.mapName;
+                const key = `${canonicalId}:${r.mode}`;
+                const entry = mapModeAgg.get(key) ?? {
+                  mapId: canonicalId,
+                  mapName: displayName,
+                  mode: r.mode,
+                  matches: 0,
+                  wins: 0,
+                  losses: 0,
+                };
+                const ft = r.focusTeam ?? 0;
+                const opp = ft === 0 ? 1 : 0;
+                const sUs = r.finalScore[ft] ?? 0;
+                const sOpp = r.finalScore[opp] ?? 0;
+                entry.matches += 1;
+                if (sUs > sOpp) entry.wins += 1;
+                else if (sOpp > sUs) entry.losses += 1;
+                mapModeAgg.set(key, entry);
+              }
+              return Array.from(mapModeAgg.values()).map((e) => ({
+                ...e,
+                winRatePct: e.matches > 0 ? (e.wins / e.matches) * 100 : 50,
+              }));
+            })()}
+            opponents={scouting?.opponents ?? []}
+          />
         </div>
       )}
 

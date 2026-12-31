@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getTacticalMapById } from "@codm/maps";
 import {
+  detectPovPairingGroups,
   inspectReplayHeaderPrefix,
   parseReplay,
   type GameMode,
@@ -9,6 +10,7 @@ import {
 import {
   AlertTriangle,
   CheckSquare,
+  Layers,
   Loader2,
   Search,
   Square,
@@ -26,6 +28,9 @@ export interface PreImportItem {
   file: File;
   status: "ok" | "non_custom" | "error";
   error?: string;
+  mapId?: number;
+  matchSessionId?: string;
+  povPlayerIds?: string[];
   mapName: string;
   mode: GameMode | null;
   roomType: "custom" | "ranked" | "training" | null;
@@ -264,6 +269,9 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
             key: `${file.name}-${file.size}-${i}`,
             file,
             status: "ok",
+            mapId: replay.meta.mapId,
+            matchSessionId: replay.meta.matchSessionId,
+            povPlayerIds: replay.meta.povPlayerIds,
             mapName: getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName,
             mode: replay.meta.mode,
             roomType: replay.meta.roomType ?? "custom",
@@ -352,6 +360,29 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
     }
     return m;
   }, [selectedItems]);
+
+  const { povPairGroups, povGroupByItemKey } = useMemo(() => {
+    const okItems = items.filter((i) => i.status === "ok");
+    const groups = detectPovPairingGroups(
+      okItems.map((i) => ({
+        key: i.key,
+        matchSessionId: i.matchSessionId,
+        mapId: i.mapId,
+        mapName: i.mapName,
+        mode: i.mode,
+        recordedAt: i.recordedAt,
+        playerIds: i.allPlayerIds,
+        povPlayerIds: i.povPlayerIds,
+      })),
+    );
+    const byKey = new Map<string, { groupIndex: number; count: number }>();
+    groups.forEach((g, idx) => {
+      for (const member of g.items) {
+        byKey.set(member.key, { groupIndex: idx + 1, count: g.uniquePovCount });
+      }
+    });
+    return { povPairGroups: groups, povGroupByItemKey: byKey };
+  }, [items]);
 
   if (!open) return null;
 
@@ -517,6 +548,20 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
               </div>
             </div>
 
+            {/* Multi-POV God-Mode Auto-Pairing Banner */}
+            {povPairGroups.length > 0 && (
+              <div className="px-3.5 py-2.5 bg-emerald-500/10 border-b border-emerald-400/25 flex items-center gap-2 text-xs text-emerald-200">
+                <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <span className="font-semibold text-emerald-100">
+                    {povPairGroups.length} Multi-POV Match Pair{povPairGroups.length === 1 ? "" : "s"} Detected
+                  </span>{" "}
+                  — PRISM will automatically merge matching POVs into{" "}
+                  <strong className="text-emerald-200">Full-Vision (Zero Fog-of-War)</strong> replays on import.
+                </div>
+              </div>
+            )}
+
             {/* Scrollable Preview List */}
             <div className="flex-1 overflow-y-auto divide-y divide-white/[0.06]">
               {visibleItems.length === 0 ? (
@@ -535,6 +580,7 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                     : null;
                   const bestCount = bestTeam ? item.teamMatchCounts[bestTeam.teamId] ?? 0 : 0;
                   const needsTeamReview = isOk && teams.length > 1 && !bestTeam;
+                  const povPair = povGroupByItemKey.get(item.key);
 
                   return (
                     <div
@@ -571,6 +617,12 @@ export const PreImportTriageModal: React.FC<PreImportTriageModalProps> = ({
                                 {item.scoreLabel && (
                                   <span className="font-mono tabular-nums text-[11px] font-semibold text-prism-soft">
                                     {item.scoreLabel}
+                                  </span>
+                                )}
+                                {povPair && (
+                                  <span className="px-1.5 py-0.5 rounded border border-emerald-400/35 bg-emerald-500/15 text-[11px] font-semibold text-emerald-200 inline-flex items-center gap-1">
+                                    <Layers className="w-3 h-3" />
+                                    {povPair.count} POV → Full-Vision
                                   </span>
                                 )}
                                 {bestTeam && (

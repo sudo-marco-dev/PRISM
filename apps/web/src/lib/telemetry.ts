@@ -1,4 +1,5 @@
 import type { AffineMatrix } from "@codm/analytics";
+import { getTacticalMapById } from "@codm/maps";
 import {
   lookupWeapon,
   type EntitySample,
@@ -60,6 +61,7 @@ export interface SmoothTrailPoint {
 export interface SmoothMotionCache {
   replayHash: string;
   medianY: number;
+  levelCutsY?: number[];
   segmentsByPlayer: Map<string, GsnTrackSegment[]>;
   viewTracksByPlayer: Map<string, ViewKeyframe[]>;
   stateFramesByPlayer: Map<string, PlayerStateKeyframe[]>;
@@ -309,11 +311,32 @@ function isMeleeWeaponId(weaponId: number | undefined): boolean {
   return String(weaponId).startsWith("107");
 }
 
-function evalElevation(y: number, medianY: number): {
+function evalElevation(
+  y: number,
+  medianY: number,
+  levelCutsY?: number[],
+): {
   elevation: "upper" | "level" | "lower";
   yOffsetM: number;
 } {
   const yOffsetM = y - medianY;
+  if (levelCutsY && levelCutsY.length >= 2) {
+    const sorted = [...levelCutsY].sort((a, b) => a - b);
+    const lowCut = sorted[0];
+    const highCut = sorted[sorted.length - 1];
+    if (medianY >= lowCut - 8 && medianY <= highCut + 8) {
+      if (y >= highCut) return { elevation: "upper", yOffsetM };
+      if (y <= lowCut) return { elevation: "lower", yOffsetM };
+      return { elevation: "level", yOffsetM };
+    }
+  } else if (levelCutsY && levelCutsY.length === 1) {
+    const cutY = levelCutsY[0];
+    if (Math.abs(cutY - medianY) <= 8) {
+      if (y >= cutY) return { elevation: "upper", yOffsetM };
+      if (y <= medianY - 1.65) return { elevation: "lower", yOffsetM };
+      return { elevation: "level", yOffsetM };
+    }
+  }
   return {
     elevation: yOffsetM >= 1.45 ? "upper" : yOffsetM <= -1.45 ? "lower" : "level",
     yOffsetM,
@@ -651,9 +674,11 @@ export function buildSmoothMotionTracks(replay: MatchReplayV1): SmoothMotionCach
     viewTracksByPlayer.set(pid, views);
   }
 
+  const mapCatalog = getTacticalMapById(replay.meta.mapId);
   return {
     replayHash: replay.meta.replayHash,
     medianY,
+    levelCutsY: mapCatalog?.levelCutsY,
     segmentsByPlayer,
     viewTracksByPlayer,
     stateFramesByPlayer,
@@ -837,7 +862,7 @@ export function evaluateSmoothFrame(
       stateFrames.length > 0 ? stateFrames[findFrameBracket(stateFrames, tMs)] : undefined;
     const weaponId = sf?.weaponId ?? player.weaponLoadouts[0];
     const weaponInfo = weaponId && weaponId > 0 ? lookupWeapon(weaponId) : undefined;
-    const elev = evalElevation(y, cache.medianY);
+    const elev = evalElevation(y, cache.medianY, cache.levelCutsY);
 
     let spawnPopMs: number | undefined;
     const spList = cache.spawnTimesByPlayer.get(playerId);
