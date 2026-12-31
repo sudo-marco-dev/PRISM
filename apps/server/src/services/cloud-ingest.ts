@@ -612,3 +612,232 @@ export async function ingestRawBufferToTeam(input: CloudIngestInput): Promise<Cl
     }
   }
 }
+
+export interface MergeCloudMatchesResult {
+  matchId: string;
+  removedSecondaryId: string;
+  crepVersion: number;
+  povCount: number;
+  replay: MatchReplayV1;
+  summary: ReplaySummary;
+}
+
+/**
+ * Merges two already-uploaded single-POV cloud matches belonging to the same team into a single
+ * Full-Vision multi-POV match atomically, re-attaching match_povs and deleting the redundant secondary row.
+ */
+export async function mergeExistingCloudMatches(input: {
+  teamId: string;
+  primaryMatchId: string;
+  secondaryMatchId: string;
+  actorUserId?: string | null;
+}): Promise<MergeCloudMatchesResult> {
+  if (input.primaryMatchId === input.secondaryMatchId) {
+    throw new Error("Cannot merge a match with itself");
+  }
+
+  const admin = getAdminSupabaseClient();
+  const sql = getPgPool();
+  let uploadedNewCrepPath: string | null = null;
+  let staleCrepPaths: string[] = [];
+
+  try {
+    const out = await sql.begin(async (tx) => {
+      const rows = await tx<
+        Array<{
+          id: string;
+          primary_sha256: string;
+          filename: string;
+          package_name: string | null;
+          scrim_id: string | null;
+          team_tag: string | null;
+          notes: string | null;
+          flag_override: ReplaySummary["flagOverride"] | null;
+          crep_storage_path: string;
+          crep_version: number;
+          pov_count: number;
+          created_at: Date | string;
+        }>
+      >`
+        SELECT
+          id,
+          primary_sha256,
+          filename,
+          package_name,
+          scrim_id,
+          team_tag,
+          notes,
+          flag_override,
+          crep_storage_path,
+          crep_version,
+          pov_count,
+          created_at
+        FROM public.matches
+        WHERE team_id = ${input.teamId}::uuid
+          AND id IN (${input.primaryMatchId}::uuid, ${input.secondaryMatchId}::uuid)
+        ORDER BY id ASC
+        FOR UPDATE
+      `;
+
+      const primary = rows.find((r) => r.id === input.primaryMatchId);
+      const secondary = rows.find((r) => r.id === input.secondaryMatchId);
+      if (!primary || !secondary) {
+        throw new Error("One or both replays were not found in this team");
+      }
+
+      const [primaryBytes, secondaryBytes] = await Promise.all([
+        downloadCrepBytes(primary.crep_storage_path),
+        downloadCrepBytes(secondary.crep_storage_path),
+      ]);
+      const primaryReplay = decodeCrepCompressed(primaryBytes);
+      const secondaryReplay = decodeCrepCompressed(secondaryBytes);
+      const mergedReplay = mergePovReplays([primaryReplay, secondaryReplay]);
+
+      const mergedQuality = classifyReplayQuality({
+        mapId: mergedReplay.meta.mapId,
+        mode: mergedReplay.meta.mode,
+        roomType:
+          mergedReplay.meta.roomType ?? (mergedReplay.meta.mode === "training" ? "training" : "custom"),
+        durationMs: mergedReplay.meta.durationMs,
+        liveStartMs: mergedReplay.meta.liveStartMs,
+        finalScore: mergedReplay.meta.finalScore,
+        scoreLimit: mergedReplay.meta.scoreLimit,
+        timeLimitSec: mergedReplay.meta.timeLimitSec,
+        players: mergedReplay.players,
+      });
+
+      const mergedSnapshot = {
+        ...computeReplayAnalyticsSnapshot(mergedReplay),
+        openingRoutes: extractOpening25sRoutes(mergedReplay),
+      };
+      const normalized = extractNormalizedMatchRows(
+        input.teamId,
+        primary.id,
+        mergedReplay,
+        mergedSnapshot,
+      );
+
+      const nextVersion = primary.crep_version + 1;
+      const nextPovCount = Math.max(
+        primary.pov_count + secondary.pov_count,
+        mergedReplay.meta.povPlayerIds.length,
+      );
+      const createdAtMs =
+        primary.created_at instanceof Date
+          ? primary.created_at.getTime()
+          : Date.parse(String(primary.created_at)) || Date.now();
+
+      const mergedSummary = buildReplaySummary(
+        primary.id,
+        primary.primary_sha256,
+        primary.filename,
+        mergedReplay,
+        {
+          packageName: primary.package_name,
+          scrimId: primary.scrim_id ?? secondary.scrim_id,
+          teamTag: primary.team_tag ?? secondary.team_tag,
+          notes: primary.notes ?? secondary.notes,
+          createdAt: createdAtMs,
+          qualityFlags: mergedQuality.qualityFlags,
+          flagOverride: primary.flag_override ?? null,
+        },
+      );
+      mergedSummary.focusTeam = resolveReplayFocusTeam(mergedReplay);
+
+      const versionedCrepPath = `${input.teamId}/${primary.id}_v${nextVersion}.crep`;
+      const mergedCrepBytes = encodeCrepCompressed(mergedReplay);
+      await uploadCrepBytes(versionedCrepPath, mergedCrepBytes);
+      uploadedNewCrepPath = versionedCrepPath;
+      staleCrepPaths = [primary.crep_storage_path, secondary.crep_storage_path].filter(
+        (p) => Boolean(p) && p !== versionedCrepPath,
+      );
+
+      // Re-attach secondary POV records to primary match before removing secondary match row
+      await tx`
+        UPDATE public.match_povs
+        SET match_id = ${primary.id}::uuid
+        WHERE team_id = ${input.teamId}::uuid
+          AND match_id = ${secondary.id}::uuid
+      `;
+
+      // Replace normalized rows for primary match
+      await tx`DELETE FROM public.match_player_weapons WHERE match_id = ${primary.id}::uuid`;
+      await tx`DELETE FROM public.match_players WHERE match_id = ${primary.id}::uuid`;
+      await tx`DELETE FROM public.match_rounds WHERE match_id = ${primary.id}::uuid`;
+      await tx`DELETE FROM public.match_events WHERE match_id = ${primary.id}::uuid`;
+
+      if (normalized.players.length > 0) {
+        await tx`INSERT INTO public.match_players ${tx(normalized.players as never)}`;
+      }
+      if (normalized.playerWeapons.length > 0) {
+        await tx`INSERT INTO public.match_player_weapons ${tx(normalized.playerWeapons as never)}`;
+      }
+      if (normalized.rounds.length > 0) {
+        await tx`INSERT INTO public.match_rounds ${tx(normalized.rounds as never)}`;
+      }
+      for (let i = 0; i < normalized.events.length; i += EVENT_BATCH_SIZE) {
+        const chunk = normalized.events.slice(i, i + EVENT_BATCH_SIZE);
+        await tx`INSERT INTO public.match_events ${tx(chunk as never)}`;
+      }
+
+      await tx`
+        UPDATE public.matches
+        SET
+          crep_storage_path = ${versionedCrepPath},
+          crep_version = ${nextVersion},
+          pov_count = ${nextPovCount},
+          pov_player_uids = ${mergedReplay.meta.povPlayerIds},
+          duration_ms = ${Math.max(0, Math.round(mergedReplay.meta.durationMs))},
+          score_team0 = ${Math.round(mergedReplay.meta.finalScore[0])},
+          score_team1 = ${Math.round(mergedReplay.meta.finalScore[1])},
+          quality_flags = ${mergedQuality.qualityFlags},
+          forensics_json = ${mergedReplay.forensics ? tx.json(mergedReplay.forensics as never) : null},
+          summary_json = ${tx.json(mergedSummary as never)},
+          analytics_schema_version = ${ANALYTICS_CACHE_SCHEMA_VERSION},
+          analytics_json = ${tx.json(mergedSnapshot as never)}
+        WHERE id = ${primary.id}::uuid
+      `;
+
+      // Delete the now-redundant secondary match row
+      await tx`
+        DELETE FROM public.matches
+        WHERE id = ${secondary.id}::uuid AND team_id = ${input.teamId}::uuid
+      `;
+
+      return {
+        matchId: primary.id,
+        removedSecondaryId: secondary.id,
+        crepVersion: nextVersion,
+        povCount: nextPovCount,
+        replay: mergedReplay,
+        summary: mergedSummary,
+      };
+    });
+
+    if (staleCrepPaths.length > 0) {
+      await admin.storage.from(REPLAYS_CREP_BUCKET).remove(staleCrepPaths).catch(() => {});
+    }
+
+    await recordTeamAuditLog(admin, {
+      teamId: input.teamId,
+      actorUserId: input.actorUserId ?? null,
+      action: "replay.merge_pov",
+      entityType: "replay",
+      entityId: out.matchId,
+      summary: `Auto-paired & merged 2 POVs into Full-Vision ${out.replay.meta.mapName} (${out.replay.meta.mode.toUpperCase()}) · ${out.povCount} POVs`,
+      metadata: {
+        removedSecondaryId: out.removedSecondaryId,
+        crepVersion: out.crepVersion,
+        povCount: out.povCount,
+      },
+    }).catch(() => {});
+
+    return out;
+  } catch (err) {
+    if (uploadedNewCrepPath) {
+      await admin.storage.from(REPLAYS_CREP_BUCKET).remove([uploadedNewCrepPath]).catch(() => {});
+    }
+    throw err;
+  }
+}
+

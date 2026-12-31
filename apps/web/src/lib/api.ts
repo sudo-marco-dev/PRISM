@@ -1,5 +1,6 @@
 import type {
   AffineMatrix,
+  AggregatedDuoSynergyPair,
   CoachingAnalysis,
   ControlAnalysis,
   GunfightAnalysis,
@@ -1280,6 +1281,29 @@ export async function fetchScouting(params?: {
   const { signal, ...rest } = params ?? {};
   const q = buildQuery(rest);
   return requestJson(`/api/analytics/scouting${q}`, signal ? { signal } : undefined);
+}
+
+export interface DuoSynergyResponse {
+  matchesAnalyzed: number;
+  duos: AggregatedDuoSynergyPair[];
+}
+
+export async function fetchDuoSynergy(params?: {
+  mapId?: number;
+  mode?: GameMode;
+  scrimId?: string;
+  opponent?: string;
+  from?: string;
+  to?: string;
+  teamTag?: string;
+  rosterId?: string;
+  roomType?: "custom" | "ranked" | "training" | "all";
+  includeBots?: boolean;
+  signal?: AbortSignal;
+}): Promise<DuoSynergyResponse> {
+  const { signal, ...rest } = params ?? {};
+  const q = buildQuery(rest);
+  return requestJson(`/api/analytics/duo-synergy${q}`, signal ? { signal } : undefined);
 }
 
 // --- v3 Development: Objectives, Playbook Strats & Callouts, Mental Check-in ---

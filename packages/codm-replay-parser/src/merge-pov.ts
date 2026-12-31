@@ -423,3 +423,136 @@ export function mergePovReplays(replays: MatchReplayV1[]): MatchReplayV1 {
   merged.meta.povPlayerIds = Array.from(povSet);
   return merged;
 }
+
+export interface PovPairingDescriptor {
+  key: string;
+  matchSessionId?: string | null;
+  mapId?: number | null;
+  mapName?: string;
+  mode?: string | null;
+  recordedAt?: number | null;
+  playerIds: string[];
+  povPlayerIds?: string[];
+}
+
+export interface PovPairingGroup<T extends PovPairingDescriptor = PovPairingDescriptor> {
+  groupId: string;
+  reason: "session_id" | "roster_time_match";
+  items: T[];
+  uniquePovCount: number;
+}
+
+function normalizeRecordedAtMs(ts: number | null | undefined): number | null {
+  if (!ts || !Number.isFinite(ts) || ts <= 0) return null;
+  return ts < 1e12 ? ts * 1000 : ts;
+}
+
+function computeRosterOverlapRatio(aIds: string[], bIds: string[]): number {
+  const setA = new Set(aIds.filter(Boolean));
+  const setB = new Set(bIds.filter(Boolean));
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let shared = 0;
+  for (const id of setA) {
+    if (setB.has(id)) shared++;
+  }
+  const denom = Math.min(setA.size, setB.size);
+  return denom > 0 ? shared / denom : 0;
+}
+
+/**
+ * Checks whether two replay descriptors represent different POVs of the exact same match.
+ * Matches via canonical matchSessionId OR fallback (same mapId + mode + recordedAt within 6 min + >=60% roster overlap).
+ */
+export function canPairPovDescriptors(
+  a: PovPairingDescriptor,
+  b: PovPairingDescriptor,
+): "session_id" | "roster_time_match" | null {
+  if (a.key === b.key) return null;
+
+  const sidA = (a.matchSessionId ?? "").trim();
+  const sidB = (b.matchSessionId ?? "").trim();
+  if (sidA && sidB && sidA !== "0" && sidB !== "0" && sidA === sidB) {
+    return "session_id";
+  }
+
+  // Fallback match when session ID is missing/0 across devices:
+  // Require identical mapId + mode + overlapping recordedAt (±6m) + strong roster overlap (>=60%)
+  if (!a.mapId || !b.mapId || a.mapId !== b.mapId) return null;
+  if (!a.mode || !b.mode || a.mode !== b.mode) return null;
+
+  const tA = normalizeRecordedAtMs(a.recordedAt);
+  const tB = normalizeRecordedAtMs(b.recordedAt);
+  if (tA !== null && tB !== null && Math.abs(tA - tB) > 6 * 60 * 1000) {
+    return null;
+  }
+
+  const overlap = computeRosterOverlapRatio(a.playerIds, b.playerIds);
+  if (overlap >= 0.6) {
+    // Also verify they aren't the exact same POV player unless one has no POV ID
+    const povA = new Set((a.povPlayerIds ?? []).filter(Boolean));
+    const povB = new Set((b.povPlayerIds ?? []).filter(Boolean));
+    if (povA.size > 0 && povB.size > 0) {
+      const allSame =
+        povA.size === povB.size && Array.from(povA).every((id) => povB.has(id));
+      if (allSame) return null;
+    }
+    return "roster_time_match";
+  }
+
+  return null;
+}
+
+/**
+ * Groups descriptors that belong to the same scrim match so PRISM can auto-pair & merge multi-POV replays.
+ * Only returns groups with >=2 items.
+ */
+export function detectPovPairingGroups<T extends PovPairingDescriptor>(
+  items: T[],
+): PovPairingGroup<T>[] {
+  if (items.length < 2) return [];
+
+  const visited = new Set<number>();
+  const groups: PovPairingGroup<T>[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    if (visited.has(i)) continue;
+    const component: T[] = [items[i]];
+    let reason: "session_id" | "roster_time_match" = "roster_time_match";
+    visited.add(i);
+
+    const queue = [i];
+    while (queue.length > 0) {
+      const curIdx = queue.shift()!;
+      for (let j = 0; j < items.length; j++) {
+        if (visited.has(j)) continue;
+        const match = canPairPovDescriptors(items[curIdx], items[j]);
+        if (match) {
+          if (match === "session_id") reason = "session_id";
+          visited.add(j);
+          component.push(items[j]);
+          queue.push(j);
+        }
+      }
+    }
+
+    if (component.length >= 2) {
+      const uniquePovs = new Set<string>();
+      for (const item of component) {
+        if (item.povPlayerIds && item.povPlayerIds.length > 0) {
+          for (const pid of item.povPlayerIds) uniquePovs.add(pid);
+        } else {
+          uniquePovs.add(item.key);
+        }
+      }
+      groups.push({
+        groupId: `pov-group-${groups.length + 1}-${component[0].key}`,
+        reason,
+        items: component,
+        uniquePovCount: Math.max(component.length, uniquePovs.size),
+      });
+    }
+  }
+
+  return groups;
+}
+

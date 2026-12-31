@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  analyzeCrossfires,
   applyAffine,
   buildHeatmap,
   detectTurningPoints,
@@ -657,6 +658,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const [showCones, setShowCones] = useState(true);
   const [showNames, setShowNames] = useState(() => !previewMode);
   const [showKillLines, setShowKillLines] = useState(true);
+  const [showCrossfires, setShowCrossfires] = useState(true);
+  const [floorFocus, setFloorFocus] = useState<"all" | "2f" | "1f">("all");
   const [showDeathMarks, setShowDeathMarks] = useState(true);
   const [showAllMatchDeaths, setShowAllMatchDeaths] = useState(false);
   const [showTeamShape, setShowTeamShape] = useState(true);
@@ -674,6 +677,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const [heatmapKind, setHeatmapKind] = useState<HeatmapKind>("deaths");
   const [showGhost, setShowGhost] = useState(true);
   const [showAllAnnotations, setShowAllAnnotations] = useState(false);
+  const crossfireAnalysis = useMemo(() => analyzeCrossfires(replay), [replay]);
   const [internalFollowedId, setInternalFollowedId] = useState<string | null>(null);
   const followedPlayerId = focusedPlayerId !== undefined ? focusedPlayerId : internalFollowedId;
   const followedPlayerIdRef = useRef<string | null>(followedPlayerId);
@@ -2173,6 +2177,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           const kev = killEventsSorted[i];
           if (kev.tMs > frameMs) break;
           const kEnt = kev.actorId ? entityById.get(kev.actorId) : undefined;
+          const vEnt = kev.targetId ? entityById.get(kev.targetId) : undefined;
           if (kEnt && kev.x !== undefined && kev.z !== undefined) {
             const from = toCanvas(kEnt.x, kEnt.z);
             const to = toCanvas(kev.x, kev.z);
@@ -2186,8 +2191,123 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
             ctx.moveTo(from.cx, from.cy);
             ctx.lineTo(to.cx, to.cy);
             ctx.stroke();
+
+            // 2.5D Vertical Kill-Line Delta Badge (+4.2m ↑ / -3.8m ↓) for cross-floor gunfights
+            const victimY = typeof kev.y === "number" && Number.isFinite(kev.y) ? kev.y : vEnt?.y;
+            if (typeof victimY === "number" && Number.isFinite(kEnt.y)) {
+              const dy = kEnt.y - victimY;
+              if (Math.abs(dy) >= 1.5 && Math.hypot(to.cx - from.cx, to.cy - from.cy) >= 24) {
+                const mx = (from.cx + to.cx) / 2;
+                const my = (from.cy + to.cy) / 2;
+                const label = `${dy > 0 ? "+" : ""}${dy.toFixed(1)}m ${dy > 0 ? "↑" : "↓"}`;
+                ctx.setLineDash([]);
+                ctx.font = "700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                const tw = ctx.measureText(label).width + 8;
+                ctx.fillStyle = "rgba(8, 10, 14, 0.9)";
+                ctx.beginPath();
+                ctx.roundRect(mx - tw / 2, my - 6.5, tw, 13, 3);
+                ctx.fill();
+                ctx.strokeStyle = dy > 0 ? "rgba(56, 189, 248, 0.75)" : "rgba(251, 191, 36, 0.75)";
+                ctx.lineWidth = 0.9;
+                ctx.stroke();
+                ctx.fillStyle = dy > 0 ? "#7dd3fc" : "#fde68a";
+                ctx.fillText(label, mx, my + 0.5);
+              }
+            }
             ctx.restore();
           }
+        }
+      }
+
+      // Live Crossfire Arcs (50°–140° pinch kills) & Stacked/Lined-Up Warning Arcs
+      if (showCrossfires) {
+        for (const cf of crossfireAnalysis.crossfires) {
+          if (cf.tMs > frameMs + 150 || cf.tMs < frameMs - 2800) continue;
+          const ageFrac = Math.max(0, Math.min(1, (frameMs - cf.tMs) / 2800));
+          const alpha = Math.max(0.18, 1 - ageFrac * 0.75);
+          const kPt = toCanvas(cf.killerPos.x, cf.killerPos.z);
+          const pPt = toCanvas(cf.partnerPos.x, cf.partnerPos.z);
+          const vPt = toCanvas(cf.victimPos.x, cf.victimPos.z);
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          // Partner support ray (emerald dashed)
+          ctx.strokeStyle = "#34d399";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(pPt.cx, pPt.cy);
+          ctx.lineTo(vPt.cx, vPt.cy);
+          ctx.stroke();
+
+          // Curved angle sector around victim showing the pinch geometry
+          const angK = Math.atan2(kPt.cy - vPt.cy, kPt.cx - vPt.cx);
+          const angP = Math.atan2(pPt.cy - vPt.cy, pPt.cx - vPt.cx);
+          let diff = angP - angK;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          ctx.setLineDash([]);
+          ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
+          ctx.strokeStyle = "rgba(52, 211, 153, 0.85)";
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.moveTo(vPt.cx, vPt.cy);
+          ctx.arc(vPt.cx, vPt.cy, 20, angK, angK + diff, diff < 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Crisp crossfire angle pill
+          const midAng = angK + diff / 2;
+          const lx = vPt.cx + Math.cos(midAng) * 28;
+          const ly = vPt.cy + Math.sin(midAng) * 28;
+          const cfLabel = `${cf.angleDeg}° CF`;
+          ctx.font = "700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const cw = ctx.measureText(cfLabel).width + 8;
+          ctx.fillStyle = "rgba(6, 78, 59, 0.92)";
+          ctx.beginPath();
+          ctx.roundRect(lx - cw / 2, ly - 6, cw, 12, 3);
+          ctx.fill();
+          ctx.strokeStyle = "#34d399";
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+          ctx.fillStyle = "#a7f3d0";
+          ctx.fillText(cfLabel, lx, ly + 0.5);
+          ctx.restore();
+        }
+
+        for (const sw of crossfireAnalysis.stackedWarnings) {
+          if (sw.tMs > frameMs + 200 || sw.tMs < frameMs - 1800) continue;
+          const aPt = toCanvas(sw.posA.x, sw.posA.z);
+          const bPt = toCanvas(sw.posB.x, sw.posB.z);
+          ctx.save();
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = sw.punished ? "#f87171" : "#fbbf24";
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([2.5, 2.5]);
+          ctx.beginPath();
+          ctx.moveTo(aPt.cx, aPt.cy);
+          ctx.lineTo(bPt.cx, bPt.cy);
+          ctx.stroke();
+          const mx = (aPt.cx + bPt.cx) / 2;
+          const my = (aPt.cy + bPt.cy) / 2 - 10;
+          const tag = sw.punished ? "STACKED ✕" : "STACKED";
+          ctx.setLineDash([]);
+          ctx.font = "700 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          const swW = ctx.measureText(tag).width + 7;
+          ctx.fillStyle = sw.punished ? "rgba(127, 29, 29, 0.92)" : "rgba(120, 53, 15, 0.9)";
+          ctx.beginPath();
+          ctx.roundRect(mx - swW / 2, my - 5.5, swW, 11, 2.5);
+          ctx.fill();
+          ctx.fillStyle = sw.punished ? "#fecaca" : "#fde68a";
+          ctx.fillText(tag, mx, my + 0.5);
+          ctx.restore();
         }
       }
 
@@ -2351,7 +2471,26 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
 
         ctx.save();
         const staleAlpha = (1 - 0.65 * ent.stale) * (ent.isEstimated ? 0.75 : 1);
-        ctx.globalAlpha = Math.max(0.2, staleAlpha);
+        const floorDimmed =
+          (floorFocus === "2f" && ent.elevation !== "upper") ||
+          (floorFocus === "1f" && ent.elevation === "upper");
+        ctx.globalAlpha = floorDimmed ? Math.min(0.26, staleAlpha) : Math.max(0.2, staleAlpha);
+
+        // 2.5D Elevation Drop-Shadow & Halo for 2F / Elevated Players
+        if (ent.elevation === "upper" && !floorDimmed) {
+          ctx.save();
+          ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+          ctx.beginPath();
+          ctx.ellipse(pt.cx + 3, pt.cy + 5.2, 7.2, 4.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(pt.cx, pt.cy, 8.6, 0, Math.PI * 2);
+          ctx.strokeStyle =
+            floorFocus === "2f" ? "rgba(248, 250, 252, 0.85)" : "rgba(248, 250, 252, 0.36)";
+          ctx.lineWidth = floorFocus === "2f" ? 1.8 : 1.1;
+          ctx.stroke();
+          ctx.restore();
+        }
 
         if (showCones && ent.hasFreshView) {
           const coneLen = 28;
@@ -2832,6 +2971,9 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       spawnEventsSorted,
       killEventsSorted,
       showKillLines,
+      showCrossfires,
+      floorFocus,
+      crossfireAnalysis,
       showTeamShape,
       showRotationLines,
       showUtility,
@@ -4739,6 +4881,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                       ["Bullet Tracers & HS", showTracers, setShowTracers],
                       ["Stance & Movement FX", showStanceFx, setShowStanceFx],
                       ["Kill Vectors", showKillLines, setShowKillLines],
+                      ["Crossfire & Stack Arcs", showCrossfires, setShowCrossfires],
                       ["Utility & Icons", showUtility, setShowUtility],
                       ["Callout Labels", showCallouts, setShowCallouts],
                       ["Floating Damage (-24 / HS)", showDamageNumbers, setShowDamageNumbers],
@@ -4755,6 +4898,36 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                       />
                     </label>
                   ))}
+                  <div className="pt-1.5 border-t border-white/10">
+                    <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                      <span>2.5D Floor Focus</span>
+                      <span className="text-[10px] text-slate-400">
+                        {floorFocus === "all" ? "All Floors" : floorFocus === "2f" ? "2F / Roof" : "1F Ground"}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          ["all", "All"],
+                          ["2f", "▲ 2F"],
+                          ["1f", "1F"],
+                        ] as const
+                      ).map(([mode, lbl]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setFloorFocus(mode)}
+                          className={`px-1.5 py-1 rounded text-[10px] font-semibold border transition-colors ${
+                            floorFocus === mode
+                              ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200"
+                              : "bg-slate-900/80 border-white/10 text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {ghostReplay && (
                     <label className="flex items-center justify-between cursor-pointer text-slate-200">
                       <span>Ghost Overlay</span>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getTacticalMapById } from "@codm/maps";
 import {
+  detectPovPairingGroups,
   formatQualityReasonLabel,
   type GameMode,
   type ReplayFlagOverride,
@@ -17,6 +18,7 @@ import {
   Flag,
   FolderOpen,
   History,
+  Layers,
   Pencil,
   Play,
   Plus,
@@ -73,6 +75,7 @@ import {
   fetchTeams,
   importBundle,
   importLocalDriveSamples,
+  mergeReplayPov,
   patchReplay,
   SUPPORTED_CODM_PACKAGES,
   syncAdbReplays,
@@ -1265,6 +1268,60 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     return { count: replays.length, wins: w, losses: l, draws: d, winRate: wr };
   }, [replays, resolveFocusScores]);
 
+  const [mergingPovGroupId, setMergingPovGroupId] = useState<string | null>(null);
+  const povMergeGroups = useMemo(() => {
+    const candidates = replays
+      .filter((r) => r.mode !== "training")
+      .map((r) => ({
+        key: r.id,
+        replay: r,
+        matchSessionId: r.matchSessionId,
+        mapId: r.mapId,
+        mapName: getTacticalMapById(r.mapId)?.displayName ?? r.mapName,
+        mode: r.mode,
+        recordedAt: r.recordedAt,
+        playerIds: (r.players ?? []).filter((p) => !p.isSpectator && !p.isBot).map((p) => p.id),
+        povPlayerIds: r.povPlayerIds ?? [],
+      }));
+    return detectPovPairingGroups(candidates);
+  }, [replays]);
+
+  const handleMergePovGroup = useCallback(
+    async (group: (typeof povMergeGroups)[number]) => {
+      if (group.items.length < 2 || mergingPovGroupId) return;
+      setMergingPovGroupId(group.groupId);
+      setBanner(null);
+      try {
+        // Keep the replay with the most POVs / earliest creation as primary
+        const sorted = [...group.items].sort(
+          (a, b) =>
+            (b.povPlayerIds?.length ?? 1) - (a.povPlayerIds?.length ?? 1) ||
+            (a.replay.createdAt ?? 0) - (b.replay.createdAt ?? 0),
+        );
+        const primary = sorted[0];
+        let mergedCount = 0;
+        for (let i = 1; i < sorted.length; i++) {
+          await mergeReplayPov(primary.replay.id, { secondaryReplayId: sorted[i].replay.id });
+          mergedCount++;
+        }
+        invalidateClientCache("all");
+        await refreshAll();
+        setBanner({
+          kind: "ok",
+          text: `Merged ${mergedCount + 1} POVs into Full-Vision ${primary.mapName} (${formatModeLabel(primary.replay.mode)}) — fog-of-war eliminated!`,
+        });
+      } catch (err) {
+        setBanner({
+          kind: "err",
+          text: err instanceof Error ? err.message : "Failed to merge matching POV replays",
+        });
+      } finally {
+        setMergingPovGroupId(null);
+      }
+    },
+    [mergingPovGroupId, refreshAll],
+  );
+
   const visibleReplays = useMemo(() => {
     const q = tableSearch.trim().toLowerCase();
     const filtered = q
@@ -2309,6 +2366,48 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Tier 2.5: Auto-Detected Multi-POV Merge Banner */}
+            {povMergeGroups.length > 0 && (
+              <div
+                data-testid="library-pov-merge-banner"
+                className="px-3.5 py-2.5 bg-emerald-500/10 border-b border-emerald-400/25 space-y-2"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-200">
+                  <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    {povMergeGroups.length} Multi-POV Match{povMergeGroups.length === 1 ? "" : "es"} Ready to Merge into Full-Vision (Zero Fog-of-War)
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {povMergeGroups.map((g) => {
+                    const first = g.items[0];
+                    const busy = mergingPovGroupId === g.groupId;
+                    return (
+                      <div
+                        key={g.groupId}
+                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-emerald-400/30 text-xs"
+                      >
+                        <div className="text-slate-200">
+                          <span className="font-semibold text-white">{first.mapName}</span>{" "}
+                          <span className="text-slate-400">
+                            · {formatModeLabel(first.replay.mode)} · {g.uniquePovCount} POVs detected
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(mergingPovGroupId)}
+                          onClick={() => void handleMergePovGroup(g)}
+                          className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-[11px] transition-colors whitespace-nowrap"
+                        >
+                          {busy ? "Merging…" : "Merge Full-Vision"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Mobile & Tablet card list (< 1024px) — eliminates clipped Actions column at 768x1024 */}
             <div className={`lg:hidden ${!initialLoading && isRefreshing ? "opacity-60" : ""}`}>

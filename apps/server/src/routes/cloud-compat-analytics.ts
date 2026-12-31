@@ -1,8 +1,10 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import {
+  aggregateDuoSynergy,
   analyzeControl,
   analyzeCoaching,
+  analyzeCrossfires,
   analyzeGunfights,
   analyzeHardpoint,
   analyzeHardpointSpawns,
@@ -17,6 +19,7 @@ import {
   buildHeatmap,
   formatDebriefMarkdown,
   resolveFocusTeamForReplay,
+  type DuoSynergyPair,
   type ObjectiveMetricKey,
   type ReplayInputEntry,
 } from "@codm/analytics";
@@ -1072,6 +1075,117 @@ export const cloudCompatAnalyticsRoutes: FastifyPluginAsync = async (fastify) =>
       team: body.team,
       includeBots: body.includeBots,
     });
+  });
+
+  fastify.get("/api/analytics/duo-synergy", async (request, reply) => {
+    const ctx = await resolveTeamCtx(request.headers.authorization, request.headers["x-team-id"]);
+    if ("status" in ctx) return reply.code(ctx.status).send({ error: ctx.error });
+    const q = z
+      .object({
+        mapId: z.coerce.number().int().optional(),
+        mode: z.enum(["hardpoint", "snd", "control", "training", "unknown"]).optional(),
+        scrimId: z.string().trim().min(1).optional(),
+        opponent: z.string().trim().min(1).optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        teamTag: z.string().trim().min(1).optional(),
+        rosterId: z.string().trim().min(1).optional(),
+        roomType: z.enum(["custom", "ranked", "training", "all"]).optional(),
+        includeBots: z
+          .enum(["true", "false", "1", "0"])
+          .optional()
+          .transform((v) => (v === undefined ? undefined : v === "true" || v === "1")),
+      })
+      .parse(request.query);
+
+    const eqMapIds = q.mapId !== undefined ? getEquivalentMapIds(q.mapId) : null;
+    const admin = getAdminSupabaseClient();
+    const DUO_SNAP_COLS = `${MATCH_META_COLS}, duoSynergy:analytics_json->duoSynergy`;
+
+    const [rawMatchRows, scrimMap, focusCtx, aliasMap] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) => {
+        let mq = admin
+          .from("matches")
+          .select(DUO_SNAP_COLS)
+          .eq("team_id", ctx.teamId)
+          .neq("mode", "training")
+          .order("recorded_at", { ascending: false });
+        if (q.mode) mq = mq.eq("mode", q.mode);
+        if (eqMapIds && eqMapIds.length > 0) mq = mq.in("map_id", eqMapIds);
+        if (q.roomType && q.roomType !== "all") mq = mq.eq("room_type", q.roomType);
+        if (q.scrimId) mq = mq.eq("scrim_id", q.scrimId);
+        return mq.range(from, to);
+      }),
+      fetchScrimMap(ctx.teamId),
+      resolveCloudFocusContext(admin, ctx.teamId, ctx.user.userId, {
+        teamTag: q.teamTag,
+        rosterId: q.rosterId,
+      }),
+      loadTeamAliasMap(admin, ctx.teamId),
+    ]);
+
+    const hydrated = rawMatchRows.map((raw) => ({
+      ...(raw as unknown as CloudMatchRow),
+      analytics_json: {
+        duoSynergy: Array.isArray(raw.duoSynergy)
+          ? (raw.duoSynergy as DuoSynergyPair[])
+          : undefined,
+      } as unknown as CachedReplayAnalyticsV1,
+    }));
+
+    const filtered = filterCloudMatchRows(
+      hydrated,
+      {
+        includeTraining: false,
+        mapId: q.mapId,
+        mode: q.mode,
+        scrimId: q.scrimId,
+        opponent: q.opponent,
+        fromMs: parseTimestampFilter(q.from, "from"),
+        toMs: parseTimestampFilter(q.to, "to"),
+        teamTag: q.teamTag,
+        roomType: q.roomType,
+      },
+      { scrimMap, rosters: focusCtx.rosters },
+    );
+
+    // Backfill up to 12 recent matches that were imported before Tier 2 cached duoSynergy
+    const missingRows = filtered
+      .filter((r) => !Array.isArray(r.analytics_json?.duoSynergy))
+      .slice(0, 12);
+    const decodedBackfill =
+      missingRows.length > 0
+        ? await loadReplaysFromCrepBatch(admin, missingRows)
+        : new Map<string, MatchReplayV1>();
+
+    const matchDuos: Array<{ duos: DuoSynergyPair[]; focusTeam: TeamId }> = [];
+    for (const row of filtered) {
+      const summary = normalizeCloudSummary(row);
+      const ft = resolveSummaryFocusTeam(summary, focusCtx.focusPlayerIds, focusCtx.focusClanTag);
+      const cached = row.analytics_json?.duoSynergy;
+      if (Array.isArray(cached)) {
+        matchDuos.push({ duos: cached, focusTeam: ft });
+      } else {
+        const rep = decodedBackfill.get(row.id);
+        if (rep) {
+          matchDuos.push({
+            duos: analyzeCrossfires(rep, { includeBots: q.includeBots }).duos,
+            focusTeam: ft,
+          });
+        }
+      }
+    }
+
+    const aggregated = aggregateDuoSynergy(matchDuos).map((d) => ({
+      ...d,
+      playerAIgn: aliasMap.get(d.playerAId) ?? d.playerAIgn,
+      playerBIgn: aliasMap.get(d.playerBId) ?? d.playerBIgn,
+    }));
+
+    return {
+      matchesAnalyzed: matchDuos.length,
+      duos: aggregated,
+    };
   });
 
   fastify.get("/api/analytics/scouting", async (request, reply) => {

@@ -1,9 +1,11 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import {
+  aggregateDuoSynergy,
   aggregateUtilityMeta,
   analyzeCoaching,
   analyzeControl,
+  analyzeCrossfires,
   analyzeGunfights,
   analyzeHardpoint,
   analyzeHardpointSpawns,
@@ -1246,6 +1248,83 @@ export const analyticsRoutes: FastifyPluginAsync<AnalyticsRouteDeps> = async (fa
         focusClanTag: q.focusClanTag,
         includeBots: q.includeBots,
       });
+    });
+  });
+
+  fastify.get("/api/analytics/duo-synergy", async (request) => {
+    const q = z
+      .object({
+        mapId: z.coerce.number().int().optional(),
+        mode: z.enum(["hardpoint", "snd", "control", "training", "unknown"]).optional(),
+        scrimId: z.string().trim().min(1).optional(),
+        opponent: z.string().trim().min(1).optional(),
+        from: z.string().optional(),
+        to: z.string().optional(),
+        teamTag: z.string().trim().min(1).optional(),
+        rosterId: z.string().trim().min(1).optional(),
+        roomType: z.enum(["custom", "ranked", "training", "all"]).optional(),
+        includeBots: z
+          .enum(["true", "false", "1", "0"])
+          .optional()
+          .transform((v) => (v === undefined ? undefined : v === "true" || v === "1")),
+      })
+      .parse(request.query);
+
+    const cacheKey = `${db.getMutationVersion()}|duo-synergy|${JSON.stringify(q)}`;
+    return responseCache.getOrCompute(cacheKey, () => {
+      const fromMs = parseTimestampFilter(q.from);
+      const toMs = parseTimestampFilter(q.to, "to");
+      const persp = db.getActivePerspective();
+      const activeRoster =
+        (q.rosterId ? db.getRosterById(q.rosterId) : null) ??
+        (persp.rosterId ? db.getRosterById(persp.rosterId) : null) ??
+        db.listRosters().find((r) => r.isDefault) ??
+        null;
+      const focusPlayerIds = Array.from(
+        new Set(
+          [
+            ...(activeRoster?.anchorPlayerId ? [activeRoster.anchorPlayerId] : []),
+            ...(activeRoster?.memberIds ?? []),
+            ...(persp.playerId ? [persp.playerId] : []),
+          ].filter(Boolean),
+        ),
+      );
+
+      const items = queryCachedSnapshots(db, {
+        includeTraining: false,
+        mapId: q.mapId,
+        mode: q.mode,
+        scrimId: q.scrimId,
+        opponent: q.opponent,
+        fromMs,
+        toMs,
+        teamTag: q.teamTag,
+        roomType: q.roomType,
+        requireHuman: !q.includeBots,
+      });
+
+      const wanted = new Set(focusPlayerIds);
+      const matchDuos = items.map((item) => {
+        let ft: TeamId = item.snapshot.focusTeam;
+        if (wanted.size > 0) {
+          let t0 = 0;
+          let t1 = 0;
+          for (const p of item.summary.players) {
+            if (!p.isSpectator && wanted.has(p.id)) {
+              if (p.team === 0) t0++;
+              else t1++;
+            }
+          }
+          if (t0 !== t1) ft = t0 > t1 ? 0 : 1;
+        }
+        const duos = item.snapshot.duoSynergy ?? [];
+        return { duos, focusTeam: ft };
+      });
+
+      return {
+        matchesAnalyzed: items.length,
+        duos: aggregateDuoSynergy(matchDuos),
+      };
     });
   });
 

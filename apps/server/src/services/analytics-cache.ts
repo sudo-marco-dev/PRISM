@@ -1,6 +1,7 @@
 import {
   analyzeCoaching,
   analyzeControl,
+  analyzeCrossfires,
   analyzeGunfights,
   analyzeHardpoint,
   analyzeMapControl,
@@ -25,7 +26,7 @@ import type { MatchReplayV1, TeamId } from "@codm/replay-parser";
 import type { AppDatabase, ReplayQueryFilter } from "../db.js";
 import type { CachedReplayAnalyticsV1, ReplaySummary } from "../types.js";
 
-export const ANALYTICS_CACHE_SCHEMA_VERSION = 7;
+export const ANALYTICS_CACHE_SCHEMA_VERSION = 8;
 
 export function hasHumanPlayer(replay: MatchReplayV1): boolean {
   return replay.players.some((p) => !p.isSpectator && !p.isBot);
@@ -51,6 +52,7 @@ export function computeReplayAnalyticsSnapshot(replay: MatchReplayV1): CachedRep
     includeBots,
   });
   const utility: UtilityAnalysis = analyzeUtility(replay, { includeBots });
+  const duoSynergy = analyzeCrossfires(replay, { includeBots }).duos;
   const spawnRelay: SpawnRelayAnalysis | undefined =
     replay.meta.mode === "hardpoint"
       ? analyzeSpawnRelay(replay, { includeBots })
@@ -83,6 +85,7 @@ export function computeReplayAnalyticsSnapshot(replay: MatchReplayV1): CachedRep
     ),
     gunfights,
     coaching,
+    duoSynergy,
     rating,
     mapControl,
     utility,
