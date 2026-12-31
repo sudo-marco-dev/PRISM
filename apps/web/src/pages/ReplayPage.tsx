@@ -1138,7 +1138,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         <button
           type="button"
           onClick={() => setCopilotOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-prism/35 bg-prism/12 text-xs font-medium text-prism-hi"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:border-prism/40 text-xs font-medium text-bone"
         >
           <Bot className="w-3.5 h-3.5 text-prism" />
           Ask PRISM
@@ -1146,9 +1146,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         <button
           type="button"
           onClick={() => setScoutCardOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-amber-500/35 bg-amber-500/12 text-xs font-medium text-amber-200"
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:border-prism/40 text-xs font-medium text-bone"
         >
-          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+          <Sparkles className="w-3.5 h-3.5 text-ink-2" />
           Scout Card
         </button>
       </div>
@@ -1156,9 +1156,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         <button
           type="button"
           onClick={() => onToggleCasterMode(!casterMode)}
-          className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 text-xs font-medium text-emerald-200"
+          className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:border-prism/40 text-xs font-medium text-bone"
         >
-          <Tv className="w-3.5 h-3.5 text-emerald-400" />
+          <Tv className="w-3.5 h-3.5 text-ink-2" />
           {casterMode ? "Exit Caster Radar" : "Open Broadcast Caster Radar"}
         </button>
       )}
@@ -1235,9 +1235,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       {casterMode && (
         <div
           data-testid="caster-radar-pill"
-          className="no-print fixed top-2.5 right-2.5 z-[75] flex items-center gap-1.5 rounded-full border border-white/15 bg-[#08090a]/85 backdrop-blur-md px-2.5 py-1 text-[11px] shadow-xl opacity-85 hover:opacity-100 transition-opacity"
+          className="no-print fixed top-2.5 right-2.5 z-[75] flex items-center gap-1.5 rounded-full border border-white/15 bg-canvas/90 backdrop-blur-md px-2.5 py-1 text-[11px] shadow-xl opacity-85 hover:opacity-100 transition-opacity"
         >
-          <span className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-300 pr-1 border-r border-white/10">
+          <span className="inline-flex items-center gap-1 font-mono font-semibold text-prism pr-1.5 border-r border-white/10">
             <Tv className="w-3 h-3" />
             CASTER RADAR
           </span>
@@ -1572,7 +1572,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 </PrismSelect>
               </div>
               <div className="flex items-center gap-1.5 min-w-0">
-                <Layers className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />
+                <Layers className="w-3.5 h-3.5 text-ink-3 shrink-0" />
                 <PrismSelect
                   aria-label="Playbook strat overlay"
                   data-testid="strat-overlay-select"
@@ -1615,7 +1615,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               type="button"
               data-testid="open-ask-prism-btn"
               onClick={() => setCopilotOpen(true)}
-              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-prism/35 bg-prism/10 hover:bg-prism/20 px-2.5 text-xs font-medium text-prism-hi whitespace-nowrap transition-colors"
+              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:bg-raised hover:border-prism/40 px-2.5 text-xs font-medium text-bone whitespace-nowrap transition-colors"
               title="Ask PRISM Tactical Copilot (telemetry-grounded Q&A)"
             >
               <Bot className="w-3.5 h-3.5 text-prism" />
@@ -1625,10 +1625,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               type="button"
               data-testid="open-scout-card-btn"
               onClick={() => setScoutCardOpen(true)}
-              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 text-xs font-medium text-amber-200 whitespace-nowrap transition-colors"
+              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:bg-raised hover:border-prism/40 px-2.5 text-xs font-medium text-ink-2 hover:text-bone whitespace-nowrap transition-colors"
               title="Generate 16:9 Match Card or 4:5 Player Flex Card PNG"
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <Sparkles className="w-3.5 h-3.5 text-ink-2" />
               Scout Card
             </button>
             {onToggleCasterMode && (
@@ -1636,10 +1636,10 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 type="button"
                 data-testid="toggle-caster-mode-btn"
                 onClick={() => onToggleCasterMode(true)}
-                className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 text-xs font-medium text-emerald-200 whitespace-nowrap transition-colors"
+                className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-[6px] border border-white/[0.10] bg-canvas hover:bg-raised hover:border-prism/40 px-2.5 text-xs font-medium text-ink-2 hover:text-bone whitespace-nowrap transition-colors"
                 title="Open clean full-bleed OBS / Streamer Caster Radar (?caster=1)"
               >
-                <Tv className="w-3.5 h-3.5 text-emerald-400" />
+                <Tv className="w-3.5 h-3.5 text-ink-2" />
                 Caster
               </button>
             )}
@@ -2871,8 +2871,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               <div className="rounded-lg border border-white/10 bg-[#101214] p-4 space-y-3 print-card">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-cyan-400" />
-                    <h3 className="text-sm font-bold text-slate-100">
+                    <Zap className="w-4 h-4 text-prism" />
+                    <h3 className="text-sm font-semibold text-bone">
                       Operator &amp; Scorestreak Economy Timeline (Ult Tempo)
                     </h3>
                   </div>

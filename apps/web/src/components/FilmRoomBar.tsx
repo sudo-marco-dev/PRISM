@@ -114,8 +114,8 @@ export const FilmRoomBar: React.FC<FilmRoomBarProps> = ({
           onClick={onTogglePing}
           className={`inline-flex items-center gap-1 rounded-[5px] border px-2 py-1 text-[11px] font-medium transition-colors ${
             pingMode
-              ? "border-sky-400/70 bg-sky-500/20 text-sky-200"
-              : "border-white/12 bg-[#161a1f] text-slate-200 hover:border-white/25"
+              ? "border-prism/70 bg-prism/20 text-prism-hi"
+              : "border-white/12 bg-raised text-bone hover:border-white/25"
           }`}
           title="Click or tap on the map to drop a live radar ping visible to the room"
         >

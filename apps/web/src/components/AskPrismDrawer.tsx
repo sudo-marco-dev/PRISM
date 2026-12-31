@@ -76,16 +76,16 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-md h-dvh bg-[#0c0f14] border-l border-white/15 shadow-2xl flex flex-col">
+      <div className="w-full max-w-md h-dvh bg-sidebar border-l border-white/[0.10] shadow-2xl flex flex-col">
         {/* Header */}
-        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-[#08090a]">
-          <div className="flex items-center gap-2">
-            <span className="w-7 h-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300">
+        <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between bg-canvas">
+          <div className="flex items-center gap-2.5">
+            <span className="w-7 h-7 rounded-[6px] bg-prism/12 border border-prism/35 flex items-center justify-center text-prism">
               <Bot className="w-4 h-4" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-white leading-tight">Ask PRISM Copilot</h2>
-              <p className="text-[10px] text-slate-400">
+              <h2 className="text-sm font-semibold text-bone leading-tight">Ask PRISM Copilot</h2>
+              <p className="text-[10px] text-ink-3">
                 100% grounded in real .bin telemetry · Zero hallucination
               </p>
             </div>
@@ -94,7 +94,7 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Ask PRISM"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+            className="p-1.5 rounded-[6px] text-ink-3 hover:text-bone hover:bg-white/[0.06]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -104,15 +104,15 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
         <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
           {history.length === 0 && (
             <div className="space-y-3">
-              <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-400/25 text-slate-200 leading-relaxed">
-                <div className="flex items-center gap-1.5 font-bold text-cyan-200 mb-1">
-                  <Sparkles className="w-3.5 h-3.5" />
+              <div className="p-3 rounded-lg bg-surface border border-white/[0.08] border-l-2 border-l-prism text-ink-2 leading-relaxed">
+                <div className="flex items-center gap-1.5 font-semibold text-bone mb-1">
+                  <Sparkles className="w-3.5 h-3.5 text-prism" />
                   Ready to analyze {replay.meta.mapName} ({replay.meta.mode.toUpperCase()})
                 </div>
                 Ask anything about why you won/lost, ult timing leaks, duo crossfires, turning points, or build a 30-min practice plan with clickable jump timestamps.
               </div>
               <div className="space-y-1.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-ink-3">
                   Quick Coaching Questions
                 </div>
                 {COPILOT_QUICK_PROMPTS.map((qp) => (
@@ -120,7 +120,7 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
                     key={qp}
                     type="button"
                     onClick={() => ask(qp)}
-                    className="w-full text-left px-3 py-2 rounded-lg bg-slate-900/80 hover:bg-slate-800 border border-white/10 hover:border-cyan-400/40 text-slate-200 transition-colors"
+                    className="w-full text-left px-3 py-2 rounded-[6px] bg-surface hover:bg-raised border border-white/[0.08] hover:border-prism/40 text-bone transition-colors"
                   >
                     {qp}
                   </button>
@@ -132,15 +132,15 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
           {history.map((item) => (
             <div key={item.id} className="space-y-2.5">
               <div className="flex justify-end">
-                <div className="max-w-[85%] px-3 py-2 rounded-xl bg-prism/15 border border-prism/35 text-prism-hi font-medium">
+                <div className="max-w-[85%] px-3 py-2 rounded-lg bg-prism/12 border border-prism/35 text-prism-hi font-medium">
                   {item.question}
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-900/90 border border-white/10 space-y-2.5">
-                <div className="text-xs font-bold text-cyan-300">{item.answer.title}</div>
-                <p className="text-slate-200 leading-snug">{item.answer.summary}</p>
-                <ul className="space-y-1.5 text-slate-300">
+              <div className="p-3.5 rounded-lg bg-surface border border-white/[0.08] space-y-2.5">
+                <div className="text-xs font-semibold text-prism">{item.answer.title}</div>
+                <p className="text-bone leading-snug">{item.answer.summary}</p>
+                <ul className="space-y-1.5 text-ink-2">
                   {item.answer.bullets.map((b, i) => (
                     <li key={i} className="leading-snug">
                       • {b}
@@ -149,8 +149,8 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
                 </ul>
 
                 {item.answer.jumps.length > 0 && (
-                  <div className="pt-2 border-t border-white/10 space-y-1.5">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="pt-2 border-t border-white/[0.08] space-y-1.5">
+                    <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-ink-3">
                       Jump Directly To Proof Frames
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -162,9 +162,9 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
                             onJumpToMs(j.tMs);
                             onClose();
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/35 text-cyan-200 font-mono text-[10px] transition-colors"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[5px] bg-prism/12 hover:bg-prism/20 border border-prism/35 text-prism-hi font-mono text-[10px] transition-colors"
                         >
-                          <Play className="w-2.5 h-2.5" />
+                          <Play className="w-2.5 h-2.5 text-prism" />
                           <span>[{j.badge}]</span>
                           <span className="font-sans max-w-[160px] truncate">{j.label}</span>
                         </button>
@@ -174,13 +174,13 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
                 )}
 
                 {item.answer.followUps.length > 0 && (
-                  <div className="pt-1 flex flex-wrap gap-1">
+                  <div className="pt-1 flex flex-wrap gap-1.5">
                     {item.answer.followUps.map((f) => (
                       <button
                         key={f}
                         type="button"
                         onClick={() => ask(f)}
-                        className="px-2 py-0.5 rounded-full bg-slate-950 border border-white/10 hover:border-cyan-400/40 text-[10px] text-slate-400 hover:text-cyan-200 transition-colors"
+                        className="px-2 py-0.5 rounded-[5px] bg-canvas border border-white/[0.08] hover:border-prism/40 text-[10px] text-ink-2 hover:text-bone transition-colors"
                       >
                         {f}
                       </button>
@@ -198,7 +198,7 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
             e.preventDefault();
             ask(input);
           }}
-          className="p-3 border-t border-white/10 bg-[#08090a] flex items-center gap-2"
+          className="p-3 border-t border-white/[0.08] bg-canvas flex items-center gap-2"
         >
           <input
             type="text"
@@ -206,13 +206,13 @@ export const AskPrismDrawer: React.FC<AskPrismDrawerProps> = ({
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about leaks, ults, crossfires, practice plan..."
             aria-label="Ask PRISM tactical question"
-            className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-white/15 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            className="flex-1 min-w-0 px-3 py-2 rounded-[6px] bg-surface border border-white/[0.10] text-xs text-bone placeholder:text-ink-3 focus:outline-none focus:border-prism/50"
           />
           <button
             type="submit"
             disabled={!input.trim()}
             aria-label="Send question"
-            className="p-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 transition-colors"
+            className="p-2 rounded-[6px] bg-prism hover:bg-prism-soft disabled:opacity-40 text-prism-ink transition-colors"
           >
             <Send className="w-4 h-4" />
           </button>

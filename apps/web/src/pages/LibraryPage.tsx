@@ -2386,7 +2386,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                     return (
                       <div
                         key={g.groupId}
-                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-emerald-400/30 text-xs"
+                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-[6px] bg-canvas border border-prism/30 text-xs"
                       >
                         <div className="text-slate-200">
                           <span className="font-semibold text-white">{first.mapName}</span>{" "}

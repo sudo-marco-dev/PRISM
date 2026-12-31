@@ -25,9 +25,9 @@ function fmtClock(ms: number): string {
 }
 
 function cellTone(score: number): string {
-  if (score >= 70) return "bg-emerald-500/20 border-emerald-400/40 text-emerald-200";
-  if (score >= 48) return "bg-cyan-500/15 border-cyan-400/30 text-cyan-200";
-  return "bg-amber-500/15 border-amber-400/30 text-amber-200";
+  if (score >= 70) return "bg-prism/12 border-prism/35 text-prism-hi";
+  if (score >= 48) return "bg-raised border-white/[0.12] text-bone";
+  return "bg-amber-500/10 border-amber-500/30 text-amber-200";
 }
 
 export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
@@ -79,7 +79,7 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
 
   if (duos.length === 0) {
     return (
-      <div className="p-4 rounded-xl bg-slate-900/50 border border-white/10 text-xs text-slate-400">
+      <div className="p-4 rounded-lg bg-surface border border-white/[0.08] text-xs text-ink-3">
         No teammate duo synergy data available for this selection yet.
       </div>
     );
@@ -89,19 +89,19 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
     <div className="space-y-4" data-testid="duo-synergy-matrix">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
-            <Users className="w-4 h-4 text-emerald-400" />
+          <h3 className="text-sm font-semibold text-bone flex items-center gap-1.5">
+            <Users className="w-4 h-4 text-prism" />
             {title}
           </h3>
-          <p className="text-[11px] text-slate-400">{subtitle}</p>
+          <p className="text-[11px] text-ink-3">{subtitle}</p>
         </div>
         {matchAnalysis && (
-          <div className="flex items-center gap-2 text-[11px] font-mono">
-            <span className="px-2 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-emerald-300">
+          <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+            <span className="px-2 py-1 rounded-[6px] bg-prism/12 border border-prism/30 text-prism-hi">
               {matchAnalysis.teamSummary[focusTeam].crossfireKills} Crossfires (
               {matchAnalysis.teamSummary[focusTeam].crossfireRatePct}%)
             </span>
-            <span className="px-2 py-1 rounded-md bg-amber-500/15 border border-amber-400/30 text-amber-300">
+            <span className="px-2 py-1 rounded-[6px] bg-amber-500/12 border border-amber-500/30 text-amber-300">
               {matchAnalysis.teamSummary[focusTeam].stackedWarnings} Stacked
             </span>
           </div>
@@ -113,36 +113,36 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
         {topDuos.map((d) => (
           <div
             key={d.pairKey}
-            className="p-3 rounded-xl bg-slate-900/70 border border-white/10 flex flex-col justify-between gap-2"
+            className="p-3 rounded-lg bg-surface border border-white/[0.08] flex flex-col justify-between gap-2"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold text-slate-100 truncate">
+              <div className="text-xs font-semibold text-bone truncate">
                 {d.playerAIgn} + {d.playerBIgn}
               </div>
               <span
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${cellTone(d.synergyScore)}`}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums border ${cellTone(d.synergyScore)}`}
               >
                 {d.synergyScore}
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-1 text-[10px] text-slate-400 font-mono">
+            <div className="grid grid-cols-3 gap-1 text-[10px] text-ink-3 font-mono tabular-nums">
               <div>
-                <div className="text-slate-200 font-semibold">{Math.round(d.tradeRatePct)}%</div>
+                <div className="text-bone font-semibold">{Math.round(d.tradeRatePct)}%</div>
                 <div>Trade</div>
               </div>
               <div>
-                <div className="text-emerald-300 font-semibold">{d.crossfireKills}</div>
+                <div className="text-prism font-semibold">{d.crossfireKills}</div>
                 <div>Crossfire</div>
               </div>
               <div>
-                <div className={d.stackedWarnings > 0 ? "text-amber-300 font-semibold" : "text-slate-300"}>
+                <div className={d.stackedWarnings > 0 ? "text-amber-300 font-semibold" : "text-ink-2"}>
                   {d.stackedWarnings}
                 </div>
                 <div>Stacked</div>
               </div>
             </div>
             {"matchesTogether" in d && (
-              <div className="text-[10px] text-slate-500">
+              <div className="text-[10px] text-ink-3 font-mono tabular-nums">
                 {d.matchesTogether} map{d.matchesTogether === 1 ? "" : "s"} ·{" "}
                 {d.tradesForEachOther}/{d.tradeOpportunities} trades
               </div>
@@ -153,11 +153,11 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
 
       {/* N x N Synergy Matrix Table */}
       {players.length >= 2 && (
-        <div className="overflow-x-auto rounded-xl bg-slate-900/50 border border-white/10">
+        <div className="overflow-x-auto rounded-lg bg-surface border border-white/[0.08]">
           <table className="w-full text-left border-collapse text-[11px]">
             <thead>
-              <tr className="border-b border-white/10 text-slate-400">
-                <th className="p-2.5 font-semibold sticky left-0 bg-slate-950/95 z-10">Player</th>
+              <tr className="border-b border-white/[0.08] bg-canvas text-ink-3">
+                <th className="p-2.5 font-semibold sticky left-0 bg-canvas z-10">Player</th>
                 {players.map((p) => (
                   <th key={p.id} className="p-2 text-center font-semibold whitespace-nowrap">
                     {p.ign}
@@ -167,14 +167,14 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
             </thead>
             <tbody>
               {players.map((rowP) => (
-                <tr key={rowP.id} className="border-b border-white/5 last:border-b-0">
-                  <td className="p-2.5 font-semibold text-slate-200 sticky left-0 bg-slate-950/95 z-10 whitespace-nowrap">
+                <tr key={rowP.id} className="border-b border-white/[0.06] last:border-b-0">
+                  <td className="p-2.5 font-semibold text-bone sticky left-0 bg-surface z-10 whitespace-nowrap">
                     {rowP.ign}
                   </td>
                   {players.map((colP) => {
                     if (rowP.id === colP.id) {
                       return (
-                        <td key={colP.id} className="p-1.5 text-center text-slate-600 font-mono">
+                        <td key={colP.id} className="p-1.5 text-center text-ink-3/50 font-mono">
                           —
                         </td>
                       );
@@ -182,7 +182,7 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
                     const pair = pairLookup.get(`${rowP.id}::${colP.id}`);
                     if (!pair) {
                       return (
-                        <td key={colP.id} className="p-1.5 text-center text-slate-600 font-mono">
+                        <td key={colP.id} className="p-1.5 text-center text-ink-3/50 font-mono">
                           ·
                         </td>
                       );
@@ -190,10 +190,10 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
                     return (
                       <td key={colP.id} className="p-1.5 text-center">
                         <div
-                          className={`px-2 py-1 rounded-md border font-mono leading-tight ${cellTone(pair.synergyScore)}`}
+                          className={`px-2 py-1 rounded-[5px] border font-mono tabular-nums leading-tight ${cellTone(pair.synergyScore)}`}
                           title={`${rowP.ign} + ${colP.ign}: Synergy ${pair.synergyScore} | Trade ${Math.round(pair.tradeRatePct)}% (${pair.tradesForEachOther}/${pair.tradeOpportunities}) | Crossfires ${pair.crossfireKills} | Stacked ${pair.stackedWarnings}`}
                         >
-                          <div className="font-bold">{Math.round(pair.tradeRatePct)}%</div>
+                          <div className="font-semibold">{Math.round(pair.tradeRatePct)}%</div>
                           <div className="text-[9px] opacity-80">
                             {pair.crossfireKills} CF · {pair.synergyScore}
                           </div>
@@ -211,13 +211,13 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
       {/* Single-Match Clickable Crossfire & Stacked Feeds */}
       {matchAnalysis && onSeekMs && (teamCrossfires.length > 0 || teamStacks.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-xl bg-slate-900/50 border border-white/10 p-3 space-y-2">
-            <div className="text-xs font-semibold text-emerald-300 flex items-center gap-1.5">
+          <div className="rounded-lg bg-surface border border-white/[0.08] p-3 space-y-2">
+            <div className="text-xs font-semibold text-prism flex items-center gap-1.5">
               <Crosshair className="w-3.5 h-3.5" />
               Crossfire Kills ({teamCrossfires.length})
             </div>
             {teamCrossfires.length === 0 ? (
-              <div className="text-[11px] text-slate-500">No 50°–140° crossfire kills detected.</div>
+              <div className="text-[11px] text-ink-3">No 50°–140° crossfire kills detected.</div>
             ) : (
               <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                 {teamCrossfires.map((cf, idx) => (
@@ -225,19 +225,19 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => onSeekMs(Math.max(0, cf.tMs - 1500))}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-white/10 hover:border-emerald-400/50 text-left text-xs transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] bg-canvas border border-white/[0.08] hover:border-prism/40 text-left text-xs transition-colors"
                   >
                     <div className="min-w-0 truncate">
-                      <span className="font-semibold text-slate-100">{cf.killerIgn}</span>
-                      <span className="text-slate-400"> + </span>
-                      <span className="font-semibold text-emerald-300">{cf.partnerIgn}</span>
-                      <span className="text-slate-400"> → {cf.victimIgn}</span>
+                      <span className="font-semibold text-bone">{cf.killerIgn}</span>
+                      <span className="text-ink-3"> + </span>
+                      <span className="font-semibold text-prism">{cf.partnerIgn}</span>
+                      <span className="text-ink-3"> → {cf.victimIgn}</span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                    <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-prism/12 text-prism-hi">
                         {cf.angleDeg}°
                       </span>
-                      <span className="text-cyan-300">{fmtClock(cf.tMs)}</span>
+                      <span className="text-ink-2">{fmtClock(cf.tMs)}</span>
                     </div>
                   </button>
                 ))}
@@ -245,13 +245,13 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
             )}
           </div>
 
-          <div className="rounded-xl bg-slate-900/50 border border-white/10 p-3 space-y-2">
+          <div className="rounded-lg bg-surface border border-white/[0.08] p-3 space-y-2">
             <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5" />
               Stacked / Lined-Up Warnings ({teamStacks.length})
             </div>
             {teamStacks.length === 0 ? (
-              <div className="text-[11px] text-slate-500">Clean angle spacing — zero lined-up collateral risks!</div>
+              <div className="text-[11px] text-ink-3">Clean angle spacing — zero lined-up collateral risks!</div>
             ) : (
               <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                 {teamStacks.map((sw, idx) => (
@@ -259,21 +259,21 @@ export const DuoSynergyMatrix: React.FC<DuoSynergyMatrixProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => onSeekMs(Math.max(0, sw.tMs - 1000))}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-white/10 hover:border-amber-400/50 text-left text-xs transition-colors"
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] bg-canvas border border-white/[0.08] hover:border-amber-500/40 text-left text-xs transition-colors"
                   >
                     <div className="min-w-0 truncate">
-                      <span className="font-semibold text-slate-100">{sw.playerAIgn}</span>
-                      <span className="text-slate-400"> & </span>
-                      <span className="font-semibold text-slate-100">{sw.playerBIgn}</span>
-                      <span className="text-slate-400 text-[11px]"> ({sw.separationM}m apart)</span>
+                      <span className="font-semibold text-bone">{sw.playerAIgn}</span>
+                      <span className="text-ink-3"> &amp; </span>
+                      <span className="font-semibold text-bone">{sw.playerBIgn}</span>
+                      <span className="text-ink-3 text-[11px]"> ({sw.separationM}m apart)</span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 font-mono text-[10px]">
+                    <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums text-[10px]">
                       {sw.punished && (
-                        <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">
+                        <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">
                           Punished
                         </span>
                       )}
-                      <span className="text-cyan-300">{fmtClock(sw.tMs)}</span>
+                      <span className="text-ink-2">{fmtClock(sw.tMs)}</span>
                     </div>
                   </button>
                 ))}

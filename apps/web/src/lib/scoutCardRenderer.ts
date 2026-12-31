@@ -51,16 +51,16 @@ function drawHeatmapBackdrop(
   const innerH = box.h - pad * 2;
 
   ctx.save();
-  drawRoundedRect(ctx, box.x, box.y, box.w, box.h, 18);
-  ctx.fillStyle = "rgba(12, 16, 22, 0.86)";
+  drawRoundedRect(ctx, box.x, box.y, box.w, box.h, 12);
+  ctx.fillStyle = "#101214";
   ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+  ctx.strokeStyle = "rgba(244, 245, 247, 0.08)";
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.clip();
 
-  // Subtle tactical grid inside map card
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.07)";
+  // Subtle calibration grid inside map card
+  ctx.strokeStyle = "rgba(244, 245, 247, 0.04)";
   ctx.lineWidth = 1;
   for (let gx = box.x; gx < box.x + box.w; gx += 40) {
     ctx.beginPath();
@@ -86,7 +86,7 @@ function drawHeatmapBackdrop(
     const ny = ((k.z! - b.minZ) / spanZ) * innerH + box.y + pad;
 
     const col = isVictim
-      ? "rgba(244, 63, 94, 0.65)"
+      ? "rgba(251, 113, 133, 0.65)"
       : "rgba(212, 255, 59, 0.62)";
     const grad = ctx.createRadialGradient(nx, ny, 1, nx, ny, isVictim ? 16 : 22);
     grad.addColorStop(0, col);
@@ -104,7 +104,7 @@ function drawHeatmapBackdrop(
 
   // Subtle corner label
   ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+  ctx.fillStyle = "#8a92a2";
   ctx.textAlign = "left";
   ctx.fillText(
     filterPlayerId ? "PLAYER KILL / DEATH HEATMAP" : "MATCH COMBAT HEATMAP",
@@ -115,7 +115,7 @@ function drawHeatmapBackdrop(
 }
 
 /**
- * Renders a crisp dark-tactical PRISM Scout Card directly onto an HTMLCanvasElement.
+ * Renders a crisp Obsidian Zero PRISM Scout Card directly onto an HTMLCanvasElement.
  * Supports 1200x675 (16:9 Match Card) and 1080x1350 (4:5 Player Flex Card).
  */
 export function renderScoutCardToCanvas(
@@ -139,27 +139,28 @@ export function renderScoutCardToCanvas(
   const mapName = getTacticalMapById(replay.meta.mapId)?.displayName ?? replay.meta.mapName;
   const modeUpper = replay.meta.mode.toUpperCase();
 
-  // 1. Deep Tactical Dark Background + Atmospheric Accent Glows
-  ctx.fillStyle = "#07090d";
+  // 1. Pure Obsidian Zero Background + Restrained Acid Lime Atmospheric Glow
+  ctx.fillStyle = "#08090a";
   ctx.fillRect(0, 0, W, H);
 
-  const glow1 = ctx.createRadialGradient(W * 0.12, H * 0.1, 20, W * 0.12, H * 0.1, W * 0.65);
-  glow1.addColorStop(0, won ? "rgba(212, 255, 59, 0.14)" : "rgba(56, 189, 248, 0.14)");
+  const glow1 = ctx.createRadialGradient(W * 0.14, H * 0.1, 20, W * 0.14, H * 0.1, W * 0.58);
+  glow1.addColorStop(0, won ? "rgba(212, 255, 59, 0.11)" : "rgba(251, 113, 133, 0.09)");
   glow1.addColorStop(1, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = glow1;
   ctx.fillRect(0, 0, W, H);
 
-  const glow2 = ctx.createRadialGradient(W * 0.88, H * 0.88, 20, W * 0.88, H * 0.88, W * 0.55);
-  glow2.addColorStop(0, "rgba(56, 189, 248, 0.10)");
-  glow2.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = glow2;
-  ctx.fillRect(0, 0, W, H);
-
-  // Outer sleek border frame
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 24);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
-  ctx.lineWidth = 2;
+  // Outer sleek border frame + signature PRISM corner crosshair ticks
+  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 14);
+  ctx.strokeStyle = "rgba(244, 245, 247, 0.10)";
+  ctx.lineWidth = 1.5;
   ctx.stroke();
+
+  ctx.fillStyle = "#d4ff3b";
+  ctx.fillRect(24, 24, 18, 2);
+  ctx.fillRect(24, 24, 2, 18);
+  ctx.fillStyle = "rgba(244, 245, 247, 0.25)";
+  ctx.fillRect(W - 42, H - 26, 18, 2);
+  ctx.fillRect(W - 26, H - 42, 2, 18);
 
   // Top Header Strip
   ctx.font = "800 22px system-ui, -apple-system, sans-serif";
@@ -168,17 +169,17 @@ export function renderScoutCardToCanvas(
   ctx.fillText("PRISM", 58, 76);
 
   ctx.font = "600 14px ui-monospace, SFMono-Regular, Menlo, monospace";
-  ctx.fillStyle = "#94a3b8";
+  ctx.fillStyle = "#8a92a2";
   ctx.fillText("PACKET REPLAY INTEL · SCRIM SCOUT CARD", 142, 75);
 
   const resBadgeText = won ? "VICTORY" : usScore === oppScore ? "DRAW" : "DEFEAT";
-  const resBadgeCol = won ? "#22c55e" : usScore === oppScore ? "#eab308" : "#f43f5e";
-  ctx.font = "800 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+  const resBadgeCol = won ? "#d4ff3b" : usScore === oppScore ? "#fbbf24" : "#fb7185";
+  ctx.font = "800 15px ui-monospace, SFMono-Regular, Menlo, monospace";
   const rbw = ctx.measureText(resBadgeText).width + 28;
-  drawRoundedRect(ctx, W - 58 - rbw, 52, rbw, 34, 8);
-  ctx.fillStyle = `${resBadgeCol}28`;
+  drawRoundedRect(ctx, W - 58 - rbw, 52, rbw, 34, 6);
+  ctx.fillStyle = `${resBadgeCol}20`;
   ctx.fill();
-  ctx.strokeStyle = resBadgeCol;
+  ctx.strokeStyle = `${resBadgeCol}80`;
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.fillStyle = resBadgeCol;
@@ -218,59 +219,64 @@ export function renderScoutCardToCanvas(
   if (!isPlayer) {
     // ===== 16:9 MATCH CARD (1200 x 675) =====
     ctx.textAlign = "left";
-    ctx.font = "700 20px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#38bdf8";
+    ctx.font = "700 18px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = "#a0a6b2";
     ctx.fillText(`${mapName.toUpperCase()}  ·  ${modeUpper}`, 58, 134);
 
     // Big Scoreline
     ctx.font = "900 72px system-ui, -apple-system, sans-serif";
-    ctx.fillStyle = "#f8fafc";
+    ctx.fillStyle = "#f4f5f7";
     ctx.fillText(`${usScore}`, 58, 224);
     const sUsW = ctx.measureText(`${usScore}`).width;
-    ctx.fillStyle = "#475569";
+    ctx.fillStyle = "#525866";
     ctx.fillText(" – ", 58 + sUsW, 222);
     const dashW = ctx.measureText(" – ").width;
     ctx.fillStyle = "#fb7185";
     ctx.fillText(`${oppScore}`, 58 + sUsW + dashW, 224);
 
     ctx.font = "700 22px system-ui, -apple-system, sans-serif";
-    ctx.fillStyle = "#cbd5e1";
+    ctx.fillStyle = "#a0a6b2";
     ctx.fillText(`${usTeamName}  vs  ${oppTeamName}`, 58, 266);
 
     // Top 3 Players Box
     const top3 = usPlayers.slice(0, 3);
     ctx.font = "700 13px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#8a92a2";
     ctx.fillText("TOP PERFORMERS", 58, 326);
 
     top3.forEach((p, idx) => {
       const st = getStats(p);
       const y = 342 + idx * 82;
-      drawRoundedRect(ctx, 58, y, 540, 70, 12);
-      ctx.fillStyle = idx === 0 ? "rgba(212, 255, 59, 0.08)" : "rgba(15, 23, 42, 0.72)";
+      drawRoundedRect(ctx, 58, y, 540, 70, 8);
+      ctx.fillStyle = idx === 0 ? "#171a1f" : "#101214";
       ctx.fill();
-      ctx.strokeStyle = idx === 0 ? "rgba(212, 255, 59, 0.45)" : "rgba(255, 255, 255, 0.08)";
+      ctx.strokeStyle = idx === 0 ? "rgba(212, 255, 59, 0.40)" : "rgba(244, 245, 247, 0.08)";
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
+      if (idx === 0) {
+        ctx.fillStyle = "#d4ff3b";
+        ctx.fillRect(58, y + 10, 3, 50);
+      }
+
       ctx.font = "800 20px system-ui, -apple-system, sans-serif";
-      ctx.fillStyle = idx === 0 ? "#d4ff3b" : "#f8fafc";
+      ctx.fillStyle = idx === 0 ? "#d4ff3b" : "#f4f5f7";
       ctx.textAlign = "left";
       ctx.fillText(idx === 0 ? `★ ${p.ign}` : p.ign, 78, y + 32);
 
       const kd = st.deaths > 0 ? (st.kills / st.deaths).toFixed(2) : `${st.kills}.00`;
       ctx.font = "600 14px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.fillStyle = "#94a3b8";
+      ctx.fillStyle = "#8a92a2";
       ctx.fillText(`${st.kills}K / ${st.deaths}D / ${st.assists}A  ·  ${kd} K/D`, 78, y + 54);
 
       const rt = ratingById.get(p.id);
       if (rt !== undefined) {
         ctx.textAlign = "right";
         ctx.font = "800 24px ui-monospace, SFMono-Regular, Menlo, monospace";
-        ctx.fillStyle = "#38bdf8";
+        ctx.fillStyle = idx === 0 ? "#d4ff3b" : "#f4f5f7";
         ctx.fillText(rt.toFixed(2), 580, y + 42);
         ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-        ctx.fillStyle = "#64748b";
+        ctx.fillStyle = "#8a92a2";
         ctx.fillText("RATING", 580, y + 58);
       }
     });
@@ -281,11 +287,11 @@ export function renderScoutCardToCanvas(
     // Footer Note
     ctx.textAlign = "left";
     ctx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#64748b";
+    ctx.fillStyle = "#8a92a2";
     ctx.fillText(
       input.debrief?.nextSessionGoal
         ? `COACH FOCUS: ${input.debrief.nextSessionGoal.slice(0, 88)}`
-        : "Generated locally by PRISM · Zero cloud watermark lock-in",
+        : "Generated locally by PRISM · Real .bin telemetry",
       58,
       622,
     );
@@ -301,26 +307,26 @@ export function renderScoutCardToCanvas(
     const archetype = deriveArchetype(tst.kills, tst.deaths, tst.objectiveTicks, tst.assists);
 
     // Archetype Pill
-    ctx.font = "800 16px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
     const aw = ctx.measureText(archetype).width + 32;
-    drawRoundedRect(ctx, 58, 120, aw, 36, 999);
-    ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+    drawRoundedRect(ctx, 58, 120, aw, 36, 6);
+    ctx.fillStyle = "rgba(212, 255, 59, 0.12)";
     ctx.fill();
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = "rgba(212, 255, 59, 0.40)";
     ctx.lineWidth = 1.5;
     ctx.stroke();
-    ctx.fillStyle = "#7dd3fc";
+    ctx.fillStyle = "#e2ff70";
     ctx.textAlign = "center";
     ctx.fillText(archetype, 58 + aw / 2, 144);
 
     // Giant Player IGN
     ctx.textAlign = "left";
     ctx.font = "900 76px system-ui, -apple-system, sans-serif";
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = "#f4f5f7";
     ctx.fillText(target.ign.slice(0, 16), 58, 240);
 
-    ctx.font = "700 24px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#94a3b8";
+    ctx.font = "700 22px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = "#a0a6b2";
     ctx.fillText(
       `${usTeamName}  ·  ${mapName.toUpperCase()} ${modeUpper}  (${usScore}–${oppScore})`,
       58,
@@ -330,9 +336,9 @@ export function renderScoutCardToCanvas(
     // 4-Stat Hero Grid
     const statCards: Array<[string, string, string]> = [
       ["RATING", rt !== undefined ? rt.toFixed(2) : "—", "#d4ff3b"],
-      ["K / D / A", `${tst.kills}/${tst.deaths}/${tst.assists}`, "#38bdf8"],
-      ["K/D RATIO", kd, "#34d399"],
-      ["DAMAGE", `${Math.round(tst.damage)}`, "#f8fafc"],
+      ["K / D / A", `${tst.kills}/${tst.deaths}/${tst.assists}`, "#f4f5f7"],
+      ["K/D RATIO", kd, "#e2ff70"],
+      ["DAMAGE", `${Math.round(tst.damage)}`, "#f4f5f7"],
     ];
 
     statCards.forEach(([label, val, col], idx) => {
@@ -340,15 +346,15 @@ export function renderScoutCardToCanvas(
       const rowIdx = Math.floor(idx / 2);
       const bx = 58 + colIdx * 490;
       const by = 336 + rowIdx * 150;
-      drawRoundedRect(ctx, bx, by, 470, 130, 16);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+      drawRoundedRect(ctx, bx, by, 470, 130, 10);
+      ctx.fillStyle = "#101214";
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.strokeStyle = "rgba(244, 245, 247, 0.08)";
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
-      ctx.fillStyle = "#94a3b8";
+      ctx.font = "700 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = "#8a92a2";
       ctx.textAlign = "left";
       ctx.fillText(label, bx + 26, by + 40);
 
@@ -362,8 +368,8 @@ export function renderScoutCardToCanvas(
 
     // Footer Branding
     ctx.textAlign = "left";
-    ctx.font = "700 16px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "#64748b";
+    ctx.font = "700 15px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = "#8a92a2";
     ctx.fillText("PRISM ESPORTS TELEMETRY · REAL .BIN PACKET DATA", 58, 1280);
   }
 }

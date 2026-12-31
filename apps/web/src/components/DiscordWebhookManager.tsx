@@ -145,7 +145,7 @@ export const DiscordWebhookManager: React.FC<DiscordWebhookManagerProps> = ({
         className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-white/[0.02] transition-colors text-left"
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-7 h-7 rounded-[6px] border border-indigo-400/35 bg-indigo-500/15 text-indigo-300 flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 rounded-[6px] border border-white/[0.10] bg-canvas text-prism flex items-center justify-center shrink-0">
             <Bell className="w-3.5 h-3.5" aria-hidden="true" />
           </span>
           <div className="min-w-0">
@@ -244,7 +244,7 @@ export const DiscordWebhookManager: React.FC<DiscordWebhookManagerProps> = ({
                   type="button"
                   disabled={saving || testing}
                   onClick={() => void handleTest()}
-                  className="h-[36px] px-3 rounded-[6px] border border-indigo-400/40 bg-indigo-500/15 text-indigo-200 font-medium inline-flex items-center gap-1.5 hover:bg-indigo-500/25 disabled:opacity-45"
+                  className="h-[36px] px-3 rounded-[6px] border border-white/[0.12] bg-canvas text-bone font-medium inline-flex items-center gap-1.5 hover:bg-raised hover:border-prism/40 disabled:opacity-45 transition-colors"
                 >
                   {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                   Send Test

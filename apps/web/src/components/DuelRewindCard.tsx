@@ -31,35 +31,35 @@ export const DuelRewindCard: React.FC<DuelRewindCardProps> = ({
   return (
     <div
       data-testid="duel-rewind-card"
-      className="w-[min(360px,calc(100vw-1.5rem))] rounded-xl border border-cyan-400/35 bg-[#0c0f14]/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-xs"
+      className="prism-ticks w-[min(360px,calc(100vw-1.5rem))] rounded-lg border border-white/[0.14] bg-surface/95 backdrop-blur-md shadow-2xl p-3 space-y-2.5 text-xs"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+          <div className="flex items-center gap-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-prism">
             <Crosshair className="w-3.5 h-3.5" />
             <span>1v1 Duel Forensics · {fmtClock(duel.tMs)}</span>
           </div>
-          <div className="mt-0.5 text-sm font-bold text-white truncate">
-            <span className={killerIsUs ? "text-prism-soft" : "text-rose-300"}>
+          <div className="mt-0.5 text-sm font-semibold text-bone truncate">
+            <span className={killerIsUs ? "text-prism" : "text-rose-400"}>
               {duel.killerIgn}
             </span>{" "}
-            <span className="text-slate-500 font-normal">elim</span>{" "}
-            <span className={victimIsUs ? "text-prism-soft" : "text-rose-300"}>
+            <span className="text-ink-3 font-normal">elim</span>{" "}
+            <span className={victimIsUs ? "text-prism" : "text-rose-400"}>
               {duel.victimIgn}
             </span>
           </div>
-          <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-1.5 mt-0.5">
-            <span>{duel.weaponName}</span>
+          <div className="text-[11px] text-ink-3 font-mono tabular-nums flex flex-wrap items-center gap-1.5 mt-0.5">
+            <span className="font-sans">{duel.weaponName}</span>
             {duel.distanceM !== null && <span>· {duel.distanceM}m</span>}
             {duel.elevationDeltaM !== null && Math.abs(duel.elevationDeltaM) >= 1.2 && (
-              <span className={duel.elevationDeltaM > 0 ? "text-sky-300" : "text-amber-300"}>
+              <span className={duel.elevationDeltaM > 0 ? "text-prism-soft" : "text-amber-300"}>
                 · {duel.elevationDeltaM > 0 ? "+" : ""}
                 {duel.elevationDeltaM}m {duel.elevationDeltaM > 0 ? "↑" : "↓"}
               </span>
             )}
             {duel.headshot && (
-              <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 font-bold text-[10px]">
+              <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold text-[10px]">
                 HS
               </span>
             )}
@@ -69,43 +69,47 @@ export const DuelRewindCard: React.FC<DuelRewindCardProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close duel forensics"
-          className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10"
+          className="p-1 rounded-[5px] text-ink-3 hover:text-bone hover:bg-white/[0.06]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Head-to-Head Comparison Grid */}
-      <div className="grid grid-cols-[1fr_auto_1fr] gap-1.5 rounded-lg bg-slate-950/80 border border-white/10 p-2 font-mono text-[11px]">
-        <div className="text-left font-bold truncate text-emerald-300">{duel.killerIgn}</div>
-        <div className="text-center text-[10px] text-slate-500 uppercase">Stat</div>
-        <div className="text-right font-bold truncate text-rose-300">{duel.victimIgn}</div>
+      <div className="grid grid-cols-[1fr_auto_1fr] gap-1.5 rounded-[6px] bg-canvas border border-white/[0.08] p-2 font-mono tabular-nums text-[11px]">
+        <div className={`text-left font-semibold truncate ${killerIsUs ? "text-prism" : "text-rose-400"}`}>
+          {duel.killerIgn}
+        </div>
+        <div className="text-center text-[10px] text-ink-3 uppercase">Stat</div>
+        <div className={`text-right font-semibold truncate ${victimIsUs ? "text-prism" : "text-rose-400"}`}>
+          {duel.victimIgn}
+        </div>
 
-        <div className="text-left text-slate-100">
+        <div className="text-left text-bone">
           {duel.killerPreAimErrorDeg !== null ? `${duel.killerPreAimErrorDeg}°` : "—"}
         </div>
-        <div className="text-center text-[10px] text-slate-400 font-sans">Pre-Aim Err</div>
-        <div className="text-right text-slate-100">
+        <div className="text-center text-[10px] text-ink-3 font-sans">Pre-Aim Err</div>
+        <div className="text-right text-bone">
           {duel.victimPreAimErrorDeg !== null ? `${duel.victimPreAimErrorDeg}°` : "—"}
         </div>
 
-        <div className="text-left text-slate-200 capitalize">{duel.killerStance}</div>
-        <div className="text-center text-[10px] text-slate-400 font-sans">Stance</div>
-        <div className="text-right text-slate-200 capitalize">{duel.victimStance}</div>
+        <div className="text-left text-ink-2 capitalize">{duel.killerStance}</div>
+        <div className="text-center text-[10px] text-ink-3 font-sans">Stance</div>
+        <div className="text-right text-ink-2 capitalize">{duel.victimStance}</div>
 
-        <div className="text-left text-slate-200">
+        <div className="text-left text-ink-2">
           {duel.killerHpBefore !== null ? `${duel.killerHpBefore} HP` : "—"}
         </div>
-        <div className="text-center text-[10px] text-slate-400 font-sans">HP Before</div>
-        <div className="text-right text-slate-200">
+        <div className="text-center text-[10px] text-ink-3 font-sans">HP Before</div>
+        <div className="text-right text-ink-2">
           {duel.victimHpBefore !== null ? `${duel.victimHpBefore} HP` : "—"}
         </div>
 
-        <div className="text-left text-slate-300">
+        <div className="text-left text-ink-2">
           {duel.killerPingMs !== null ? `${duel.killerPingMs}ms` : "—"}
         </div>
-        <div className="text-center text-[10px] text-slate-400 font-sans">Ping</div>
-        <div className="text-right text-slate-300">
+        <div className="text-center text-[10px] text-ink-3 font-sans">Ping</div>
+        <div className="text-right text-ink-2">
           {duel.victimPingMs !== null ? `${duel.victimPingMs}ms` : "—"}
         </div>
       </div>
@@ -113,24 +117,24 @@ export const DuelRewindCard: React.FC<DuelRewindCardProps> = ({
       {/* Tactical Tags: First Shot, Trade, Crossfire */}
       <div className="flex flex-wrap gap-1.5 text-[10px]">
         {duel.firstShotAdvantageMs !== null && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 font-mono">
-            <Zap className="w-3 h-3" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-prism/12 border border-prism/30 text-prism-hi font-mono tabular-nums">
+            <Zap className="w-3 h-3 text-prism" />
             1st Shot: {duel.firstShotAdvantageMs >= 0 ? "+" : ""}
             {duel.firstShotAdvantageMs}ms
           </span>
         )}
         {duel.traded ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 font-mono">
-            <ShieldCheck className="w-3 h-3" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-prism/12 border border-prism/30 text-prism-hi font-mono">
+            <ShieldCheck className="w-3 h-3 text-prism" />
             Traded in {(duel.traded.tradedInMs / 1000).toFixed(1)}s ({duel.traded.traderIgn})
           </span>
         ) : (
-          <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-white/10 text-slate-400">
+          <span className="px-2 py-0.5 rounded bg-canvas border border-white/[0.08] text-ink-3">
             Untraded
           </span>
         )}
         {duel.crossfire && (
-          <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 font-mono">
+          <span className="px-2 py-0.5 rounded bg-raised border border-white/[0.12] text-bone font-mono">
             {duel.crossfire.angleDeg}° CF w/ {duel.crossfire.partnerIgn}
           </span>
         )}
@@ -141,18 +145,18 @@ export const DuelRewindCard: React.FC<DuelRewindCardProps> = ({
         <button
           type="button"
           onClick={onRewind3s}
-          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold text-[11px] transition-colors"
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[6px] bg-canvas hover:bg-raised border border-white/[0.10] text-bone font-medium text-[11px] transition-colors"
         >
-          <RotateCcw className="w-3.5 h-3.5 text-cyan-300" />
+          <RotateCcw className="w-3.5 h-3.5 text-ink-2" />
           Rewind 3s
         </button>
         <button
           type="button"
           onClick={onToggleLoop}
-          className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg font-semibold text-[11px] border transition-colors ${
+          className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-[6px] font-semibold text-[11px] border transition-colors ${
             looping
-              ? "bg-cyan-500 text-slate-950 border-cyan-300"
-              : "bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/40"
+              ? "bg-prism text-prism-ink border-prism"
+              : "bg-prism/12 hover:bg-prism/20 text-prism-hi border-prism/35"
           }`}
         >
           <Repeat className="w-3.5 h-3.5" />
