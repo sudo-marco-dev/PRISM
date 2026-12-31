@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Award,
   BarChart2,
+  Bot,
   CheckCircle2,
   Cpu,
   Crosshair,
@@ -16,6 +17,7 @@ import {
   Ghost,
   Heart,
   Image as ImageIcon,
+  Layers,
   Loader2,
   MapPin,
   Maximize2,
@@ -27,7 +29,9 @@ import {
   RotateCcw,
   Save,
   Shield,
+  Sparkles,
   Trash2,
+  Tv,
   Upload,
   Users,
   X,
@@ -47,6 +51,8 @@ import { CoachingInsightsPanel } from "../components/CoachingInsightsPanel";
 import { DuoSynergyMatrix } from "../components/DuoSynergyMatrix";
 import { ReplayCanvas } from "../components/ReplayCanvas";
 import { UltEconomyTimeline } from "../components/UltEconomyTimeline";
+import { ScoutCardModal } from "../components/ScoutCardModal";
+import { AskPrismDrawer } from "../components/AskPrismDrawer";
 import { useAuth } from "../context/AuthContext";
 import { fetchCloudReplayInstant, fetchCloudReplays } from "../lib/cloudApi";
 import {
@@ -84,6 +90,7 @@ import {
   fetchReplayDetail,
   fetchReplays,
   fetchReplayUtility,
+  fetchStrats,
   mergeReplayPov,
   patchReplay,
   triggerBlobDownload,
@@ -95,6 +102,7 @@ import {
   type ReplayAnalyticsResponse,
   type ReplayDetailResponse,
   type ReplaySummary,
+  type StratRecord,
 } from "../lib/api";
 import { PngChunksModal } from "../components/PngChunksModal";
 import {
@@ -116,6 +124,8 @@ export interface ReplayPageProps {
   initialTimeMs?: number;
   initialViewMode?: ReplayViewMode;
   initialFilmRoomId?: string | null;
+  casterMode?: boolean;
+  onToggleCasterMode?: (next: boolean) => void;
   isActive?: boolean;
   seekRequest?: { timeMs: number; nonce: number } | null;
   onViewModeChange?: (mode: ReplayViewMode) => void;
@@ -128,6 +138,8 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   initialTimeMs = 0,
   initialViewMode = "replay",
   initialFilmRoomId = null,
+  casterMode = false,
+  onToggleCasterMode,
   isActive = true,
   seekRequest = null,
   onViewModeChange,
@@ -151,6 +163,11 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
   const [ghostReplay, setGhostReplay] = useState<MatchReplayV1 | null>(null);
   const [ghostReplayId, setGhostReplayId] = useState<string>("");
   const [ghostFocusTeam, setGhostFocusTeam] = useState<TeamId | undefined>(undefined);
+  const [mapStrats, setMapStrats] = useState<StratRecord[]>([]);
+  const [selectedStratId, setSelectedStratId] = useState<string>("");
+  const [scoutCardOpen, setScoutCardOpen] = useState(false);
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [casterChroma, setCasterChroma] = useState(false);
   const [followedPlayerId, setFollowedPlayerId] = useState<string | null>(null);
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -318,6 +335,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     setGhostReplay(null);
     setGhostReplayId("");
     setGhostFocusTeam(undefined);
+    setSelectedStratId("");
     setCalibration(null);
     setUserImageUrl(null);
     setAnalytics(null);
@@ -567,6 +585,28 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       ghostAbortRef.current?.abort();
     };
   }, [loadReplay]);
+
+  const currentMapIdStr = detail?.replay.meta.mapId != null ? String(detail.replay.meta.mapId) : "";
+  useEffect(() => {
+    if (!currentMapIdStr) {
+      setMapStrats([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    fetchStrats({ mapId: currentMapIdStr, signal: ctrl.signal })
+      .then((res) => {
+        if (!ctrl.signal.aborted) setMapStrats(res.strats ?? []);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setMapStrats([]);
+      });
+    return () => ctrl.abort();
+  }, [currentMapIdStr]);
+
+  const selectedStrat = useMemo(
+    () => mapStrats.find((s) => s.id === selectedStratId) ?? null,
+    [mapStrats, selectedStratId],
+  );
 
   const handleSelectGhost = async (selectedId: string) => {
     ghostAbortRef.current?.abort();
@@ -1082,7 +1122,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
     (r) => r.mapId === replay.meta.mapId && r.mode === replay.meta.mode,
   );
 
-  const isReplayMode = viewMode === "replay";
+  const isReplayMode = casterMode || viewMode === "replay";
 
   const mobileReplayOverflow = (
     <>
@@ -1094,6 +1134,34 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         <BarChart2 className="w-3.5 h-3.5 text-amber-400" />
         Switch to Match Analysis &amp; Debrief
       </button>
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setCopilotOpen(true)}
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-prism/35 bg-prism/12 text-xs font-medium text-prism-hi"
+        >
+          <Bot className="w-3.5 h-3.5 text-prism" />
+          Ask PRISM
+        </button>
+        <button
+          type="button"
+          onClick={() => setScoutCardOpen(true)}
+          className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-amber-500/35 bg-amber-500/12 text-xs font-medium text-amber-200"
+        >
+          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+          Scout Card
+        </button>
+      </div>
+      {onToggleCasterMode && (
+        <button
+          type="button"
+          onClick={() => onToggleCasterMode(!casterMode)}
+          className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-[6px] border border-emerald-500/30 bg-emerald-500/10 text-xs font-medium text-emerald-200"
+        >
+          <Tv className="w-3.5 h-3.5 text-emerald-400" />
+          {casterMode ? "Exit Caster Radar" : "Open Broadcast Caster Radar"}
+        </button>
+      )}
       {onSelectReplay && switcherReplays.length > 0 && (
         <label className="block space-y-1">
           <span className="text-[11px] font-mono text-ink-3">Switch match</span>
@@ -1133,17 +1201,71 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           ))}
         </PrismSelect>
       </label>
+      <label className="block space-y-1">
+        <span className="text-[11px] font-mono text-ink-3">Strat vs. Reality overlay</span>
+        <PrismSelect
+          aria-label="Playbook strat overlay (mobile)"
+          sheetTitle="Playbook strat overlay"
+          value={selectedStratId}
+          onChange={(e) => setSelectedStratId(e.target.value)}
+          className="w-full min-h-[44px] rounded-[6px] border border-white/10 bg-[#08090a] px-2.5 text-xs text-slate-200"
+        >
+          <option value="">Strat Overlay: None</option>
+          {mapStrats.map((st) => (
+            <option key={st.id} value={st.id}>
+              {st.title}
+            </option>
+          ))}
+        </PrismSelect>
+      </label>
     </>
   );
 
   return (
     <div
+      data-testid={casterMode ? "caster-radar-stage" : undefined}
       className={
-        isReplayMode
-          ? "flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:h-[calc(100dvh-2.5rem)] lg:space-y-2"
-          : "space-y-4"
+        casterMode
+          ? `fixed inset-0 z-[60] flex flex-col overflow-hidden ${casterChroma ? "bg-[#00b140]" : "bg-[#050608]"}`
+          : isReplayMode
+            ? "flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:h-[calc(100dvh-2.5rem)] lg:space-y-2"
+            : "space-y-4"
       }
     >
+      {casterMode && (
+        <div
+          data-testid="caster-radar-pill"
+          className="no-print fixed top-2.5 right-2.5 z-[75] flex items-center gap-1.5 rounded-full border border-white/15 bg-[#08090a]/85 backdrop-blur-md px-2.5 py-1 text-[11px] shadow-xl opacity-85 hover:opacity-100 transition-opacity"
+        >
+          <span className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-300 pr-1 border-r border-white/10">
+            <Tv className="w-3 h-3" />
+            CASTER RADAR
+          </span>
+          <button
+            type="button"
+            data-testid="caster-chroma-toggle"
+            onClick={() => setCasterChroma((v) => !v)}
+            className={`px-2 py-0.5 rounded-full font-medium transition-colors ${
+              casterChroma
+                ? "bg-[#00b140] text-slate-950 font-semibold"
+                : "bg-white/10 text-slate-200 hover:bg-white/20"
+            }`}
+          >
+            {casterChroma ? "Chroma: ON" : "Chroma Green"}
+          </button>
+          {onToggleCasterMode && (
+            <button
+              type="button"
+              data-testid="caster-exit-btn"
+              onClick={() => onToggleCasterMode(false)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 text-slate-200 hover:bg-white/20"
+            >
+              <X className="w-3 h-3" />
+              Exit
+            </button>
+          )}
+        </div>
+      )}
       <OperationProgressModal
         open={busyMerge}
         title="Merging Secondary POV"
@@ -1156,7 +1278,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         }}
       />
       {/* Mobile (<lg) single consolidated safe-area Replay bar (owns top chrome on phones) */}
-      {isReplayMode && (
+      {!casterMode && isReplayMode && (
         <div className="no-print lg:hidden shrink-0 bg-[#101214] border-b border-white/[0.08] prism-safe-top">
           <div className="flex items-center justify-between gap-2 px-2.5 min-h-[44px] py-1 replay-landscape-bar">
             <div className="flex items-center gap-2 min-w-0">
@@ -1240,7 +1362,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       {/* Quiet Top Bar + [2D Replay | Match Analysis] Toggle (Desktop lg+, or mobile Analysis mode) */}
       <div
         className={`no-print shrink-0 ${
-          isReplayMode ? "hidden lg:flex" : "flex flex-col md:flex-row"
+          casterMode ? "hidden" : isReplayMode ? "hidden lg:flex" : "flex flex-col md:flex-row"
         } flex-wrap md:items-center justify-between gap-2.5 rounded-lg border border-white/10 bg-[#101214] px-3.5 py-2`}
       >
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 min-w-0">
@@ -1432,14 +1554,14 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
           </div>
 
           {viewMode === "replay" && (
-            <div className="grid grid-cols-[1fr_auto] sm:flex items-center gap-2 text-xs w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs w-full sm:w-auto">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Ghost className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <PrismSelect
                   aria-label="Ghost comparison match"
                   value={ghostReplayId}
                   onChange={(e) => void handleSelectGhost(e.target.value)}
-                  className="w-full min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2.5 text-sm sm:text-xs text-slate-200 sm:max-w-[180px]"
+                  className="w-full min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2 text-sm sm:text-xs text-slate-200 sm:max-w-[145px]"
                 >
                   <option value="">Ghost: None</option>
                   {compatibleComparisonReplays.map((r) => (
@@ -1449,11 +1571,29 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                   ))}
                 </PrismSelect>
               </div>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Layers className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />
+                <PrismSelect
+                  aria-label="Playbook strat overlay"
+                  data-testid="strat-overlay-select"
+                  value={selectedStratId}
+                  onChange={(e) => setSelectedStratId(e.target.value)}
+                  className="w-full min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 rounded-md border border-white/10 bg-[#08090a] px-2 text-sm sm:text-xs text-slate-200 sm:max-w-[145px]"
+                  title="Strat vs. Reality: overlay a saved Playbook strat synced to round time"
+                >
+                  <option value="">Strat: None</option>
+                  {mapStrats.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.title}
+                    </option>
+                  ))}
+                </PrismSelect>
+              </div>
               <button
                 type="button"
                 data-testid="toggle-inspector-drawer"
                 onClick={() => setInspectorOpen((o) => !o)}
-                className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md border px-3 text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center justify-center gap-1.5 rounded-md border px-2.5 text-sm sm:text-xs font-medium transition-colors whitespace-nowrap ${
                   inspectorOpen
                     ? "border-prism/60 bg-prism/15 text-prism-hi"
                     : "border-white/10 bg-[#08090a] text-slate-200 hover:border-white/25"
@@ -1468,6 +1608,42 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               </button>
             </div>
           )}
+
+          {/* Tier 3 Quick Tools: Ask PRISM Copilot, Scout Card Studio, Broadcast Caster Radar */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              data-testid="open-ask-prism-btn"
+              onClick={() => setCopilotOpen(true)}
+              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-prism/35 bg-prism/10 hover:bg-prism/20 px-2.5 text-xs font-medium text-prism-hi whitespace-nowrap transition-colors"
+              title="Ask PRISM Tactical Copilot (telemetry-grounded Q&A)"
+            >
+              <Bot className="w-3.5 h-3.5 text-prism" />
+              Ask PRISM
+            </button>
+            <button
+              type="button"
+              data-testid="open-scout-card-btn"
+              onClick={() => setScoutCardOpen(true)}
+              className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 px-2.5 text-xs font-medium text-amber-200 whitespace-nowrap transition-colors"
+              title="Generate 16:9 Match Card or 4:5 Player Flex Card PNG"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              Scout Card
+            </button>
+            {onToggleCasterMode && (
+              <button
+                type="button"
+                data-testid="toggle-caster-mode-btn"
+                onClick={() => onToggleCasterMode(true)}
+                className="min-h-[38px] h-[38px] sm:h-8 sm:min-h-0 inline-flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 text-xs font-medium text-emerald-200 whitespace-nowrap transition-colors"
+                title="Open clean full-bleed OBS / Streamer Caster Radar (?caster=1)"
+              >
+                <Tv className="w-3.5 h-3.5 text-emerald-400" />
+                Caster
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1563,9 +1739,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       )}
 
       {/* VIEW 1: FULL-WIDTH BROADCAST HUD + COLLAPSIBLE INSPECTOR DRAWER */}
-      {viewMode === "replay" && (
+      {isReplayMode && (
         <div className="relative flex flex-col flex-1 min-h-0 overflow-hidden space-y-0 lg:space-y-2 max-w-full lg:overflow-x-clip">
-          {liveBroadcastHud && broadcastIndex && (
+          {!casterMode && liveBroadcastHud && broadcastIndex && (
             <div className="shrink-0">
               <BroadcastTopBar
                 snapshots={broadcastSnapshots}
@@ -1587,7 +1763,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
 
           <div
             className={
-              inspectorOpen
+              !casterMode && inspectorOpen
                 ? "flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_430px] gap-0 lg:gap-3 lg:items-stretch"
                 : "flex-1 min-h-0 flex flex-col w-full"
             }
@@ -1608,6 +1784,9 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 replay={replay}
                 ghostReplay={ghostReplay}
                 ghostFocusTeam={ghostFocusTeam}
+                stratOverlay={selectedStrat}
+                casterMode={casterMode}
+                casterChroma={casterChroma}
                 calibration={calibration}
                 userImageUrl={userImageUrl}
                 annotations={annotations}
@@ -1626,7 +1805,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
                 }
                 onSelectPlayer={setSelectedPlayerId}
                 broadcastSnapshots={broadcastSnapshots}
-                hideInternalScoreboard={Boolean(liveBroadcastHud && broadcastIndex)}
+                hideInternalScoreboard={casterMode || Boolean(liveBroadcastHud && broadcastIndex)}
                 swapTeams={swapTeams}
                 onSwapTeamsChange={setSwapTeams}
                 gunfightStatsByPlayer={gunfightStatsByPlayer}
@@ -1653,7 +1832,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
               />
 
               {/* Collapsible GSN Map Control Strip (Desktop lg+) */}
-              {analytics?.mapControl?.hasAxis && (
+              {!casterMode && analytics?.mapControl?.hasAxis && (
                 <div className="hidden lg:block shrink-0 mt-1.5 rounded-lg border border-white/10 bg-[#101214] overflow-hidden text-xs">
                   <button
                     type="button"
@@ -1708,7 +1887,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
             </div>
 
             {/* Expanded Side-by-Side Inspector Panel (Desktop lg+) / Slide-up Bottom Sheet (Mobile <lg) */}
-            {inspectorOpen && (
+            {!casterMode && inspectorOpen && (
               <>
                 <div
                   aria-hidden="true"
@@ -2514,7 +2693,7 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
       )}
 
       {/* VIEW 2: FULL-WIDTH MATCH ANALYSIS & DEBRIEF */}
-      {viewMode === "analysis" && (
+      {!casterMode && viewMode === "analysis" && (
         <div className={debrief ? "has-print-report" : ""}>
         <div className="print-screen-view space-y-4">
           {analyticsLoading && !debrief ? (
@@ -3218,6 +3397,31 @@ export const ReplayPage: React.FC<ReplayPageProps> = ({
         <PngChunksModal chunks={pngChunks} onClose={() => setPngChunks(null)} />
         </div>
       )}
+
+      <ScoutCardModal
+        open={scoutCardOpen}
+        replay={replay}
+        focusTeam={usTeam}
+        usTeamName={usTeamLabel}
+        oppTeamName={oppTeamLabel}
+        debrief={debrief}
+        rating={analytics?.rating ?? null}
+        onClose={() => setScoutCardOpen(false)}
+      />
+
+      <AskPrismDrawer
+        open={copilotOpen}
+        replay={replay}
+        focusTeam={usTeam}
+        usLabel={usTeamLabel}
+        oppLabel={oppTeamLabel}
+        debrief={debrief}
+        onJumpToMs={(tMs) => {
+          setCopilotOpen(false);
+          watchAtTime(tMs);
+        }}
+        onClose={() => setCopilotOpen(false)}
+      />
     </div>
   );
 };

@@ -16,4 +16,7 @@ export * from "./turningPoints.js";
 export * from "./ultEconomy.js";
 export * from "./crossfire.js";
 export * from "./vetoStrategist.js";
+export * from "./duelForensics.js";
+export * from "./spawnLab.js";
+export * from "./copilot.js";
 export { shouldIncludeBots } from "./utils.js";

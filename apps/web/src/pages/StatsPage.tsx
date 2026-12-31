@@ -37,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import { DuoSynergyMatrix } from "../components/DuoSynergyMatrix";
+import { SpawnLabPanel } from "../components/SpawnLabPanel";
 import { VetoStrategistPanel } from "../components/VetoStrategistPanel";
 import {
   ActiveFilterChips,
@@ -301,6 +302,7 @@ export const StatsPage: React.FC = () => {
   });
   const [scouting, setScouting] = useState<ScoutingAnalysis | null>(null);
   const [duoSynergy, setDuoSynergy] = useState<DuoSynergyResponse | null>(null);
+  const [spawnViewMode, setSpawnViewMode] = useState<"clusters" | "lab">("clusters");
   const [selectedOpponentKey, setSelectedOpponentKey] = useState<string>("");
   const [scoutMapId, setScoutMapId] = useState<string>(initialSavedFilters.mapId || "");
   const [loadingOverview, setLoadingOverview] = useState(() => overview === null);
@@ -3053,9 +3055,36 @@ export const StatsPage: React.FC = () => {
       {subTab === "spawns" && (
         <div className="rounded-lg border border-white/[0.08] bg-[#101214] p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-2 text-sm sm:text-xs">
-            <div className="font-semibold text-slate-100 flex items-center gap-2">
-              <Target className="w-4 h-4 text-prism" />
-              Hardpoint Spawn Probability Map
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="font-semibold text-slate-100 flex items-center gap-2">
+                <Target className="w-4 h-4 text-prism" />
+                Hardpoint Spawn Probability Map
+              </div>
+              <div className="inline-flex rounded-lg bg-[#08090a] p-0.5 border border-white/10 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setSpawnViewMode("clusters")}
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    spawnViewMode === "clusters"
+                      ? "bg-prism/20 text-prism-soft border border-prism/40"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Empirical Clusters
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSpawnViewMode("lab")}
+                  data-testid="spawn-lab-mode-btn"
+                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                    spawnViewMode === "lab"
+                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Interactive Flip Lab
+                </button>
+              </div>
             </div>
             <div className="w-full sm:w-auto grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
               <PrismSelect
@@ -3129,6 +3158,19 @@ export const StatsPage: React.FC = () => {
             </div>
           </div>
 
+          {spawnViewMode === "lab" ? (
+            <SpawnLabPanel
+              mapId={Number(appliedSpawn.mapId || draftSpawn.mapId || mapOptions[0]?.mapId || 269549592)}
+              mapName={
+                mapOptions.find((m) => String(m.mapId) === String(appliedSpawn.mapId || draftSpawn.mapId))
+                  ?.mapName ?? "Takeoff"
+              }
+              bgImg={bgImg}
+              bgDims={bgDims}
+              activeMapMatrix={activeMapMatrix}
+              spawnAnalysis={spawnAnalysis}
+            />
+          ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div className="relative lg:col-span-8 rounded border border-white/[0.08] bg-[#08090a] overflow-hidden">
               <canvas
@@ -3182,6 +3224,7 @@ export const StatsPage: React.FC = () => {
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 

@@ -276,10 +276,40 @@ export interface MapCalibrationRecord {
 }
 
 export type AnnotationGeometry =
-  | { type: "polyline" | "polygon" | "stroke"; points: WorldPoint2D[]; color?: string }
-  | { type: "arrow" | "line"; from: WorldPoint2D; to: WorldPoint2D; color?: string }
-  | { type: "circle"; center: WorldPoint2D; radiusM: number; color?: string }
-  | { type: "pin"; point: WorldPoint2D; color?: string };
+  | {
+      type: "polyline" | "polygon" | "stroke";
+      points: WorldPoint2D[];
+      color?: string;
+      startSec?: number;
+      endSec?: number;
+      label?: string;
+    }
+  | {
+      type: "arrow" | "line";
+      from: WorldPoint2D;
+      to: WorldPoint2D;
+      color?: string;
+      startSec?: number;
+      endSec?: number;
+      label?: string;
+    }
+  | {
+      type: "circle";
+      center: WorldPoint2D;
+      radiusM: number;
+      color?: string;
+      startSec?: number;
+      endSec?: number;
+      label?: string;
+    }
+  | {
+      type: "pin";
+      point: WorldPoint2D;
+      color?: string;
+      startSec?: number;
+      endSec?: number;
+      label?: string;
+    };
 
 export interface AnnotationRecord {
   id: string;
