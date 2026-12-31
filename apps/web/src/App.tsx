@@ -145,6 +145,7 @@ interface RouteState {
   timeMs: number;
   replayTabMode?: "replay" | "analysis";
   filmRoomId?: string | null;
+  casterMode?: boolean;
 }
 
 function safeDecodeSegment(raw: string): string | null {
@@ -171,6 +172,7 @@ function parseLocation(): RouteState {
   const timeMs = Number.isFinite(tRaw) && tRaw > 0 ? Math.floor(tRaw) : 0;
   const tabParam = sp.get("mode") === "analysis" ? "analysis" : "replay";
   const filmRoomId = parseRoomCode(sp.get("room"));
+  const casterMode = sp.get("caster") === "1";
 
   const replayMatch = pathname.match(/^\/replays\/([^/]+)/);
   if (replayMatch) {
@@ -182,6 +184,7 @@ function parseLocation(): RouteState {
         timeMs,
         replayTabMode: tabParam,
         filmRoomId,
+        casterMode,
       };
     }
     return { view: "library", replayId: null, timeMs: 0 };
@@ -566,9 +569,11 @@ const AppShell: React.FC = () => {
         </div>
       </nav>
 
-      {/* Desktop (lg+) sidebar + Tablet expanded slide-over drawer */}
+      {/* Desktop (lg+) sidebar + Tablet expanded slide-over drawer (hidden in OBS Caster Radar Mode) */}
       <aside
         className={`no-print fixed inset-y-0 left-0 z-40 w-60 max-w-[85vw] overflow-y-auto border-r border-white/[0.08] bg-[#0c0e11] flex flex-col justify-between transition-transform prism-safe-top prism-safe-bottom lg:sticky lg:top-0 lg:h-dvh lg:shrink-0 lg:translate-x-0 lg:pointer-events-auto lg:pt-0 lg:pb-0 ${
+          route.view === "replay" && route.casterMode ? "hidden lg:hidden" : ""
+        } ${
           mobileMenuOpen ? "translate-x-0 pointer-events-auto" : "-translate-x-full pointer-events-none"
         }`}
       >
@@ -785,6 +790,16 @@ const AppShell: React.FC = () => {
                 initialTimeMs={route.view === "replay" ? route.timeMs : 0}
                 initialViewMode={route.replayTabMode}
                 initialFilmRoomId={route.view === "replay" ? route.filmRoomId ?? null : null}
+                casterMode={route.view === "replay" && Boolean(route.casterMode)}
+                onToggleCasterMode={(next) => {
+                  setRoute((prev) => ({ ...prev, casterMode: next }));
+                  if (typeof window !== "undefined") {
+                    const url = new URL(window.location.href);
+                    if (next) url.searchParams.set("caster", "1");
+                    else url.searchParams.delete("caster");
+                    window.history.replaceState({}, "", url.pathname + url.search);
+                  }
+                }}
                 isActive={route.view === "replay"}
                 seekRequest={
                   route.view === "replay" && route.timeMs > 0

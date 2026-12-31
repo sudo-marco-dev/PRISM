@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
   Circle,
   Eraser,
+  Mic,
+  MicOff,
   MoveUpRight,
   Pencil,
   Redo2,
@@ -13,6 +15,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
+import { isVoiceNotesSupported, startVoiceNoteCapture, type VoiceNoteSession } from "../lib/voiceNotes";
 import { MobileSheet } from "./MotionPrimitives";
 
 export type DrawToolMode = "select" | "stroke" | "arrow" | "circle" | "eraser";
@@ -80,12 +83,47 @@ export const TelestratorToolbar: React.FC<TelestratorToolbarProps> = ({
 }) => {
   const [noteSheetOpen, setNoteSheetOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceSessionRef = useRef<VoiceNoteSession | null>(null);
+  const voiceSupported = isVoiceNotesSupported();
 
   useEffect(() => {
     if (!open) {
       setNoteSheetOpen(false);
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+      setListening(false);
     }
   }, [open]);
+
+  const toggleVoiceCapture = () => {
+    setVoiceError(null);
+    if (listening) {
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+      setListening(false);
+      return;
+    }
+    const baseText = noteText.trim();
+    const session = startVoiceNoteCapture({
+      onTranscript: (spoken) => {
+        onNoteTextChange(baseText ? `${baseText} ${spoken}` : spoken);
+      },
+      onError: (msg) => {
+        setVoiceError(msg);
+        setListening(false);
+      },
+      onEnd: () => {
+        setListening(false);
+        voiceSessionRef.current = null;
+      },
+    });
+    if (session) {
+      voiceSessionRef.current = session;
+      setListening(true);
+    }
+  };
 
   if (!open) return null;
 
@@ -416,18 +454,39 @@ export const TelestratorToolbar: React.FC<TelestratorToolbarProps> = ({
               </button>
             )}
 
-            <textarea
-              rows={2}
-              value={noteText}
-              onChange={(e) => onNoteTextChange(e.target.value)}
-              placeholder="Note for the team (optional)..."
-              aria-label="Telestrator note text"
-              className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-prism/60"
-            />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] text-slate-400">Coach note at {timeLabel}</span>
+                {voiceSupported && (
+                  <button
+                    type="button"
+                    onClick={toggleVoiceCapture}
+                    data-testid="voice-note-mic-btn"
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                      listening
+                        ? "bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse"
+                        : "bg-slate-900 border-white/15 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200"
+                    }`}
+                    title={listening ? "Stop voice dictation" : "Dictate timestamped voice note"}
+                  >
+                    {listening ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                    {listening ? "Listening…" : "Voice Note"}
+                  </button>
+                )}
+              </div>
+              <textarea
+                rows={2}
+                value={noteText}
+                onChange={(e) => onNoteTextChange(e.target.value)}
+                placeholder="Note for the team (or click Voice Note to dictate)..."
+                aria-label="Telestrator note text"
+                className="w-full rounded border border-white/10 bg-[#08090a] px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-prism/60"
+              />
+            </div>
 
-            {saveError && (
+            {(saveError || voiceError) && (
               <div role="alert" className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-1 text-[11px] text-rose-200">
-                {saveError}
+                {saveError ?? voiceError}
               </div>
             )}
 

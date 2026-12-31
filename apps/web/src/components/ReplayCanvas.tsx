@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeCrossfires,
+  analyzeDuelForensics,
   applyAffine,
   buildHeatmap,
   detectTurningPoints,
@@ -8,6 +9,7 @@ import {
   inverseSmoothWarp,
   projectWithSmoothWarp,
   type AffineMatrix,
+  type DuelForensicsReport,
   type HardpointRotationAnalysis,
   type HeatmapKind,
   type PixelPoint2D,
@@ -60,8 +62,10 @@ import {
   type AnnotationGeometry,
   type AnnotationRecord,
   type MapCalibrationRecord,
+  type StratRecord,
   type ZoneOverride,
 } from "../lib/api";
+import { DuelRewindCard } from "./DuelRewindCard";
 import {
   drawElevationTriangle,
   drawKnifeBadge,
@@ -198,6 +202,9 @@ export interface ReplayCanvasProps {
   oppTeamName?: string;
   usLogoUrl?: string | null;
   oppLogoUrl?: string | null;
+  stratOverlay?: StratRecord | null;
+  casterMode?: boolean;
+  casterChroma?: boolean;
   fullscreenRequestNonce?: number;
   initialFilmRoomId?: string | null;
   filmRoomUserName?: string;
@@ -383,6 +390,9 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   filmRoomUserName = "Coach",
   isActive = true,
   gunfightStatsByPlayer,
+  stratOverlay = null,
+  casterMode = false,
+  casterChroma = false,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -390,6 +400,9 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
   const stageDimsRef = useRef<{ w: number; h: number }>({ w: 960, h: 660 });
   const copiedLinkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const deletingIdsRef = useRef<Set<string>>(new Set());
+  const [activeDuel, setActiveDuel] = useState<DuelForensicsReport | null>(null);
+  const [duelLooping, setDuelLooping] = useState(false);
+  const duelLoopRangeRef = useRef<{ startMs: number; endMs: number } | null>(null);
 
   const [playing, setPlaying] = useState(() => {
     if (!autoPlay) return false;
@@ -1608,8 +1621,8 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           ? DEFAULT_TEAM_PALETTE
           : { 0: DEFAULT_TEAM_PALETTE[1], 1: DEFAULT_TEAM_PALETTE[0] };
 
-      // 1. Background Clear
-      ctx.fillStyle = "#08090a";
+      // 1. Background Clear (supports OBS Chromakey Green in Caster Radar Mode)
+      ctx.fillStyle = casterMode && casterChroma ? "#00b140" : "#08090a";
       ctx.fillRect(0, 0, logicalW, logicalH);
 
       // 2. Map Image / Blueprint / Vector Floorplan Layer
@@ -1648,6 +1661,115 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       }
 
       const mapScalePx = Math.hypot(activeMatrix[0], activeMatrix[3]) * scale;
+
+      // 2b. "Strat vs. Reality" Playbook Ghost Overlay (synced to current round/hill elapsed seconds)
+      if (stratOverlay && Array.isArray(stratOverlay.strokes) && stratOverlay.strokes.length > 0) {
+        const roundStartRef = roundObj?.startMs ?? replay.meta.liveStartMs ?? 0;
+        const elapsedSec = Math.max(0, (frameMs - roundStartRef) / 1000);
+        ctx.save();
+        for (let si = 0; si < stratOverlay.strokes.length; si++) {
+          const st = stratOverlay.strokes[si];
+          const col = st.color ?? "#38bdf8";
+          const startS = typeof st.startSec === "number" ? st.startSec : 0;
+          const endS = typeof st.endSec === "number" && st.endSec > startS ? st.endSec : startS + 12;
+          const activeNow = elapsedSec >= startS;
+          const progress = Math.max(0, Math.min(1, (elapsedSec - startS) / Math.max(0.5, endS - startS)));
+
+          ctx.globalAlpha = activeNow ? 0.72 : 0.25;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.2;
+          ctx.setLineDash([6, 4]);
+
+          if (st.type === "arrow" || st.type === "line") {
+            const p0 = toCanvas(st.from.x, st.from.z);
+            const p1 = toCanvas(st.to.x, st.to.z);
+            ctx.beginPath();
+            ctx.moveTo(p0.cx, p0.cy);
+            ctx.lineTo(p1.cx, p1.cy);
+            ctx.stroke();
+            if (st.type === "arrow") {
+              const ang = Math.atan2(p1.cy - p0.cy, p1.cx - p0.cx);
+              ctx.setLineDash([]);
+              ctx.beginPath();
+              ctx.moveTo(p1.cx, p1.cy);
+              ctx.lineTo(p1.cx - Math.cos(ang - 0.45) * 9, p1.cy - Math.sin(ang - 0.45) * 9);
+              ctx.moveTo(p1.cx, p1.cy);
+              ctx.lineTo(p1.cx - Math.cos(ang + 0.45) * 9, p1.cy - Math.sin(ang + 0.45) * 9);
+              ctx.stroke();
+            }
+            // Animated ghost execute token gliding along planned arrow
+            if (activeNow) {
+              const gx = p0.cx + (p1.cx - p0.cx) * progress;
+              const gy = p0.cy + (p1.cy - p0.cy) * progress;
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 0.9;
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.arc(gx, gy, 5.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = "#08090a";
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+              if (st.label) {
+                ctx.font = "700 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+                ctx.textAlign = "center";
+                ctx.fillStyle = "#f8fafc";
+                ctx.fillText(st.label, gx, gy - 8);
+              }
+            }
+          } else if (st.type === "stroke" || st.type === "polyline" || st.type === "polygon") {
+            if (st.points.length >= 2) {
+              const pts = st.points.map((w) => toCanvas(w.x, w.z));
+              ctx.beginPath();
+              pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.cx, p.cy) : ctx.lineTo(p.cx, p.cy)));
+              if (st.type === "polygon") ctx.closePath();
+              ctx.stroke();
+              if (activeNow) {
+                const idxF = progress * (pts.length - 1);
+                const i0 = Math.floor(idxF);
+                const i1 = Math.min(pts.length - 1, i0 + 1);
+                const frac = idxF - i0;
+                const gx = pts[i0].cx + (pts[i1].cx - pts[i0].cx) * frac;
+                const gy = pts[i0].cy + (pts[i1].cy - pts[i0].cy) * frac;
+                ctx.setLineDash([]);
+                ctx.globalAlpha = 0.9;
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                ctx.arc(gx, gy, 5.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = "#08090a";
+                ctx.lineWidth = 1.4;
+                ctx.stroke();
+              }
+            }
+          } else if (st.type === "circle") {
+            const c = toCanvas(st.center.x, st.center.z);
+            const rPx = Math.max(8, st.radiusM * mapScalePx);
+            ctx.beginPath();
+            ctx.arc(c.cx, c.cy, rPx, 0, Math.PI * 2);
+            ctx.fillStyle = `${col}22`;
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        // Subtle "STRAT OVERLAY" watermark pill in top-left of map
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 0.92;
+        const badgeText = `STRAT: ${stratOverlay.title} (+${Math.round(elapsedSec)}s)`;
+        ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.textAlign = "left";
+        const bw = ctx.measureText(badgeText).width + 14;
+        ctx.fillStyle = "rgba(8, 12, 18, 0.85)";
+        ctx.beginPath();
+        ctx.roundRect(12, 12, bw, 20, 5);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.6)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#7dd3fc";
+        ctx.fillText(badgeText, 19, 25);
+        ctx.restore();
+      }
 
       // Subtle walked-path footprint guide while aligning map image under P1-P4
       if (alignOpen && alignFootprints.length > 0) {
@@ -2974,6 +3096,9 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       showCrossfires,
       floorFocus,
       crossfireAnalysis,
+      stratOverlay,
+      casterMode,
+      casterChroma,
       showTeamShape,
       showRotationLines,
       showUtility,
@@ -3199,7 +3324,11 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
       const dt = Math.min(100, Math.max(0, now - lastTs));
       lastTs = now;
       const prev = timeRef.current;
-      const next = Math.min(durationMs, prev + dt * speed);
+      let next = Math.min(durationMs, prev + dt * speed);
+      const duelLoop = duelLoopRangeRef.current;
+      if (duelLoop && next >= duelLoop.endMs) {
+        next = duelLoop.startMs;
+      }
       timeRef.current = next;
 
       const focusTarget = computeFocusCameraTarget(next);
@@ -4153,6 +4282,39 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
           closestId = ent.playerId;
         }
       }
+      // Hit-test both alive players AND visible Death ✕ spots; whichever is strictly closer wins!
+      let bestKill: (typeof killEventsSorted)[number] | null = null;
+      let bestKillDist = e.pointerType === "touch" ? 26 : 18;
+      if (showDeathMarks && killEventsSorted.length > 0 && !previewMode && !casterMode) {
+        const curT = timeRef.current;
+        const curRound = resolveActiveRoundAtTime(replay.rounds, curT);
+        const killWindowStart = showAllMatchDeaths
+          ? 0
+          : replay.meta.mode === "snd" && curRound
+            ? curRound.startMs
+            : Math.max(0, curT - 12_000);
+        for (let i = lowerBoundByTime(killEventsSorted, killWindowStart); i < killEventsSorted.length; i++) {
+          const kev = killEventsSorted[i];
+          if (kev.tMs > curT) break;
+          if (kev.x === undefined || kev.z === undefined) continue;
+          const kp = worldToAlignedPixel(kev.x, kev.z);
+          const d = Math.hypot(pt.x - (kp.x * scale + offsetX), pt.y - (kp.y * scale + offsetY));
+          if (d < bestKillDist) {
+            bestKillDist = d;
+            bestKill = kev;
+          }
+        }
+      }
+      if (bestKill && (!closestId || bestKillDist <= bestDist)) {
+        const report = analyzeDuelForensics(replay, bestKill);
+        if (report) {
+          lastTapRef.current = null;
+          setDuelLooping(false);
+          duelLoopRangeRef.current = null;
+          setActiveDuel(report);
+          return;
+        }
+      }
       if (closestId) {
         lastTapRef.current = null;
         onSelectPlayer?.(closestId);
@@ -4801,7 +4963,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         )}
 
         {/* Top-Right Rail: collapsed behind a single >=44px Tools toggle on <lg so P2 stays unobstructed; expanded vertical rail on lg+ */}
-        {!cleanFeed && !previewMode && !(isFullscreen && immersiveHud) && (
+        {!cleanFeed && !previewMode && !casterMode && !(isFullscreen && immersiveHud) && (
           <div
             className={`absolute top-2.5 lg:top-3 right-2.5 lg:right-3 flex flex-col items-end gap-1.5 text-xs ${
               activePopover !== "none" ? "z-[65]" : "z-20"
@@ -5669,7 +5831,7 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
         </div>
 
         {/* Bottom-Right Selected Player Live Broadcast Card (lifted above floating scrubber on short landscape FS; hidden in Immersive) */}
-        {selectedBroadcastSnap && !alignOpen && !previewMode && !(isFullscreen && immersiveHud) && (
+        {selectedBroadcastSnap && !alignOpen && !previewMode && !casterMode && !(isFullscreen && immersiveHud) && (
           <div
             className={`${
               isFullscreen ? "hidden sm:block bottom-[58px] lg:bottom-3 right-2.5 lg:right-3" : "hidden lg:block bottom-3 right-3"
@@ -5748,6 +5910,43 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
               {immersiveHud ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
               <span>{immersiveHud ? "Show HUD" : "Immersive"}</span>
             </button>
+          </div>
+        )}
+        {/* Tier 3.5: Floating Interactive 1v1 Duel Forensics & 3s Loop Card */}
+        {activeDuel && !previewMode && !casterMode && (
+          <div className="absolute bottom-3 left-3 z-40">
+            <DuelRewindCard
+              duel={activeDuel}
+              usTeam={effectiveUsTeam}
+              looping={duelLooping}
+              onRewind3s={() => {
+                const startMs = Math.max(0, activeDuel.tMs - 3000);
+                setDuelLooping(false);
+                duelLoopRangeRef.current = null;
+                timeRef.current = startMs;
+                onTimeChange(startMs);
+                setPlaying(true);
+              }}
+              onToggleLoop={() => {
+                if (duelLooping) {
+                  setDuelLooping(false);
+                  duelLoopRangeRef.current = null;
+                } else {
+                  const startMs = Math.max(0, activeDuel.tMs - 3000);
+                  const endMs = Math.min(durationMs, activeDuel.tMs + 1000);
+                  duelLoopRangeRef.current = { startMs, endMs };
+                  setDuelLooping(true);
+                  timeRef.current = startMs;
+                  onTimeChange(startMs);
+                  setPlaying(true);
+                }
+              }}
+              onClose={() => {
+                setDuelLooping(false);
+                duelLoopRangeRef.current = null;
+                setActiveDuel(null);
+              }}
+            />
           </div>
         )}
       </div>

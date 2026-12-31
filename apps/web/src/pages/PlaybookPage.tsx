@@ -8,7 +8,9 @@ import {
   MapPin,
   Minus,
   MoveUpRight,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Redo2,
   RotateCcw,
@@ -107,6 +109,27 @@ export const PlaybookPage: React.FC = () => {
 
   const [tool, setTool] = useState<"arrow" | "stroke" | "eraser" | "callout">("arrow");
   const [drawColor, setDrawColor] = useState<string>(COLORS[0]);
+  const [activeKeyframeSec, setActiveKeyframeSec] = useState<number>(0);
+  const [animPlaying, setAnimPlaying] = useState(false);
+  const [animSec, setAnimSec] = useState<number>(0);
+  const animDurationSec = 30;
+
+  useEffect(() => {
+    if (!animPlaying) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const step = (now: number) => {
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      setAnimSec((prev) => {
+        const next = prev + dtSec;
+        return next >= animDurationSec ? 0 : next;
+      });
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [animPlaying]);
   const [calloutInput, setCalloutInput] = useState("");
   const [banner, setBanner] = useState<string | null>(null);
   const [loadingMaps, setLoadingMaps] = useState(true);
@@ -470,6 +493,54 @@ export const PlaybookPage: React.FC = () => {
       }
     }
 
+    // Tier 3.1A: Animated Playbook Keyframe Tokens (glide along arrows & strokes on beat)
+    if (animPlaying || animSec > 0) {
+      let tokenNum = 1;
+      for (const g of strokes) {
+        const strokeColor = ("color" in g && g.color ? g.color : null) ?? "#d4ff3b";
+        const startS = typeof g.startSec === "number" ? g.startSec : 0;
+        const endS = typeof g.endSec === "number" && g.endSec > startS ? g.endSec : Math.min(animDurationSec, startS + 8);
+        if (animSec < startS) {
+          tokenNum++;
+          continue;
+        }
+        const progress = Math.max(0, Math.min(1, (animSec - startS) / Math.max(0.5, endS - startS)));
+        let gx: number | null = null;
+        let gy: number | null = null;
+        if ((g.type === "arrow" || g.type === "line") && g.from && g.to) {
+          const f = toCanvas(g.from.x, g.from.z);
+          const t = toCanvas(g.to.x, g.to.z);
+          gx = f.cx + (t.cx - f.cx) * progress;
+          gy = f.cy + (t.cy - f.cy) * progress;
+        } else if ((g.type === "stroke" || g.type === "polyline") && g.points && g.points.length >= 2) {
+          const pts = g.points.map((pt) => toCanvas(pt.x, pt.z));
+          const idxF = progress * (pts.length - 1);
+          const i0 = Math.floor(idxF);
+          const i1 = Math.min(pts.length - 1, i0 + 1);
+          const frac = idxF - i0;
+          gx = pts[i0].cx + (pts[i1].cx - pts[i0].cx) * frac;
+          gy = pts[i0].cy + (pts[i1].cy - pts[i0].cy) * frac;
+        }
+        if (gx !== null && gy !== null) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(gx, gy, 10, 0, Math.PI * 2);
+          ctx.fillStyle = strokeColor;
+          ctx.fill();
+          ctx.strokeStyle = "#08090a";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.font = "800 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#08090a";
+          ctx.fillText(String(tokenNum), gx, gy + 0.5);
+          ctx.restore();
+        }
+        tokenNum++;
+      }
+    }
+
     if (draftPts.length > 0) {
       ctx.strokeStyle = drawColor;
       ctx.lineWidth = 2.5;
@@ -485,7 +556,7 @@ export const PlaybookPage: React.FC = () => {
       }
       ctx.stroke();
     }
-  }, [bgImg, bgDims, matrix, activeMap, callouts, strokes, draftPts, drawColor, tool, getTransform]);
+  }, [bgImg, bgDims, matrix, activeMap, callouts, strokes, draftPts, drawColor, tool, getTransform, animPlaying, animSec]);
 
   const canvasToWorld = (cx: number, cy: number) => {
     const canvas = canvasRef.current!;
@@ -733,11 +804,27 @@ export const PlaybookPage: React.FC = () => {
       if (tool === "arrow") {
         const from = canvasToWorld(draftPts[0].x, draftPts[0].y);
         const to = canvasToWorld(draftPts[draftPts.length - 1].x, draftPts[draftPts.length - 1].y);
-        commitStrokes((prev) => [...prev, { type: "arrow", from, to, color: drawColor }]);
+        commitStrokes((prev) => [
+          ...prev,
+          {
+            type: "arrow",
+            from,
+            to,
+            color: drawColor,
+            startSec: activeKeyframeSec,
+            endSec: Math.min(animDurationSec, activeKeyframeSec + 8),
+          },
+        ]);
       } else {
         commitStrokes((prev) => [
           ...prev,
-          { type: "stroke", points: draftPts.map((p) => canvasToWorld(p.x, p.y)), color: drawColor },
+          {
+            type: "stroke",
+            points: draftPts.map((p) => canvasToWorld(p.x, p.y)),
+            color: drawColor,
+            startSec: activeKeyframeSec,
+            endSec: Math.min(animDurationSec, activeKeyframeSec + 8),
+          },
         ]);
       }
     }
@@ -1077,6 +1164,69 @@ export const PlaybookPage: React.FC = () => {
             }}
             className="w-full h-auto block cursor-crosshair touch-none overscroll-none select-none"
           />
+
+          {/* Tier 3.1A: Animated Playbook Keyframes & Execute Timeline */}
+          <div
+            data-testid="playbook-animation-bar"
+            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-white/[0.08] bg-[#0c0f14] text-xs"
+          >
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <button
+                type="button"
+                onClick={() => setAnimPlaying((p) => !p)}
+                data-testid="playbook-play-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold text-[11px] shrink-0"
+              >
+                {animPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {animPlaying ? "Pause" : "Animate"}
+              </button>
+              <input
+                type="range"
+                aria-label="Playbook execute timeline"
+                min={0}
+                max={animDurationSec}
+                step={0.2}
+                value={animSec}
+                onChange={(e) => {
+                  setAnimPlaying(false);
+                  setAnimSec(Number(e.target.value));
+                }}
+                className="flex-1 min-w-[90px] accent-cyan-400 cursor-pointer"
+              />
+              <span className="font-mono text-[11px] text-cyan-300 tabular-nums shrink-0">
+                0:{String(Math.floor(animSec)).padStart(2, "0")} / 0:{animDurationSec}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <span className="text-slate-400 mr-1">Draw at:</span>
+              {(
+                [
+                  [0, "0:00 Spawn"],
+                  [8, "0:08 Setup"],
+                  [15, "0:15 Execute"],
+                  [22, "0:22 Post"],
+                ] as const
+              ).map(([sec, lbl]) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => {
+                    setActiveKeyframeSec(sec);
+                    setAnimPlaying(false);
+                    setAnimSec(sec);
+                  }}
+                  className={`px-2 py-0.5 rounded border font-mono transition-colors ${
+                    activeKeyframeSec === sec
+                      ? "bg-prism/20 border-prism/50 text-prism-soft font-bold"
+                      : "bg-slate-900 border-white/10 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-white/[0.08] bg-[#08090a] text-[11px] text-slate-400">
             <span className="truncate">
