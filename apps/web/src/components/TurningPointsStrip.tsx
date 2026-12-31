@@ -34,14 +34,14 @@ function kindIcon(kind: TurningPointKind): React.ReactNode {
     case "clutch":
       return <Trophy className="w-3 h-3 text-prism shrink-0" aria-hidden="true" />;
     case "hill_break":
-      return <Crosshair className="w-3 h-3 text-sky-400 shrink-0" aria-hidden="true" />;
+      return <Crosshair className="w-3 h-3 text-prism-soft shrink-0" aria-hidden="true" />;
     case "spawn_flip":
-      return <RefreshCw className="w-3 h-3 text-violet-400 shrink-0" aria-hidden="true" />;
+      return <RefreshCw className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />;
     case "operator_swing":
-      return <Zap className="w-3 h-3 text-yellow-300 shrink-0" aria-hidden="true" />;
+      return <Zap className="w-3 h-3 text-prism shrink-0" aria-hidden="true" />;
     case "clutch_defuse":
     case "zone_swing":
-      return <Shield className="w-3 h-3 text-emerald-400 shrink-0" aria-hidden="true" />;
+      return <Shield className="w-3 h-3 text-prism-soft shrink-0" aria-hidden="true" />;
     case "opening_blood":
     default:
       return <Crosshair className="w-3 h-3 text-rose-400 shrink-0" aria-hidden="true" />;

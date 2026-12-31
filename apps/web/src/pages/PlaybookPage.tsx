@@ -1168,16 +1168,16 @@ export const PlaybookPage: React.FC = () => {
           {/* Tier 3.1A: Animated Playbook Keyframes & Execute Timeline */}
           <div
             data-testid="playbook-animation-bar"
-            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-white/[0.08] bg-[#0c0f14] text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-white/[0.08] bg-canvas text-xs"
           >
             <div className="flex items-center gap-2 flex-1 min-w-[200px]">
               <button
                 type="button"
                 onClick={() => setAnimPlaying((p) => !p)}
                 data-testid="playbook-play-btn"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold text-[11px] shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-prism/12 hover:bg-prism/20 border border-prism/35 text-prism-hi font-semibold text-[11px] shrink-0 transition-colors"
               >
-                {animPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {animPlaying ? <Pause className="w-3.5 h-3.5 text-prism" /> : <Play className="w-3.5 h-3.5 text-prism" />}
                 {animPlaying ? "Pause" : "Animate"}
               </button>
               <input
@@ -1191,15 +1191,15 @@ export const PlaybookPage: React.FC = () => {
                   setAnimPlaying(false);
                   setAnimSec(Number(e.target.value));
                 }}
-                className="flex-1 min-w-[90px] accent-cyan-400 cursor-pointer"
+                className="flex-1 min-w-[90px] accent-[#d4ff3b] cursor-pointer"
               />
-              <span className="font-mono text-[11px] text-cyan-300 tabular-nums shrink-0">
+              <span className="font-mono text-[11px] text-prism tabular-nums shrink-0">
                 0:{String(Math.floor(animSec)).padStart(2, "0")} / 0:{animDurationSec}
               </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-1 text-[10px]">
-              <span className="text-slate-400 mr-1">Draw at:</span>
+              <span className="text-ink-3 mr-1">Draw at:</span>
               {(
                 [
                   [0, "0:00 Spawn"],
@@ -1216,10 +1216,10 @@ export const PlaybookPage: React.FC = () => {
                     setAnimPlaying(false);
                     setAnimSec(sec);
                   }}
-                  className={`px-2 py-0.5 rounded border font-mono transition-colors ${
+                  className={`px-2 py-0.5 rounded-[5px] border font-mono transition-colors ${
                     activeKeyframeSec === sec
-                      ? "bg-prism/20 border-prism/50 text-prism-soft font-bold"
-                      : "bg-slate-900 border-white/10 text-slate-400 hover:text-slate-200"
+                      ? "bg-prism/15 border-prism/45 text-prism-hi font-semibold"
+                      : "bg-surface border-white/[0.08] text-ink-3 hover:text-bone hover:border-white/20"
                   }`}
                 >
                   {lbl}

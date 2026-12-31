@@ -5079,10 +5079,10 @@ export const ReplayCanvas = React.forwardRef<ReplayCanvasHandle, ReplayCanvasPro
                           key={mode}
                           type="button"
                           onClick={() => setFloorFocus(mode)}
-                          className={`px-1.5 py-1 rounded text-[10px] font-semibold border transition-colors ${
+                          className={`px-1.5 py-1 rounded text-[10px] font-mono font-semibold border transition-colors ${
                             floorFocus === mode
-                              ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200"
-                              : "bg-slate-900/80 border-white/10 text-slate-400 hover:text-slate-200"
+                              ? "bg-prism/15 border-prism/45 text-prism-hi"
+                              : "bg-canvas border-white/[0.08] text-ink-3 hover:text-bone"
                           }`}
                         >
                           {lbl}

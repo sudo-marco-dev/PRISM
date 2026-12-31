@@ -24,6 +24,7 @@ import {
   Swords,
   Undo2,
 } from "lucide-react";
+import { PrismSelect } from "./PrismSelect";
 
 export interface VetoStrategistPanelProps {
   teamName: string;
@@ -199,21 +200,22 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
   return (
     <div className="space-y-4" data-testid="veto-strategist-panel">
       {/* Header & Series Configuration */}
-      <div className="p-3.5 rounded-xl bg-slate-900/70 border border-white/10 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-sm font-bold text-slate-100">
-            <Swords className="w-4 h-4 text-cyan-400" />
+      <div className="p-3.5 rounded-lg bg-surface border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-bone mr-1">
+            <Swords className="w-4 h-4 text-prism" />
             <span>Pre-Match Veto Strategist</span>
           </div>
 
-          <select
+          <PrismSelect
             aria-label="Opponent for veto"
+            sheetTitle="Select opponent"
             value={selectedOppKey}
             onChange={(e) => {
               setSelectedOppKey(e.target.value);
               setDecisions([]);
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+            className="min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded-[6px] bg-canvas border border-white/[0.10] px-2.5 text-xs text-bone"
           >
             <option value="__generic__">Generic Opponent (Our Map Pool Only)</option>
             {opponents.map((o) => (
@@ -221,9 +223,9 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                 vs {o.displayName} ({o.matchesAnalyzed} maps scouted)
               </option>
             ))}
-          </select>
+          </PrismSelect>
 
-          <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-white/10 text-xs">
+          <div className="inline-flex rounded-[6px] bg-canvas p-0.5 border border-white/[0.08] text-xs">
             {(["bo5", "bo7"] as const).map((fmt) => (
               <button
                 key={fmt}
@@ -232,10 +234,10 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                   setFormat(fmt);
                   setDecisions([]);
                 }}
-                className={`px-2.5 py-1 rounded-md font-semibold uppercase transition-colors ${
+                className={`px-2.5 py-1 rounded-[5px] font-mono font-semibold uppercase transition-colors ${
                   format === fmt
-                    ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-prism/15 text-prism-hi border border-prism/40"
+                    : "text-ink-3 hover:text-bone border border-transparent"
                 }`}
               >
                 {fmt}
@@ -243,7 +245,7 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
             ))}
           </div>
 
-          <div className="inline-flex rounded-lg bg-slate-950 p-0.5 border border-white/10 text-xs">
+          <div className="inline-flex rounded-[6px] bg-canvas p-0.5 border border-white/[0.08] text-xs">
             {(
               [
                 ["us", `${teamName} = Team A`],
@@ -257,10 +259,10 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                   setTeamA(side);
                   setDecisions([]);
                 }}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                className={`px-2.5 py-1 rounded-[5px] font-medium transition-colors ${
                   teamA === side
-                    ? "bg-slate-800 text-slate-100"
-                    : "text-slate-400 hover:text-slate-200"
+                    ? "bg-raised text-bone"
+                    : "text-ink-3 hover:text-bone"
                 }`}
               >
                 {lbl}
@@ -269,21 +271,21 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={handleAutoSimulate}
             disabled={!currentStep}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 disabled:opacity-40 text-cyan-200 border border-cyan-400/40 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-prism/12 hover:bg-prism/20 disabled:opacity-40 text-prism-hi border border-prism/35 text-xs font-medium transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3.5 h-3.5 text-prism" />
             Auto-Simulate
           </button>
           <button
             type="button"
             onClick={() => setDecisions((prev) => prev.slice(0, -1))}
             disabled={decisions.length === 0}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-canvas hover:bg-raised disabled:opacity-40 border border-white/[0.10] text-ink-2 hover:text-bone text-xs transition-colors"
           >
             <Undo2 className="w-3.5 h-3.5" />
             Undo
@@ -292,7 +294,7 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
             type="button"
             onClick={() => setDecisions([])}
             disabled={decisions.length === 0}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-canvas hover:bg-raised disabled:opacity-40 border border-white/[0.10] text-ink-2 hover:text-bone text-xs transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
@@ -301,9 +303,9 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
             type="button"
             onClick={handleCopyPlan}
             disabled={decisions.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 disabled:opacity-40 text-indigo-200 border border-indigo-400/40 text-xs font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-canvas hover:bg-raised disabled:opacity-40 border border-white/[0.10] hover:border-white/20 text-ink-2 hover:text-bone text-xs font-medium transition-colors"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-prism" /> : <Copy className="w-3.5 h-3.5 text-ink-2" />}
             {copied ? "Copied!" : "Copy Discord Plan"}
           </button>
         </div>
@@ -311,13 +313,23 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
 
       {/* Live Recommendation Banner */}
       {currentStep && topRecommendation ? (
-        <div className="p-3.5 rounded-xl bg-gradient-to-r from-cyan-500/10 via-slate-900/90 to-slate-900/90 border border-cyan-400/30 flex flex-wrap items-center justify-between gap-3">
+        <div
+          className={`prism-ticks p-3.5 rounded-lg bg-surface border border-white/[0.10] border-l-2 ${
+            currentStep.action === "ban" ? "border-l-rose-400" : "border-l-prism"
+          } flex flex-wrap items-center justify-between gap-3`}
+        >
           <div className="space-y-0.5">
-            <div className="flex items-center gap-2 text-xs">
-              <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-bold uppercase">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span
+                className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold uppercase ${
+                  currentStep.action === "ban"
+                    ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                    : "bg-prism/15 text-prism-hi border border-prism/35"
+                }`}
+              >
                 Step {currentStep.stepIndex + 1}/{sequence.length} · {currentStep.label}
               </span>
-              <span className="text-slate-300 font-semibold">
+              <span className="text-ink-2 font-medium">
                 {currentStep.actor === "us"
                   ? `${teamName}'s Turn to ${currentStep.action.toUpperCase()}`
                   : currentStep.actor === "opp"
@@ -325,32 +337,32 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                     : "Automatic Decider"}
               </span>
             </div>
-            <div className="text-sm font-bold text-slate-100">
+            <div className="text-sm font-semibold text-bone">
               Recommended {currentStep.action === "ban" ? "Ban" : "Pick"}:{" "}
-              <span className={currentStep.action === "ban" ? "text-rose-300" : "text-emerald-300"}>
+              <span className={currentStep.action === "ban" ? "text-rose-400" : "text-prism"}>
                 {topRecommendation.entry.mapName} {formatVetoModeShort(topRecommendation.entry.mode)}
               </span>
             </div>
-            <div className="text-xs text-slate-400">{topRecommendation.rationale}</div>
+            <div className="text-xs text-ink-3 font-mono tabular-nums">{topRecommendation.rationale}</div>
           </div>
           <button
             type="button"
             onClick={() => handleSelectMap(topRecommendation.entry.key)}
-            className="px-3.5 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition-colors shrink-0"
+            className="px-3.5 py-2 rounded-[6px] bg-prism hover:bg-prism-soft text-prism-ink font-semibold text-xs transition-colors shrink-0"
           >
             Lock {topRecommendation.entry.mapName}
           </button>
         </div>
       ) : (
-        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-bold text-emerald-200">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+        <div className="p-3.5 rounded-lg bg-surface border border-prism/35 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-bone">
+            <CheckCircle2 className="w-4 h-4 text-prism" />
             <span>
               Veto Draft Complete!{" "}
               {seriesProjection !== null && (
-                <span className="text-slate-200 font-normal">
+                <span className="text-ink-2 font-normal">
                   Projected Series Map Win Expectation:{" "}
-                  <strong className="text-emerald-300">{seriesProjection}%</strong>
+                  <strong className="text-prism font-mono tabular-nums">{seriesProjection}%</strong>
                 </span>
               )}
             </span>
@@ -368,18 +380,18 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
             return (
               <div
                 key={mode}
-                className={`p-3 rounded-xl border transition-colors ${
+                className={`p-3 rounded-lg border transition-colors ${
                   isModeActive
-                    ? "bg-slate-900/80 border-cyan-400/40"
-                    : "bg-slate-900/40 border-white/10"
+                    ? "bg-surface border-white/[0.14]"
+                    : "bg-surface/60 border-white/[0.06]"
                 }`}
               >
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                  <span className="text-xs font-mono font-semibold uppercase tracking-wider text-bone">
                     {label}
                   </span>
                   {isModeActive && (
-                    <span className="text-[10px] font-semibold text-cyan-300">
+                    <span className="text-[10px] font-mono font-medium text-prism">
                       Select a map below
                     </span>
                   )}
@@ -389,6 +401,7 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                     const dec = decisions.find((d) => d.mapKey === entry.key);
                     const ev = edgeByMapKey.get(entry.key);
                     const isRecommended = topRecommendation?.entry.key === entry.key;
+                    const isBanStep = currentStep?.action === "ban";
                     const clickable = isModeActive && !dec;
                     return (
                       <button
@@ -396,40 +409,42 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                         type="button"
                         disabled={!clickable}
                         onClick={() => handleSelectMap(entry.key)}
-                        className={`p-2.5 rounded-lg border text-left transition-all ${
+                        className={`p-2.5 rounded-[6px] border text-left transition-colors ${
                           dec?.action === "ban"
-                            ? "bg-rose-950/30 border-rose-500/30 opacity-60 line-through"
+                            ? "bg-rose-500/[0.06] border-rose-500/25 opacity-55 line-through"
                             : dec
-                              ? "bg-emerald-950/30 border-emerald-400/40"
+                              ? "bg-prism/[0.08] border-prism/35"
                               : isRecommended
-                                ? "bg-cyan-500/15 border-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.18)] cursor-pointer"
+                                ? isBanStep
+                                  ? "bg-rose-500/[0.08] border-rose-400/55 cursor-pointer"
+                                  : "bg-prism/[0.08] border-prism/55 cursor-pointer"
                                 : clickable
-                                  ? "bg-slate-950/70 border-white/15 hover:border-cyan-400/60 cursor-pointer"
-                                  : "bg-slate-950/40 border-white/5 opacity-70 cursor-default"
+                                  ? "bg-canvas border-white/[0.08] hover:border-white/25 cursor-pointer"
+                                  : "bg-canvas/60 border-white/[0.05] opacity-65 cursor-default"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-xs font-bold text-slate-100 truncate">
+                          <span className="text-xs font-semibold text-bone truncate">
                             {entry.mapName}
                           </span>
                           {dec ? (
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold uppercase ${
                                 dec.action === "ban"
-                                  ? "bg-rose-500/25 text-rose-200"
-                                  : "bg-emerald-500/25 text-emerald-200"
+                                  ? "bg-rose-500/20 text-rose-300"
+                                  : "bg-prism/20 text-prism-hi"
                               }`}
                             >
                               {dec.action === "ban" ? "BAN" : "PICK"}
                             </span>
                           ) : ev ? (
                             <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold tabular-nums ${
                                 ev.edgePct >= 6
-                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  ? "bg-prism/12 text-prism"
                                   : ev.edgePct <= -6
-                                    ? "bg-rose-500/20 text-rose-300"
-                                    : "bg-slate-800 text-slate-300"
+                                    ? "bg-rose-500/15 text-rose-300"
+                                    : "bg-raised text-ink-2"
                               }`}
                             >
                               {ev.edgePct >= 0 ? "+" : ""}
@@ -437,7 +452,7 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
                             </span>
                           ) : null}
                         </div>
-                        <div className="mt-1 text-[10px] text-slate-400 font-mono flex items-center justify-between">
+                        <div className="mt-1 text-[10px] text-ink-3 font-mono tabular-nums flex items-center justify-between">
                           <span>
                             Us:{" "}
                             {ev?.ourWinRatePct !== null && ev?.ourWinRatePct !== undefined
@@ -463,13 +478,13 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
         </div>
 
         {/* Series Draft Timeline */}
-        <div className="p-3 rounded-xl bg-slate-900/60 border border-white/10 space-y-2 h-fit">
+        <div className="p-3 rounded-lg bg-surface border border-white/[0.08] space-y-2 h-fit">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-1.5">
-              <Shield className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-xs font-mono font-semibold uppercase tracking-wider text-bone flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5 text-prism" />
               {format.toUpperCase()} Draft Log
             </span>
-            <span className="text-[10px] font-mono text-slate-400">
+            <span className="text-[10px] font-mono tabular-nums text-ink-3">
               {decisions.length}/{sequence.length}
             </span>
           </div>
@@ -486,31 +501,31 @@ export const VetoStrategistPanel: React.FC<VetoStrategistPanelProps> = ({
               return (
                 <div
                   key={step.stepIndex}
-                  className={`px-2.5 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                  className={`px-2.5 py-2 rounded-[6px] border text-xs flex items-center justify-between gap-2 ${
                     isActive
-                      ? "bg-cyan-500/15 border-cyan-400/60"
+                      ? "prism-active-surface border-white/[0.12]"
                       : dec
-                        ? "bg-slate-950/70 border-white/10"
-                        : "bg-slate-950/30 border-white/5 opacity-60"
+                        ? "bg-canvas border-white/[0.08]"
+                        : "bg-canvas/50 border-white/[0.05] opacity-60"
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                    <div className="text-[10px] text-ink-3 flex items-center gap-1">
                       {step.action === "ban" ? (
                         <Ban className="w-3 h-3 text-rose-400 shrink-0" />
                       ) : (
-                        <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                        <CheckCircle2 className="w-3 h-3 text-prism shrink-0" />
                       )}
                       <span className="truncate">
                         {step.label} · {actorName}
                       </span>
                     </div>
-                    <div className="font-semibold text-slate-100 truncate">
+                    <div className="font-semibold text-bone truncate">
                       {dec ? dec.mapName : isActive ? "Waiting for pick…" : "—"}
                     </div>
                   </div>
                   {dec && (
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    <span className="text-[10px] font-mono tabular-nums text-ink-2 shrink-0">
                       {edgeByMapKey.get(dec.mapKey)?.ourExpectedWinPct !== undefined
                         ? `${Math.round(edgeByMapKey.get(dec.mapKey)!.ourExpectedWinPct)}%`
                         : ""}

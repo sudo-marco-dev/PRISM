@@ -337,8 +337,8 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
       ctx.save();
       // Subtle spawn-block radius ring
       ctx.strokeStyle = isOverExt
-        ? "rgba(244, 63, 94, 0.35)"
-        : "rgba(56, 189, 248, 0.22)";
+        ? "rgba(251, 113, 133, 0.38)"
+        : "rgba(212, 255, 59, 0.24)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -346,8 +346,8 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Token circle
-      ctx.fillStyle = isOverExt ? "#f43f5e" : "#38bdf8";
+      // Token circle (PRISM Acid Lime for safe/anchored, Rose for over-extended)
+      ctx.fillStyle = isOverExt ? "#fb7185" : "#d4ff3b";
       ctx.strokeStyle = "#08090a";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -365,9 +365,9 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
       const lbl = ROLE_LABELS[idx] ?? `P${idx + 1}`;
       ctx.font = "700 8.5px ui-monospace, SFMono-Regular, Menlo, monospace";
       const tw = ctx.measureText(lbl).width + 6;
-      ctx.fillStyle = "rgba(8, 10, 14, 0.88)";
+      ctx.fillStyle = "rgba(8, 9, 10, 0.90)";
       ctx.fillRect(pp.cx - tw / 2, pp.cy + 13, tw, 11);
-      ctx.fillStyle = isOverExt ? "#fda4af" : "#e0f2fe";
+      ctx.fillStyle = isOverExt ? "#fda4af" : "#f0ffba";
       ctx.fillText(lbl, pp.cx, pp.cy + 18.5);
       ctx.restore();
     });
@@ -417,16 +417,16 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
       {/* Lab Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-slate-400 font-medium mr-1">Active Hill:</span>
+          <span className="text-ink-3 font-medium mr-1">Active Hill:</span>
           {hills.map((h) => (
             <button
               key={h.index}
               type="button"
               onClick={() => setSelectedHillIdx(h.index)}
-              className={`px-2.5 py-1 rounded-md font-mono font-bold border transition-colors ${
+              className={`px-2.5 py-1 rounded-[6px] font-mono font-semibold border transition-colors ${
                 activeHill.index === h.index
-                  ? "bg-amber-400/20 border-amber-400 text-amber-200"
-                  : "bg-slate-950 border-white/10 text-slate-400 hover:text-slate-200"
+                  ? "bg-prism/15 border-prism/45 text-prism-hi"
+                  : "bg-canvas border-white/[0.08] text-ink-3 hover:text-bone hover:border-white/20"
               }`}
             >
               {h.label}
@@ -438,23 +438,23 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
           <button
             type="button"
             onClick={() => setPlayers(buildPresetFormation("anchor"))}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 font-semibold"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-canvas hover:bg-raised border border-white/[0.10] hover:border-prism/40 text-bone font-medium transition-colors"
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
+            <ShieldCheck className="w-3.5 h-3.5 text-prism" />
             Good Anchor Setup
           </button>
           <button
             type="button"
             onClick={() => setPlayers(buildPresetFormation("overextend"))}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[6px] bg-canvas hover:bg-raised border border-white/[0.10] hover:border-rose-400/45 text-bone font-medium transition-colors"
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
             Test Over-Extend Flip
           </button>
           <button
             type="button"
             onClick={() => setPlayers(buildPresetFormation("anchor"))}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900 border border-white/10 text-slate-300 hover:text-white"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-canvas hover:bg-raised border border-white/[0.10] text-ink-2 hover:text-bone transition-colors"
           >
             <RotateCcw className="w-3 h-3" />
             Reset
@@ -464,7 +464,7 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
 
       {/* Interactive Split: Draggable Canvas + Live Flip Risk Readout */}
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-3">
-        <div className="relative rounded-xl border border-white/10 bg-[#08090a] overflow-hidden">
+        <div className="relative rounded-lg border border-white/[0.08] bg-canvas overflow-hidden">
           <canvas
             ref={canvasRef}
             onPointerDown={handlePointerDown}
@@ -473,84 +473,84 @@ export const SpawnLabPanel: React.FC<SpawnLabPanelProps> = ({
             onPointerCancel={handlePointerUp}
             className="w-full h-[380px] sm:h-[460px] touch-none cursor-grab active:cursor-grabbing block"
           />
-          <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-md bg-slate-950/85 border border-white/15 text-[10px] text-slate-300 inline-flex items-center gap-1.5 pointer-events-none">
-            <Move className="w-3 h-3 text-cyan-400" />
-            Drag any blue player token (#1–#5) to simulate enemy spawn flips on {mapName}
+          <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-[6px] bg-canvas/90 border border-white/[0.10] text-[10px] text-ink-2 inline-flex items-center gap-1.5 pointer-events-none">
+            <Move className="w-3 h-3 text-prism" />
+            Drag any player token (#1–#5) to simulate enemy spawn flips on {mapName}
           </div>
         </div>
 
         <div className="space-y-3 text-xs">
           {/* Flip Risk Gauge */}
           <div
-            className={`p-3.5 rounded-xl border space-y-2 ${
+            className={`p-3.5 rounded-lg border bg-canvas space-y-2 border-l-2 ${
               prediction.status === "flip_danger"
-                ? "bg-rose-500/10 border-rose-400/40"
+                ? "border-white/[0.10] border-l-rose-400"
                 : prediction.status === "contested"
-                  ? "bg-amber-500/10 border-amber-400/35"
-                  : "bg-emerald-500/10 border-emerald-400/35"
+                  ? "border-white/[0.10] border-l-amber-400"
+                  : "border-white/[0.10] border-l-prism"
             }`}
           >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-ink-3">
                 Spawn Flip Risk
               </span>
               <span
-                className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${
+                className={`px-2 py-0.5 rounded font-mono font-semibold text-[10px] ${
                   prediction.status === "flip_danger"
-                    ? "bg-rose-500/25 text-rose-200"
+                    ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
                     : prediction.status === "contested"
-                      ? "bg-amber-500/25 text-amber-200"
-                      : "bg-emerald-500/25 text-emerald-200"
+                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                      : "bg-prism/15 text-prism-hi border border-prism/35"
                 }`}
               >
                 {prediction.statusLabel}
               </span>
             </div>
-            <div className="text-2xl font-black font-mono text-white">
+            <div className="text-2xl font-bold font-mono tabular-nums text-bone">
               {prediction.flipRiskPct}%
             </div>
-            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-raised overflow-hidden">
               <div
                 className={`h-full transition-all duration-150 ${
                   prediction.status === "flip_danger"
-                    ? "bg-rose-500"
+                    ? "bg-rose-400"
                     : prediction.status === "contested"
                       ? "bg-amber-400"
-                      : "bg-emerald-400"
+                      : "bg-prism"
                 }`}
                 style={{ width: `${prediction.flipRiskPct}%` }}
               />
             </div>
-            <p className="text-[11px] text-slate-200 leading-snug">
+            <p className="text-[11px] text-ink-2 leading-snug">
               {prediction.coachingCallout}
             </p>
           </div>
 
           {/* Top Predicted Enemy Spawn Zones */}
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-white/10 space-y-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
-              <Target className="w-3.5 h-3.5 text-orange-400" />
+          <div className="p-3 rounded-lg bg-canvas border border-white/[0.08] space-y-2">
+            <div className="text-[11px] font-mono font-semibold uppercase tracking-wider text-ink-2 flex items-center gap-1.5">
+              <Target className="w-3.5 h-3.5 text-amber-400" />
               Predicted Enemy Spawns
             </div>
             <div className="space-y-1.5">
               {prediction.zones.slice(0, 5).map((z) => (
                 <div
                   key={z.id}
-                  className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-slate-900/80 border border-white/5"
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] bg-surface border border-white/[0.06]"
                 >
                   <div className="min-w-0">
-                    <div className="text-slate-100 font-semibold truncate">{z.label}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">
+                    <div className="text-bone font-medium truncate">{z.label}</div>
+                    <div className="text-[10px] text-ink-3 font-mono tabular-nums">
                       {z.distToHillM}m to {activeHill.label} · {z.nearestFriendlyM}m from us
                     </div>
                   </div>
                   <span
-                    className={`px-1.5 py-0.5 rounded font-mono font-bold text-[11px] shrink-0 ${
+                    className={`px-1.5 py-0.5 rounded font-mono font-semibold tabular-nums text-[11px] shrink-0 ${
                       z.status === "flip_risk"
-                        ? "bg-rose-500/25 text-rose-200"
+                        ? "bg-rose-500/15 text-rose-300"
                         : z.status === "primary"
-                          ? "bg-orange-500/25 text-orange-200"
-                          : "bg-slate-800 text-slate-300"
+                          ? "bg-amber-500/15 text-amber-300"
+                          : "bg-raised text-ink-2"
                     }`}
                   >
                     {Math.round(z.probabilityPct)}%

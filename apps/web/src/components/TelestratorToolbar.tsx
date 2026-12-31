@@ -462,10 +462,10 @@ export const TelestratorToolbar: React.FC<TelestratorToolbarProps> = ({
                     type="button"
                     onClick={toggleVoiceCapture}
                     data-testid="voice-note-mic-btn"
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
                       listening
-                        ? "bg-rose-500/25 border-rose-400 text-rose-200 animate-pulse"
-                        : "bg-slate-900 border-white/15 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-200"
+                        ? "bg-rose-500/20 border-rose-400/60 text-rose-200 animate-pulse"
+                        : "bg-canvas border-white/[0.10] text-ink-2 hover:border-prism/40 hover:text-bone"
                     }`}
                     title={listening ? "Stop voice dictation" : "Dictate timestamped voice note"}
                   >

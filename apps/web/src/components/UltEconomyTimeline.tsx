@@ -47,24 +47,24 @@ const PlayerTrackRow: React.FC<{
       .join(" ");
   }, [player.chargeCurve, durationMs]);
 
-  const strokeColor = isUs ? "#38bdf8" : "#fb7185";
-  const fillColor = isUs ? "rgba(56, 189, 248, 0.16)" : "rgba(251, 113, 133, 0.16)";
+  const strokeColor = isUs ? "#d4ff3b" : "#fb7185";
+  const fillColor = isUs ? "rgba(212, 255, 59, 0.14)" : "rgba(251, 113, 133, 0.14)";
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[185px_1fr_115px] gap-2 items-center py-2 px-2.5 rounded-lg bg-slate-950/60 border border-white/5 hover:border-white/15 transition-colors">
+    <div className="grid grid-cols-1 md:grid-cols-[185px_1fr_115px] gap-2 items-center py-2 px-2.5 rounded-[6px] bg-canvas border border-white/[0.06] hover:border-white/[0.14] transition-colors">
       {/* Player & Operator */}
       <div className="min-w-0 flex items-center justify-between md:block">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUs ? "bg-sky-400" : "bg-rose-400"}`}
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${isUs ? "bg-prism" : "bg-rose-400"}`}
           />
-          <span className="text-xs font-semibold text-slate-100 truncate">{player.ign}</span>
+          <span className="text-xs font-semibold text-bone truncate">{player.ign}</span>
         </div>
-        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
+        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-ink-3">
           <span className="truncate">{player.operatorName}</span>
           {player.heldTooLongCount > 0 && (
             <span
-              className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30 font-semibold shrink-0"
+              className="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium shrink-0"
               title={`Held at 100% for up to ${Math.round(player.maxHeldAt100Sec)}s`}
             >
               Held {Math.round(player.maxHeldAt100Sec)}s
@@ -74,7 +74,7 @@ const PlayerTrackRow: React.FC<{
       </div>
 
       {/* Horizontal Charge / Ready / Pop Timeline Bar */}
-      <div className="relative h-9 rounded-md bg-slate-900/90 border border-white/10 overflow-hidden">
+      <div className="relative h-9 rounded-[5px] bg-inset border border-white/[0.08] overflow-hidden">
         {/* Charge Curve SVG */}
         {areaPath ? (
           <svg
@@ -86,7 +86,7 @@ const PlayerTrackRow: React.FC<{
             <path d={linePath} fill="none" stroke={strokeColor} strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
           </svg>
         ) : (
-          <div className="absolute inset-0 flex items-center px-2 text-[10px] text-slate-500 pointer-events-none">
+          <div className="absolute inset-0 flex items-center px-2 text-[10px] text-ink-3 pointer-events-none">
             {player.activations.length > 0 ? "Detected via pop telemetry" : "No charge samples"}
           </div>
         )}
@@ -103,9 +103,7 @@ const PlayerTrackRow: React.FC<{
               style={{ left: `${left}%`, width: `${width}%` }}
               title={`${player.ign} ready at 100% (${fmtClock(w.startMs)}–${fmtClock(w.endMs)}, ${Math.round(w.durationSec)}s${w.heldTooLong ? " · HELD TOO LONG" : ""}) — Click to jump`}
               className={`absolute top-0 h-2 transition-opacity hover:opacity-100 ${
-                w.heldTooLong
-                  ? "bg-amber-400/90 shadow-[0_0_8px_rgba(251,191,36,0.65)]"
-                  : "bg-amber-300/50"
+                w.heldTooLong ? "bg-amber-400/90" : "bg-amber-300/45"
               }`}
             />
           );
@@ -122,12 +120,14 @@ const PlayerTrackRow: React.FC<{
               onClick={() => onSeekMs(Math.max(0, act.startMs - 1000))}
               style={{ left: `${left}%`, width: `${width}%` }}
               title={`${player.ign} popped ${act.operatorName} at ${fmtClock(act.startMs)} (${act.killsDuring}K${act.chainedWith.length > 0 ? ` · chained with ${act.chainedWith.join(", ")}` : ""}${act.wasShutdown ? " · SHUTDOWN" : ""}) — Click to jump`}
-              className={`absolute bottom-0.5 top-2.5 min-w-[26px] whitespace-nowrap rounded px-1 flex items-center justify-center gap-0.5 text-[9px] font-bold border transition-transform hover:scale-[1.03] z-10 ${
+              className={`absolute bottom-0.5 top-2.5 min-w-[26px] whitespace-nowrap rounded px-1 flex items-center justify-center gap-0.5 text-[9px] font-mono font-bold border transition-transform hover:scale-[1.03] z-10 ${
                 act.wasShutdown
-                  ? "bg-rose-500/80 border-rose-300 text-white"
+                  ? "bg-rose-500/85 border-rose-300/80 text-white"
                   : act.chainedWith.length > 0
-                    ? "bg-violet-500/85 border-violet-200 text-white shadow-[0_0_10px_rgba(139,92,246,0.5)]"
-                    : "bg-cyan-500/80 border-cyan-200 text-slate-950"
+                    ? "bg-prism border-white/70 text-prism-ink"
+                    : isUs
+                      ? "bg-prism/20 border-prism/55 text-prism-hi"
+                      : "bg-rose-500/20 border-rose-400/50 text-rose-200"
               }`}
             >
               <span>{act.killsDuring > 0 ? `${act.killsDuring}K` : "POP"}</span>
@@ -136,7 +136,7 @@ const PlayerTrackRow: React.FC<{
           );
         })}
 
-        {/* Scorestreak Uses (Golden Pips) */}
+        {/* Scorestreak Uses (Amber Diamonds) */}
         {player.scorestreaksUsed.map((st, idx) => {
           const left = pctX(st.tMs);
           return (
@@ -146,20 +146,21 @@ const PlayerTrackRow: React.FC<{
               onClick={() => onSeekMs(Math.max(0, st.tMs - 1000))}
               style={{ left: `${left}%` }}
               title={`Scorestreak: ${st.name} at ${fmtClock(st.tMs)} (${st.kills}K) — Click to jump`}
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rotate-45 rounded-[2px] bg-yellow-400 border border-slate-950 shadow hover:scale-125 transition-transform"
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rotate-45 rounded-[2px] bg-amber-300 border border-canvas shadow hover:scale-125 transition-transform"
             />
           );
         })}
       </div>
 
       {/* Compact Stats */}
-      <div className="flex items-center justify-between md:justify-end gap-2 text-[11px] font-mono tabular-nums text-slate-300">
+      <div className="flex items-center justify-between md:justify-end gap-2 text-[11px] font-mono tabular-nums text-ink-2">
         <span title="Operator activations (pops) and kills during activation">
-          {player.activations.length}P / <strong className="text-cyan-300">{player.totalOperatorKills}K</strong>
+          {player.activations.length}P /{" "}
+          <strong className={isUs ? "text-prism" : "text-rose-300"}>{player.totalOperatorKills}K</strong>
         </span>
         {player.shutdownsEarned > 0 && (
           <span
-            className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 text-[10px]"
+            className="px-1.5 py-0.5 rounded bg-prism/12 text-prism-hi border border-prism/30 text-[10px]"
             title="Enemy full-charge or active operators denied"
           >
             {player.shutdownsEarned} SD
@@ -194,68 +195,70 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
   }));
 
   return (
-    <div className="space-y-4" data-testid="ult-economy-timeline">
+    <div className="space-y-3.5" data-testid="ult-economy-timeline">
       {/* Top KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Award className="w-3.5 h-3.5 text-cyan-400" />
+        <div className="p-3 rounded-lg bg-canvas border border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
+            <Award className="w-3.5 h-3.5 text-prism" />
             <span>First 100% Charge</span>
           </div>
           {data.chargeRaceWinner ? (
             <button
               type="button"
               onClick={() => onSeekMs(data.chargeRaceWinner!.firstReadyMs)}
-              className="mt-1 text-left group"
+              className="mt-1 text-left group w-full"
             >
-              <div className="text-sm font-bold text-slate-100 group-hover:text-cyan-300 truncate">
+              <div className="text-sm font-semibold font-mono tabular-nums text-bone group-hover:text-prism truncate">
                 {data.chargeRaceWinner.ign} · {fmtClock(data.chargeRaceWinner.firstReadyMs)}
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
+              <div className="text-[10px] text-ink-3 truncate">
                 {data.chargeRaceWinner.operatorName} ({data.chargeRaceWinner.team === focusTeam ? usLabel : oppLabel})
               </div>
             </button>
           ) : (
-            <div className="mt-1 text-xs text-slate-500">No charge peaks</div>
+            <div className="mt-1 text-xs text-ink-3">No charge peaks</div>
           )}
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Zap className="w-3.5 h-3.5 text-violet-400" />
-            <span>Ult Pops & Chaining</span>
+        <div className="p-3 rounded-lg bg-canvas border border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
+            <Zap className="w-3.5 h-3.5 text-prism" />
+            <span>Ult Pops &amp; Chaining</span>
           </div>
-          <div className="mt-1 text-sm font-bold text-slate-100 font-mono">
-            {usSummary.totalActivations} <span className="text-slate-500 font-normal">vs</span>{" "}
-            {oppSummary.totalActivations}
+          <div className="mt-1 text-sm font-semibold text-bone font-mono tabular-nums">
+            <span className="text-prism">{usSummary.totalActivations}</span>{" "}
+            <span className="text-ink-3 font-normal">vs</span>{" "}
+            <span className="text-rose-400">{oppSummary.totalActivations}</span>
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-ink-3">
             {usSummary.totalOperatorKills}K ({usSummary.killsPerActivation}/pop) · {usSummary.chainedActivations} chained
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+        <div className="p-3 rounded-lg bg-canvas border border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
             <ShieldAlert className="w-3.5 h-3.5 text-emerald-400" />
             <span>Ult Shutdowns</span>
           </div>
-          <div className="mt-1 text-sm font-bold text-emerald-300 font-mono">
-            {usSummary.shutdownsEarned} <span className="text-slate-500 font-normal">denied</span>
+          <div className="mt-1 text-sm font-semibold text-bone font-mono tabular-nums">
+            <span className="text-emerald-400">{usSummary.shutdownsEarned}</span>{" "}
+            <span className="text-ink-3 font-normal">denied</span>
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-ink-3">
             {usSummary.timesShutdown} times we were denied
           </div>
         </div>
 
-        <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+        <div className="p-3 rounded-lg bg-canvas border border-white/[0.08]">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
             <span>100% Hold Leak</span>
           </div>
-          <div className="mt-1 text-sm font-bold text-amber-300 font-mono">
+          <div className="mt-1 text-sm font-semibold text-amber-300 font-mono tabular-nums">
             {Math.round(usSummary.avgHeldAt100Sec)}s avg
           </div>
-          <div className="text-[10px] text-slate-400">
+          <div className="text-[10px] text-ink-3">
             {usSummary.totalHeldTooLongCount} held ≥30s · {usSummary.totalScorestreaksUsed} streaks used
           </div>
         </div>
@@ -263,12 +266,12 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
 
       {/* Coach Takeaways */}
       {data.takeaways.length > 0 && (
-        <div className="p-3 rounded-xl bg-cyan-500/5 border border-cyan-500/20 space-y-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+        <div className="p-3 rounded-lg bg-canvas border border-white/[0.08] border-l-2 border-l-prism space-y-1">
+          <div className="text-[11px] font-mono font-semibold uppercase tracking-wider text-prism flex items-center gap-1.5">
             <Flame className="w-3.5 h-3.5" />
             Ult Economy Coaching Notes
           </div>
-          <ul className="space-y-1 text-xs text-slate-200">
+          <ul className="space-y-1 text-xs text-ink-2">
             {data.takeaways.map((line, i) => (
               <li key={i} className="leading-snug">
                 • {line}
@@ -279,32 +282,32 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
       )}
 
       {/* Legend & Clock Axis */}
-      <div className="rounded-xl bg-slate-900/50 border border-white/10 p-3 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-          <div className="font-semibold text-slate-200">
-            Operator & Scorestreak Timeline (Click any pop, amber hold bar, or diamond to seek)
+      <div className="rounded-lg bg-surface border border-white/[0.08] p-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
+          <div className="font-semibold text-bone">
+            Operator &amp; Scorestreak Timeline <span className="font-normal text-ink-3">(Click any bar or diamond to seek)</span>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[10px]">
             <span className="inline-flex items-center gap-1">
               <span className="w-2.5 h-1.5 rounded-sm bg-amber-400 inline-block" /> 100% Held
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-cyan-400 inline-block" /> Solo Pop
+              <span className="w-2.5 h-2.5 rounded-sm bg-prism/30 border border-prism/60 inline-block" /> Solo Pop
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-sm bg-violet-500 inline-block" /> Chained Pop ⚡
+              <span className="w-2.5 h-2.5 rounded-sm bg-prism inline-block" /> Chained Pop ⚡
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-sm bg-rose-500 inline-block" /> Shutdown
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rotate-45 bg-yellow-400 inline-block" /> Scorestreak
+              <span className="w-2 h-2 rotate-45 bg-amber-300 inline-block" /> Scorestreak
             </span>
           </div>
         </div>
 
         {/* Clock Axis */}
-        <div className="hidden md:grid md:grid-cols-[185px_1fr_115px] gap-2 text-[10px] font-mono text-slate-500 px-2.5">
+        <div className="hidden md:grid md:grid-cols-[185px_1fr_115px] gap-2 text-[10px] font-mono text-ink-3 px-2.5">
           <span>Player / Operator</span>
           <div className="relative h-4">
             {tickMarks.map((tm) => (
@@ -322,7 +325,7 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
 
         {/* Our Team Rows */}
         <div className="space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-sky-400 px-1">
+          <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-prism px-1">
             {usLabel}
           </div>
           {usPlayers.map((p) => (
@@ -337,8 +340,8 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
         </div>
 
         {/* Opponent Rows */}
-        <div className="space-y-1.5 pt-2 border-t border-white/10">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-rose-400 px-1">
+        <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+          <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-rose-400 px-1">
             {oppLabel}
           </div>
           {oppPlayers.map((p) => (
@@ -355,8 +358,8 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
 
       {/* Shutdown Events Feed */}
       {data.shutdowns.length > 0 && (
-        <div className="rounded-xl bg-slate-900/50 border border-white/10 p-3 space-y-2">
-          <div className="text-xs font-semibold text-slate-200">
+        <div className="rounded-lg bg-surface border border-white/[0.08] p-3 space-y-2">
+          <div className="text-xs font-semibold text-bone">
             Operator Shutdowns ({data.shutdowns.length})
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -367,21 +370,21 @@ export const UltEconomyTimeline: React.FC<UltEconomyTimelineProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => onSeekMs(Math.max(0, sd.tMs - 1500))}
-                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-950/70 border border-white/10 hover:border-cyan-400/50 text-left transition-colors"
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-[6px] bg-canvas border border-white/[0.08] hover:border-prism/40 text-left transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs text-slate-100 truncate">
-                      <span className={isOurShutdown ? "text-sky-300 font-semibold" : "text-rose-300 font-semibold"}>
+                    <div className="text-xs text-bone truncate">
+                      <span className={isOurShutdown ? "text-prism font-semibold" : "text-rose-400 font-semibold"}>
                         {sd.killerIgn}
                       </span>{" "}
-                      denied{" "}
-                      <span className="font-semibold text-slate-200">{sd.victimIgn}</span>
+                      <span className="text-ink-3">denied</span>{" "}
+                      <span className="font-semibold text-bone">{sd.victimIgn}</span>
                     </div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[10px] text-ink-3">
                       {sd.victimOperatorName} · {sd.wasActive ? "Mid-Activation" : `${sd.victimChargePct}% Charged`}
                     </div>
                   </div>
-                  <span className="text-[11px] font-mono text-cyan-300 shrink-0">
+                  <span className="text-[11px] font-mono tabular-nums text-prism shrink-0">
                     {fmtClock(sd.tMs)}
                   </span>
                 </button>

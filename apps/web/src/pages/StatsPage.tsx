@@ -2103,7 +2103,7 @@ export const StatsPage: React.FC = () => {
                 data-testid="post-stats-discord-btn"
                 onClick={() => void handlePostOverviewDiscord()}
                 disabled={!overview || overview.players.length === 0 || postingDiscord}
-                className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded border border-indigo-400/40 bg-indigo-500/15 text-sm sm:text-xs text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40 whitespace-nowrap transition-colors"
+                className="w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center gap-1.5 px-3 sm:px-2.5 rounded-[6px] border border-white/[0.12] bg-canvas text-sm sm:text-xs text-bone hover:bg-raised hover:border-prism/40 disabled:opacity-40 whitespace-nowrap transition-colors"
                 title="Post Team Stats card straight to your team Discord channel"
               >
                 {postingDiscord ? (
@@ -3064,10 +3064,10 @@ export const StatsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setSpawnViewMode("clusters")}
-                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  className={`px-2.5 py-1 rounded-[5px] font-medium transition-colors ${
                     spawnViewMode === "clusters"
-                      ? "bg-prism/20 text-prism-soft border border-prism/40"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-prism/15 text-prism-hi border border-prism/40"
+                      : "text-ink-3 hover:text-bone border border-transparent"
                   }`}
                 >
                   Empirical Clusters
@@ -3076,10 +3076,10 @@ export const StatsPage: React.FC = () => {
                   type="button"
                   onClick={() => setSpawnViewMode("lab")}
                   data-testid="spawn-lab-mode-btn"
-                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                  className={`px-2.5 py-1 rounded-[5px] font-medium transition-colors ${
                     spawnViewMode === "lab"
-                      ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
-                      : "text-slate-400 hover:text-slate-200"
+                      ? "bg-prism/15 text-prism-hi border border-prism/40"
+                      : "text-ink-3 hover:text-bone border border-transparent"
                   }`}
                 >
                   Interactive Flip Lab
@@ -3090,7 +3090,13 @@ export const StatsPage: React.FC = () => {
               <PrismSelect
                 aria-label="Spawn map"
                 value={draftSpawn.mapId}
-                onChange={(e) => setDraftSpawn((prev) => ({ ...prev, mapId: e.target.value }))}
+                onChange={(e) => {
+                  const nextMapId = e.target.value;
+                  setDraftSpawn((prev) => ({ ...prev, mapId: nextMapId }));
+                  if (spawnViewMode === "lab") {
+                    setAppliedSpawn((prev) => ({ ...prev, mapId: nextMapId }));
+                  }
+                }}
                 className="col-span-2 sm:col-span-1 w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
               >
                 {mapOptions.map((m) => (
@@ -3099,62 +3105,66 @@ export const StatsPage: React.FC = () => {
                   </option>
                 ))}
               </PrismSelect>
-              <PrismSelect
-                aria-label="Spawn hill filter"
-                value={draftSpawn.hillFilter}
-                onChange={(e) => setDraftSpawn((prev) => ({ ...prev, hillFilter: e.target.value }))}
-                className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
-              >
-                <option value="">All Hills</option>
-                {(spawnAnalysis?.availableHills ?? [1, 2, 3, 4]).map((h) => (
-                  <option key={h} value={String(h)}>
-                    P{h}
-                  </option>
-                ))}
-              </PrismSelect>
-              <PrismSelect
-                aria-label="Spawn timing filter"
-                value={draftSpawn.timing}
-                onChange={(e) =>
-                  setDraftSpawn((prev) => ({ ...prev, timing: e.target.value as SpawnTimingBucket }))
-                }
-                className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
-              >
-                <option value="all">Full Hill</option>
-                <option value="first_15s">First 15s</option>
-                <option value="mid">Mid Hill</option>
-                <option value="last_15s">Last 15s (Anchor Window)</option>
-              </PrismSelect>
-              {isSpawnDirty && (
-                <span className="col-span-2 sm:col-span-1 justify-self-start px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200">
-                  Pending
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={loadingSubTab}
-                onClick={() => {
-                  const nextMapId = draftSpawn.mapId;
-                  if (nextMapId) {
-                    setDraftHeatmap((prev) => (prev.mapId === nextMapId ? prev : { ...prev, mapId: nextMapId }));
-                    setAppliedHeatmap((prev) => (prev.mapId === nextMapId ? prev : { ...prev, mapId: nextMapId }));
-                    if (appliedFilters.mapId && appliedFilters.mapId !== nextMapId) {
-                      const synced = { ...appliedFilters, mapId: nextMapId };
-                      setDraftFilters((prev) => ({ ...prev, mapId: nextMapId }));
-                      setLocalSnapshot("stats:appliedFilters", synced);
-                      setAppliedFilters(synced);
+              {spawnViewMode === "clusters" && (
+                <>
+                  <PrismSelect
+                    aria-label="Spawn hill filter"
+                    value={draftSpawn.hillFilter}
+                    onChange={(e) => setDraftSpawn((prev) => ({ ...prev, hillFilter: e.target.value }))}
+                    className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+                  >
+                    <option value="">All Hills</option>
+                    {(spawnAnalysis?.availableHills ?? [1, 2, 3, 4]).map((h) => (
+                      <option key={h} value={String(h)}>
+                        P{h}
+                      </option>
+                    ))}
+                  </PrismSelect>
+                  <PrismSelect
+                    aria-label="Spawn timing filter"
+                    value={draftSpawn.timing}
+                    onChange={(e) =>
+                      setDraftSpawn((prev) => ({ ...prev, timing: e.target.value as SpawnTimingBucket }))
                     }
-                  }
-                  if (filtersEqual(draftSpawn, appliedSpawn)) {
-                    loadSubTab();
-                  } else {
-                    setAppliedSpawn(draftSpawn);
-                  }
-                }}
-                className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
-              >
-                Apply Spawns
-              </button>
+                    className="w-full sm:w-auto min-w-0 min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 rounded border border-white/[0.08] bg-[#08090a] px-2.5 sm:px-2 text-sm sm:text-xs text-slate-200"
+                  >
+                    <option value="all">Full Hill</option>
+                    <option value="first_15s">First 15s</option>
+                    <option value="mid">Mid Hill</option>
+                    <option value="last_15s">Last 15s (Anchor Window)</option>
+                  </PrismSelect>
+                  {isSpawnDirty && (
+                    <span className="col-span-2 sm:col-span-1 justify-self-start px-2 py-1 sm:py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-xs sm:text-[11px] text-amber-200">
+                      Pending
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={loadingSubTab}
+                    onClick={() => {
+                      const nextMapId = draftSpawn.mapId;
+                      if (nextMapId) {
+                        setDraftHeatmap((prev) => (prev.mapId === nextMapId ? prev : { ...prev, mapId: nextMapId }));
+                        setAppliedHeatmap((prev) => (prev.mapId === nextMapId ? prev : { ...prev, mapId: nextMapId }));
+                        if (appliedFilters.mapId && appliedFilters.mapId !== nextMapId) {
+                          const synced = { ...appliedFilters, mapId: nextMapId };
+                          setDraftFilters((prev) => ({ ...prev, mapId: nextMapId }));
+                          setLocalSnapshot("stats:appliedFilters", synced);
+                          setAppliedFilters(synced);
+                        }
+                      }
+                      if (filtersEqual(draftSpawn, appliedSpawn)) {
+                        loadSubTab();
+                      } else {
+                        setAppliedSpawn(draftSpawn);
+                      }
+                    }}
+                    className="col-span-2 sm:col-span-1 w-full sm:w-auto min-h-[38px] h-[38px] sm:min-h-0 sm:h-8 inline-flex items-center justify-center px-3 sm:px-2.5 rounded bg-prism text-slate-950 text-sm sm:text-xs font-semibold hover:bg-prism-soft disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Apply Spawns
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

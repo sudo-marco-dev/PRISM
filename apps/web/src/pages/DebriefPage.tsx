@@ -520,7 +520,7 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
                 data-testid="post-debrief-discord-btn"
                 disabled={!data || !debrief || debrief.mapsCount === 0 || postingDiscord}
                 onClick={() => void handlePostToDiscord()}
-                className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded border border-indigo-400/40 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40 transition-colors whitespace-nowrap"
+                className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded-[6px] border border-white/[0.12] bg-surface text-bone hover:bg-raised hover:border-prism/40 disabled:opacity-40 transition-colors whitespace-nowrap"
                 title="Post rich scrim debrief card straight to your team's Discord channel"
               >
                 {postingDiscord ? (
