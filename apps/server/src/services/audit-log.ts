@@ -28,6 +28,7 @@ export type AuditAction =
   | "team.discord_webhook_update"
   | "team.discord_webhook_remove"
   | "team.discord_post"
+  | "team.discord_results_post"
   | "application.submit"
   | "application.approve"
   | "application.reject"
