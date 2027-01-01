@@ -175,7 +175,12 @@ function formatScoutingConfidence(
   }
 }
 
-export const StatsPage: React.FC = () => {
+export interface StatsPageProps {
+  initialSubTab?: StatsSubTab;
+  initialSpawnView?: "clusters" | "lab";
+}
+
+export const StatsPage: React.FC<StatsPageProps> = ({ initialSubTab, initialSpawnView }) => {
   const pushToast = usePrismToast();
   const { authEnabled, activeTeam, profile: authProfile } = useAuth();
   const isStaff =
@@ -184,7 +189,7 @@ export const StatsPage: React.FC = () => {
     activeTeam?.role === "captain" ||
     activeTeam?.role === "coach";
   const isDeveloper = !authEnabled || Boolean(authProfile?.isPlatformAdmin);
-  const [subTab, setSubTab] = useState<StatsSubTab>("overview");
+  const [subTab, setSubTab] = useState<StatsSubTab>(initialSubTab ?? "overview");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [showAllMapsMobile, setShowAllMapsMobile] = useState(false);
@@ -302,7 +307,19 @@ export const StatsPage: React.FC = () => {
   });
   const [scouting, setScouting] = useState<ScoutingAnalysis | null>(null);
   const [duoSynergy, setDuoSynergy] = useState<DuoSynergyResponse | null>(null);
-  const [spawnViewMode, setSpawnViewMode] = useState<"clusters" | "lab">("clusters");
+  const [spawnViewMode, setSpawnViewMode] = useState<"clusters" | "lab">(initialSpawnView ?? "clusters");
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (initialSpawnView) {
+      setSpawnViewMode(initialSpawnView);
+    }
+  }, [initialSpawnView]);
   const [selectedOpponentKey, setSelectedOpponentKey] = useState<string>("");
   const [scoutMapId, setScoutMapId] = useState<string>(initialSavedFilters.mapId || "");
   const [loadingOverview, setLoadingOverview] = useState(() => overview === null);

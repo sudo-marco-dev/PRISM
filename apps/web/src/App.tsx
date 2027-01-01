@@ -16,6 +16,7 @@ import {
   Play,
   Settings2,
   Shield,
+  Sparkles,
   Target,
   Users,
   X,
@@ -37,12 +38,20 @@ import {
   usePrismToast,
 } from "./components/MotionPrimitives";
 import { InstallInstructionsSheet } from "./components/InstallPwaBanner";
+import { ReleaseSpotlightModal } from "./components/ReleaseSpotlightModal";
 import { useAuth } from "./context/AuthContext";
+import {
+  hasUnseenUpdates,
+  markReleaseSeen,
+  shouldAutoShowSpotlight,
+  type ReleaseActionTarget,
+} from "./data/releases";
 import { fetchReplays } from "./lib/api";
 import { fetchCloudReplays } from "./lib/cloudApi";
 import { isCoarsePointer, usePwaInstall } from "./lib/pwa";
 import { AuthGatePage, PrismLogoMark } from "./pages/AuthGatePage";
 import { JoinTeamPage } from "./pages/JoinTeamPage";
+import type { StatsSubTab } from "./pages/StatsPage";
 import { PrismSelect } from "./components/PrismSelect";
 import { PrismDialogProvider } from "./components/PrismDialog";
 import { TeamLogoBadge } from "./components/TeamLogoBadge";
@@ -54,6 +63,7 @@ const DebriefPage = lazy(() => import("./pages/DebriefPage").then((m) => ({ defa
 const StatsPage = lazy(() => import("./pages/StatsPage").then((m) => ({ default: m.StatsPage })));
 const PlaybookPage = lazy(() => import("./pages/PlaybookPage").then((m) => ({ default: m.PlaybookPage })));
 const TeamAdminPage = lazy(() => import("./pages/TeamAdminPage").then((m) => ({ default: m.TeamAdminPage })));
+const UpdatesPage = lazy(() => import("./pages/UpdatesPage").then((m) => ({ default: m.UpdatesPage })));
 const PointDrawerStudio = lazy(() => import("./components/PointDrawerStudio").then((m) => ({ default: m.PointDrawerStudio })));
 const PlatformAdminPage = lazy(() => import("./pages/PlatformAdminPage").then((m) => ({ default: m.PlatformAdminPage })));
 const DevelopmentPage = lazy(() => import("./pages/DevelopmentPage").then((m) => ({ default: m.DevelopmentPage })));
@@ -135,9 +145,32 @@ export type AppView =
   | "stats"
   | "playbook"
   | "team"
+  | "updates"
   | "point-studio"
   | "admin"
   | "development";
+
+const VALID_STATS_TABS = new Set<StatsSubTab>([
+  "overview",
+  "synergy",
+  "heatmaps",
+  "profile",
+  "utility",
+  "spawns",
+  "scouting",
+  "veto",
+]);
+
+function parseStatsSubTab(raw: string | null): StatsSubTab | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase() as StatsSubTab;
+  return VALID_STATS_TABS.has(normalized) ? normalized : undefined;
+}
+
+function parseSpawnView(raw: string | null): "clusters" | "lab" | undefined {
+  if (raw === "clusters" || raw === "lab") return raw;
+  return undefined;
+}
 
 interface RouteState {
   view: AppView;
@@ -146,6 +179,8 @@ interface RouteState {
   replayTabMode?: "replay" | "analysis";
   filmRoomId?: string | null;
   casterMode?: boolean;
+  statsTab?: StatsSubTab;
+  spawnView?: "clusters" | "lab";
 }
 
 function safeDecodeSegment(raw: string): string | null {
@@ -189,11 +224,22 @@ function parseLocation(): RouteState {
     }
     return { view: "library", replayId: null, timeMs: 0 };
   }
+  if (pathname.startsWith("/updates") || pathname.startsWith("/whats-new")) {
+    return { view: "updates", replayId: null, timeMs: 0 };
+  }
   if (pathname.startsWith("/debrief")) {
     return { view: "debrief", replayId: null, timeMs: 0 };
   }
   if (pathname.startsWith("/stats") || pathname.startsWith("/analytics")) {
-    return { view: "stats", replayId: null, timeMs: 0 };
+    const statsTab = parseStatsSubTab(sp.get("tab"));
+    const spawnView = parseSpawnView(sp.get("view"));
+    return {
+      view: "stats",
+      replayId: null,
+      timeMs: 0,
+      ...(statsTab ? { statsTab } : {}),
+      ...(spawnView ? { spawnView } : {}),
+    };
   }
   if (pathname.startsWith("/playbook")) {
     return { view: "playbook", replayId: null, timeMs: 0 };
@@ -259,6 +305,8 @@ const AppShell: React.FC = () => {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [installSheetOpen, setInstallSheetOpen] = useState(false);
   const [navigatingReplay, setNavigatingReplay] = useState(false);
+  const [hasUnreadUpdates, setHasUnreadUpdates] = useState<boolean>(() => hasUnseenUpdates());
+  const [spotlightOpen, setSpotlightOpen] = useState<boolean>(() => shouldAutoShowSpotlight());
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -345,11 +393,20 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback((view: AppView, opts?: { replayId?: string; timeMs?: number; replayTabMode?: "replay" | "analysis" }) => {
+  const navigate = useCallback((
+    view: AppView,
+    opts?: {
+      replayId?: string;
+      timeMs?: number;
+      replayTabMode?: "replay" | "analysis";
+      statsTab?: StatsSubTab;
+      spawnView?: "clusters" | "lab";
+    },
+  ) => {
     setMobileMenuOpen(false);
     setMoreSheetOpen(false);
     if (view === "replay") {
-      const targetId = opts?.replayId ?? route.replayId;
+      const targetId = opts?.replayId ?? route.replayId ?? keptReplayId;
       const targetTime = opts?.timeMs ?? 0;
       const targetMode = opts?.replayTabMode ?? "replay";
       if (targetId) {
@@ -382,9 +439,16 @@ const AppShell: React.FC = () => {
           const best = res.replays.find((r) => r.mode !== "training") ?? res.replays[0];
           if (best) {
             if (typeof window !== "undefined") {
-              window.history.pushState({}, "", `/replays/${encodeURIComponent(best.id)}`);
+              const sp = new URLSearchParams();
+              if (targetMode === "analysis") sp.set("mode", "analysis");
+              const qs = sp.toString();
+              window.history.pushState(
+                {},
+                "",
+                `/replays/${encodeURIComponent(best.id)}${qs ? `?${qs}` : ""}`,
+              );
             }
-            setRoute({ view: "replay", replayId: best.id, timeMs: 0, replayTabMode: "replay" });
+            setRoute({ view: "replay", replayId: best.id, timeMs: 0, replayTabMode: targetMode });
           } else {
             setRoute((prev) => ({ ...prev, view: "library" }));
           }
@@ -394,12 +458,30 @@ const AppShell: React.FC = () => {
       return;
     }
 
-    const urlMap: Record<Exclude<AppView, "replay">, string> = {
+    if (view === "stats") {
+      if (typeof window !== "undefined") {
+        const sp = new URLSearchParams();
+        if (opts?.statsTab) sp.set("tab", opts.statsTab);
+        if (opts?.spawnView) sp.set("view", opts.spawnView);
+        const qs = sp.toString();
+        window.history.pushState({}, "", `/stats${qs ? `?${qs}` : ""}`);
+      }
+      setRoute((prev) => ({
+        ...prev,
+        view: "stats",
+        timeMs: 0,
+        statsTab: opts?.statsTab,
+        spawnView: opts?.spawnView,
+      }));
+      return;
+    }
+
+    const urlMap: Record<Exclude<AppView, "replay" | "stats">, string> = {
       library: "/",
       debrief: "/debrief",
-      stats: "/stats",
       playbook: "/playbook",
       team: "/team",
+      updates: "/updates",
       "point-studio": "/point-studio",
       admin: "/admin",
       development: "/development",
@@ -407,8 +489,34 @@ const AppShell: React.FC = () => {
     if (typeof window !== "undefined") {
       window.history.pushState({}, "", urlMap[view]);
     }
-    setRoute((prev) => ({ ...prev, view, timeMs: 0 }));
-  }, [route.replayId, authEnabled, activeTeam?.teamId]);
+    setRoute((prev) => ({
+      ...prev,
+      view,
+      timeMs: 0,
+      statsTab: undefined,
+      spawnView: undefined,
+    }));
+  }, [route.replayId, keptReplayId, authEnabled, activeTeam?.teamId]);
+
+  const navigateToReleaseTarget = useCallback(
+    (target: ReleaseActionTarget) => {
+      if (target.view === "stats") {
+        navigate("stats", {
+          statsTab: target.statsTab,
+          spawnView: target.spawnView,
+        });
+        return;
+      }
+      if (target.view === "replay") {
+        navigate("replay", {
+          replayTabMode: target.replayTabMode,
+        });
+        return;
+      }
+      navigate(target.view);
+    },
+    [navigate],
+  );
 
   const navItems: Array<{
     group: string;
@@ -433,6 +541,7 @@ const AppShell: React.FC = () => {
       items: [
         { id: "playbook", label: "Playbook & Callouts", Icon: MapIcon },
         { id: "team", label: "Team & Invites", Icon: Users },
+        { id: "updates", label: "What's New", Icon: Sparkles },
       ],
     },
     ...(isDeveloper
@@ -447,6 +556,12 @@ const AppShell: React.FC = () => {
         ]
       : []),
   ];
+
+  const showSpotlight =
+    spotlightOpen &&
+    !route.casterMode &&
+    !route.filmRoomId &&
+    route.view !== "updates";
 
   const isStudio = isDeveloper && route.view === "point-studio";
   const isMobileReplayLocked =
@@ -540,6 +655,12 @@ const AppShell: React.FC = () => {
                   }`}
                 >
                   <Icon className="w-[18px] h-[18px]" strokeWidth={1.65} />
+                  {id === "updates" && hasUnreadUpdates && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2 right-2 w-1.5 h-1.5 rounded-full bg-prism"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -671,7 +792,15 @@ const AppShell: React.FC = () => {
                         />
                       )}
                       <Icon className={`relative z-10 w-4 h-4 shrink-0 ${active ? "text-prism" : "text-ink-3"}`} strokeWidth={1.6} />
-                      <span className="relative z-10">{id === "replay" && navigatingReplay ? "Opening Replay..." : label}</span>
+                      <span className="relative z-10 truncate">{id === "replay" && navigatingReplay ? "Opening Replay..." : label}</span>
+                      {id === "updates" && hasUnreadUpdates && (
+                        <span
+                          data-testid="nav-updates-badge"
+                          className="relative z-10 ml-auto bg-prism/15 border border-prism/40 text-prism text-[9px] font-mono font-bold px-1.5 py-0.5 rounded leading-none"
+                        >
+                          NEW
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -773,6 +902,7 @@ const AppShell: React.FC = () => {
                   }`
           }
         >
+          <Suspense fallback={<RouteFallback />}>
           {keptReplayId && (
             <div
               className={
@@ -846,9 +976,23 @@ const AppShell: React.FC = () => {
               }
             />
           )}
-          {route.view === "stats" && <StatsPage />}
+          {route.view === "stats" && (
+            <StatsPage
+              initialSubTab={route.statsTab}
+              initialSpawnView={route.spawnView}
+            />
+          )}
           {route.view === "playbook" && <PlaybookPage />}
           {route.view === "team" && <TeamAdminPage />}
+          {route.view === "updates" && (
+            <UpdatesPage
+              onNavigateTarget={navigateToReleaseTarget}
+              onMarkedSeen={() => {
+                setHasUnreadUpdates(false);
+                setSpotlightOpen(false);
+              }}
+            />
+          )}
           {route.view === "admin" &&
             (isDeveloper ? (
               <PlatformAdminPage onOpenPointStudio={() => navigate("point-studio")} />
@@ -878,6 +1022,7 @@ const AppShell: React.FC = () => {
             </PageTransition>
           </AnimatePresence>
           )}
+          </Suspense>
         </main>
       </div>
 
@@ -927,7 +1072,15 @@ const AppShell: React.FC = () => {
               {(moreSheetOpen || isMoreRouteActive) && (
                 <span className="absolute top-0 left-3 right-3 h-[2px] rounded-full bg-prism" />
               )}
-              <MoreHorizontal className="w-[19px] h-[19px]" strokeWidth={1.8} />
+              <span className="relative inline-flex items-center justify-center">
+                <MoreHorizontal className="w-[19px] h-[19px]" strokeWidth={1.8} />
+                {hasUnreadUpdates && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-prism"
+                  />
+                )}
+              </span>
               <span className="text-[11px] font-medium leading-none">More</span>
             </button>
           </div>
@@ -967,7 +1120,7 @@ const AppShell: React.FC = () => {
                     setActiveTeam(e.target.value);
                     setMoreSheetOpen(false);
                   }}
-                  className="flex-1 min-w-0 h-11 rounded-lg border border-white/12 bg-[#08090a] px-3 text-base text-bone"
+                  className="flex-1 min-w-0 h-11 rounded-lg border border-white/12 bg-canvas px-3 text-base text-bone"
                 >
                   {teams.map((t) => (
                     <option key={t.teamId} value={t.teamId}>
@@ -985,6 +1138,7 @@ const AppShell: React.FC = () => {
                 { id: "playbook", label: "Playbook & Callouts", Icon: MapIcon },
                 { id: "development", label: "Objectives & Mental", Icon: Target },
                 { id: "team", label: "Team & Invites", Icon: Users },
+                { id: "updates", label: "What's New", Icon: Sparkles },
                 ...(isDeveloper
                   ? [
                       { id: "point-studio" as AppView, label: "Point & Site Studio", Icon: Crosshair },
@@ -1006,11 +1160,19 @@ const AppShell: React.FC = () => {
                   className={`w-full h-12 px-3 rounded-[8px] border flex items-center gap-3 text-sm font-medium transition-colors ${
                     active
                       ? "border-prism/40 bg-prism/10 text-prism-hi"
-                      : "border-white/[0.08] bg-[#08090a] text-bone active:bg-white/[0.06]"
+                      : "border-white/[0.08] bg-canvas text-bone active:bg-white/[0.06]"
                   }`}
                 >
                   <Icon className={`w-4 h-4 shrink-0 ${active ? "text-prism" : "text-ink-2"}`} />
                   <span>{label}</span>
+                  {id === "updates" && hasUnreadUpdates && (
+                    <span
+                      data-testid="nav-updates-badge"
+                      className="ml-auto bg-prism/15 border border-prism/40 text-prism text-[9px] font-mono font-bold px-1.5 py-0.5 rounded leading-none"
+                    >
+                      NEW
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1066,6 +1228,21 @@ const AppShell: React.FC = () => {
         open={installSheetOpen}
         onClose={() => setInstallSheetOpen(false)}
         isIos={pwaInstall.isIos}
+      />
+
+      <ReleaseSpotlightModal
+        open={showSpotlight}
+        onDismiss={() => {
+          markReleaseSeen();
+          setSpotlightOpen(false);
+          setHasUnreadUpdates(false);
+        }}
+        onExploreAll={() => {
+          markReleaseSeen();
+          setSpotlightOpen(false);
+          setHasUnreadUpdates(false);
+          navigate("updates");
+        }}
       />
 
       <ModalDetent
