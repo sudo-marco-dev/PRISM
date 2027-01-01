@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
   ArrowDown,
@@ -33,6 +33,10 @@ import { useAuth } from "../context/AuthContext";
 import { fetchPublicPrismStats, type PublicPrismStats } from "../lib/cloudApi";
 import { detectIosDevice, detectStandalone } from "../lib/pwa";
 
+const UpdatesPage = lazy(() =>
+  import("./UpdatesPage").then((m) => ({ default: m.UpdatesPage })),
+);
+
 const VOID_PORTFOLIO_URL = "https://void-builds.vercel.app/";
 const VOID_GITHUB_URL = "https://github.com/sudo-marco-dev";
 
@@ -65,6 +69,11 @@ function detectAutoOpenAuthModal(): boolean {
   return (path.startsWith("/join") && (params.has("code") || params.has("invite"))) || params.has("code") || params.has("invite");
 }
 
+function detectPublicUpdatesRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  return /^\/(updates|whats-new)(\/|$)/.test(window.location.pathname);
+}
+
 export const AuthGatePage: React.FC = () => {
   const {
     signInWithEmail,
@@ -86,6 +95,9 @@ export const AuthGatePage: React.FC = () => {
   const isInAppWebView = detectInAppBrowser();
   const isIosStandalone = detectIosDevice() && detectStandalone();
 
+  const [publicView, setPublicView] = useState<"landing" | "updates">(() =>
+    detectPublicUpdatesRoute() ? "updates" : "landing",
+  );
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(() => detectAutoOpenAuthModal());
   const [mode, setMode] = useState<"signin" | "signup" | "forgot">("signin");
   const [displayName, setDisplayName] = useState("");
@@ -106,6 +118,42 @@ export const AuthGatePage: React.FC = () => {
   const modalRef = useRef<HTMLDivElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const openBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPublicView(detectPublicUpdatesRoute() ? "updates" : "landing");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const openPublicUpdates = useCallback(() => {
+    if (typeof window !== "undefined") {
+      if (!detectPublicUpdatesRoute()) {
+        window.history.pushState({}, "", "/updates");
+      }
+      try {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      } catch {
+        // jsdom fallback
+      }
+    }
+    setPublicView("updates");
+  }, []);
+
+  const backToLanding = useCallback(() => {
+    if (typeof window !== "undefined") {
+      if (window.location.pathname !== "/") {
+        window.history.pushState({}, "", "/");
+      }
+      try {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      } catch {
+        // jsdom fallback
+      }
+    }
+    setPublicView("landing");
+  }, []);
 
   const closeAuthModal = useCallback(() => {
     if (busy !== null) return;
@@ -456,24 +504,42 @@ export const AuthGatePage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <a
-                href="#preview"
-                className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-[#b5bcc9] hover:text-bone transition-colors"
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {publicView === "landing" && (
+                <>
+                  <a
+                    href="#preview"
+                    className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-ink-2 hover:text-bone transition-colors"
+                  >
+                    Live preview
+                  </a>
+                  <a
+                    href="#how-it-works"
+                    className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-ink-2 hover:text-bone transition-colors"
+                  >
+                    How it works
+                  </a>
+                </>
+              )}
+              <button
+                type="button"
+                data-testid="landing-whats-new-btn"
+                onClick={openPublicUpdates}
+                aria-current={publicView === "updates" ? "page" : undefined}
+                className={`inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-2.5 sm:px-3 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
+                  publicView === "updates"
+                    ? "border-prism/45 bg-prism/12 text-prism"
+                    : "border-white/[0.10] bg-surface/80 text-ink-2 hover:text-bone hover:border-white/[0.18]"
+                }`}
               >
-                Live preview
-              </a>
-              <a
-                href="#how-it-works"
-                className="hidden sm:inline-flex items-center min-h-[44px] sm:min-h-[36px] px-3 rounded-md text-xs text-[#b5bcc9] hover:text-bone transition-colors"
-              >
-                How it works
-              </a>
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-prism shrink-0" />
+                <span>What&apos;s New</span>
+              </button>
               <button
                 ref={openBtnRef}
                 type="button"
                 onClick={() => openAuthModal("signin")}
-                className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-4 rounded-md border border-prism/45 bg-prism/12 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors"
+                className="inline-flex items-center gap-1.5 min-h-[40px] h-10 sm:h-9 sm:min-h-0 px-3 sm:px-4 rounded-md border border-prism/45 bg-prism/12 hover:bg-prism/20 text-prism-hi text-sm sm:text-xs font-medium transition-colors whitespace-nowrap"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 Sign in
@@ -483,6 +549,23 @@ export const AuthGatePage: React.FC = () => {
         </header>
 
         <main className="relative z-10 mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 pt-7 pb-[max(4rem,env(safe-area-inset-bottom))] sm:pt-11 lg:pt-14 space-y-10 sm:space-y-14">
+          {publicView === "updates" ? (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center min-h-[40vh] text-xs text-ink-2 gap-2">
+                  <Loader2 className="w-4 h-4 text-prism animate-spin" />
+                  <span>Loading updates...</span>
+                </div>
+              }
+            >
+              <UpdatesPage
+                publicMode
+                onBackToLanding={backToLanding}
+                onRequireAuth={() => openAuthModal("signin")}
+              />
+            </Suspense>
+          ) : (
+            <>
           {/* Calm Product-First Hero */}
           <motion.section
             initial={{ opacity: 0, y: 12 }}
@@ -733,6 +816,8 @@ export const AuthGatePage: React.FC = () => {
               Independent community tool · Not affiliated with, endorsed by, or sponsored by Activision or Garena.
             </p>
           </footer>
+            </>
+          )}
         </main>
 
         {/* Obsidian Zero Auth Modal — centered dialog on sm+, bottom sheet on mobile */}

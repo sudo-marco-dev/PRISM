@@ -4,6 +4,7 @@ samples/
 apps/web/public/samples/*
 !apps/web/public/samples/takeoff-p3.json
 data/
+!apps/web/src/data/
 data/user-maps/
 data/replays/
 *.bin
