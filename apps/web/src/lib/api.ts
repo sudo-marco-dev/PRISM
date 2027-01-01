@@ -52,6 +52,7 @@ export interface ReplayPlayerSummary {
   assists: number;
   score: number;
   damage: number;
+  objectiveTicks?: number;
 }
 
 export interface ReplaySummary {

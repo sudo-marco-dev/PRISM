@@ -1,11 +1,18 @@
 import crypto from "node:crypto";
+import multipart from "@fastify/multipart";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { recordTeamAuditLog } from "../services/audit-log.js";
+import { recordTeamAuditLog, type AuditAction } from "../services/audit-log.js";
 import {
+  DEFAULT_RESULTS_HEADER_TEMPLATE,
   discordEmbedPayloadSchema,
+  isValidPngBuffer,
   maskDiscordWebhookUrl,
+  MAX_DISCORD_MULTIPART_FILES,
+  MAX_DISCORD_MULTIPART_TOTAL_BYTES,
+  MAX_DISCORD_PNG_BYTES,
   postDiscordWebhookEmbed,
+  postDiscordWebhookMultipart,
   validateDiscordWebhookUrl,
 } from "../services/discord-webhook.js";
 import { decodeAndValidateTeamLogo } from "../services/team-logo.js";
@@ -165,7 +172,144 @@ async function countTeamCaptains(
   return { count: count ?? 0, error };
 }
 
+const updateDiscordWebhookSchema = z.object({
+  webhookUrl: z.string().nullable().optional(),
+  autoPostImports: z.boolean().optional(),
+  resultsWebhookUrl: z.string().nullable().optional(),
+  resultsAutoPost: z.boolean().optional(),
+  resultsTemplate: z.string().trim().max(600).nullable().optional(),
+  resultsDefaultTier: z.string().trim().max(60).nullable().optional(),
+});
+
+const prepareDiscordResultsSchema = z.object({
+  matchIds: z.array(z.string().uuid()).min(1).max(40),
+});
+
+const postDiscordResultsMetadataSchema = z.object({
+  matchIds: z.array(z.string().uuid()).min(1).max(30),
+  opponent: z.string().trim().max(120).optional().nullable(),
+  tier: z.string().trim().max(60).optional().nullable(),
+  formatLabel: z.string().trim().max(40).optional().nullable(),
+  seriesResult: z.string().trim().max(24).optional().nullable(),
+  content: z.string().trim().min(1).max(1900),
+  forceRepost: z.boolean().optional(),
+});
+
+interface ResultsMatchPlayerRow {
+  playerUid: string;
+  ign: string;
+  team: 0 | 1;
+  isBot: boolean;
+  isSpectator: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  damage: number;
+  objectiveTicks: number;
+  hillTimeSec: number | null;
+  firstBloods: number;
+  matchRating: number | null;
+  clan: string | null;
+}
+
+interface ResultsMatchScoreboard {
+  matchId: string;
+  scrimId: string | null;
+  scrimName: string | null;
+  scrimOpponent: string | null;
+  mapName: string;
+  mode: string;
+  recordedAt: number;
+  durationMs: number;
+  focusTeam: 0 | 1;
+  finalScore: [number, number];
+  alreadyPostedAt: string | null;
+  players: ResultsMatchPlayerRow[];
+}
+
+function isMissingTableError(err: { code?: string; message?: string } | null | undefined): boolean {
+  return err?.code === "42P01" || err?.code === "PGRST205";
+}
+
+function isMissingColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+  return err?.code === "42703" || err?.code === "PGRST204";
+}
+
+function isMissingSchemaError(err: { code?: string; message?: string } | null | undefined): boolean {
+  return isMissingTableError(err) || isMissingColumnError(err);
+}
+
+function resolveResultsTemplate(raw: unknown): string {
+  return typeof raw === "string" && raw.trim().length > 0
+    ? raw
+    : DEFAULT_RESULTS_HEADER_TEMPLATE;
+}
+
+function toEpochMs(raw: unknown, fallback?: unknown): number {
+  const parseOne = (val: unknown): number => {
+    if (typeof val === "number") {
+      if (!Number.isFinite(val) || val <= 0) return 0;
+      return val < 1e11 ? Math.round(val * 1000) : Math.round(val);
+    }
+    if (typeof val === "string") {
+      const trimmed = val.trim();
+      if (!trimmed) return 0;
+      if (/^\d+(\.\d+)?$/.test(trimmed)) {
+        const n = Number(trimmed);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return n < 1e11 ? Math.round(n * 1000) : Math.round(n);
+      }
+      const parsed = Date.parse(trimmed);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    return 0;
+  };
+  return parseOne(raw) || parseOne(fallback);
+}
+
+function buildDiscordWebhookStatusResponse(row?: {
+  discord_webhook_url?: unknown;
+  discord_auto_post_imports?: unknown;
+  discord_results_webhook_url?: unknown;
+  discord_results_auto_post?: unknown;
+  discord_results_template?: unknown;
+  discord_results_default_tier?: unknown;
+  updated_at?: unknown;
+} | null) {
+  const rawUrl = typeof row?.discord_webhook_url === "string" ? row.discord_webhook_url : null;
+  const rawResultsUrl =
+    typeof row?.discord_results_webhook_url === "string" ? row.discord_results_webhook_url : null;
+  const rawDefaultTier =
+    typeof row?.discord_results_default_tier === "string" && row.discord_results_default_tier.trim()
+      ? row.discord_results_default_tier.trim()
+      : null;
+
+  return {
+    configured: Boolean(rawUrl),
+    maskedUrl: maskDiscordWebhookUrl(rawUrl),
+    autoPostImports: Boolean(row?.discord_auto_post_imports),
+    resultsConfigured: Boolean(rawResultsUrl),
+    resultsMaskedUrl: maskDiscordWebhookUrl(rawResultsUrl),
+    resultsAutoPost: Boolean(row?.discord_results_auto_post),
+    resultsTemplate: resolveResultsTemplate(row?.discord_results_template),
+    resultsDefaultTier: rawDefaultTier,
+    updatedAt: typeof row?.updated_at === "string" ? row.updated_at : null,
+  };
+}
+
 export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
+  if (!fastify.hasRequestDecorator("parts") && !fastify.hasContentTypeParser("multipart/form-data")) {
+    await fastify.register(multipart, {
+      limits: {
+        fileSize: 5 * 1024 * 1024,
+        files: 30,
+        fields: 20,
+        fieldSize: 64 * 1024,
+      },
+    });
+  }
+
   fastify.get("/api/me", async (request, reply) => {
     if (!isCloudSupabaseEnabled()) {
       return reply.code(503).send({ error: "Supabase cloud backend is not configured" });
@@ -947,23 +1091,34 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
 
       const { data, error } = await admin
         .from("team_integrations")
-        .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+        .select(
+          "discord_webhook_url, discord_auto_post_imports, discord_results_webhook_url, discord_results_auto_post, discord_results_template, discord_results_default_tier, updated_at",
+        )
         .eq("team_id", teamId)
         .maybeSingle();
+
       if (error) {
-        if (error.code === "42P01") {
-          return { configured: false, maskedUrl: null, autoPostImports: false, updatedAt: null };
+        if (isMissingTableError(error)) {
+          return buildDiscordWebhookStatusResponse(null);
+        }
+        if (isMissingColumnError(error)) {
+          const legacyRes = await admin
+            .from("team_integrations")
+            .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+            .eq("team_id", teamId)
+            .maybeSingle();
+          if (legacyRes.error) {
+            if (isMissingTableError(legacyRes.error)) {
+              return buildDiscordWebhookStatusResponse(null);
+            }
+            return reply.code(500).send({ error: "Failed to load Discord webhook settings" });
+          }
+          return buildDiscordWebhookStatusResponse(legacyRes.data);
         }
         return reply.code(500).send({ error: "Failed to load Discord webhook settings" });
       }
 
-      const rawUrl = (data?.discord_webhook_url as string | null) ?? null;
-      return {
-        configured: Boolean(rawUrl),
-        maskedUrl: maskDiscordWebhookUrl(rawUrl),
-        autoPostImports: Boolean(data?.discord_auto_post_imports),
-        updatedAt: (data?.updated_at as string | null) ?? null,
-      };
+      return buildDiscordWebhookStatusResponse(data);
     },
   );
 
@@ -974,12 +1129,7 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       const user = await verifySupabaseRequestUser(request.headers.authorization);
       if (!user) return reply.code(401).send({ error: "Authentication required" });
       const teamId = z.string().uuid().parse(request.params.teamId);
-      const body = z
-        .object({
-          webhookUrl: z.string().nullable().optional(),
-          autoPostImports: z.boolean().optional(),
-        })
-        .parse(request.body ?? {});
+      const body = updateDiscordWebhookSchema.parse(request.body ?? {});
 
       const admin = getAdminSupabaseClient();
       const { data: membership } = await admin
@@ -994,32 +1144,155 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(403).send({ error: "Captain or coach role required to configure Discord webhook" });
       }
 
-      const { data: existing } = await admin
-        .from("team_integrations")
-        .select("discord_webhook_url, discord_auto_post_imports")
-        .eq("team_id", teamId)
-        .maybeSingle();
-
-      let nextUrl: string | null = (existing?.discord_webhook_url as string | null) ?? null;
-      let webhookChanged = false;
+      let validatedDebriefUrl: string | null | undefined;
       if (body.webhookUrl !== undefined) {
-        webhookChanged = true;
         const trimmed = body.webhookUrl?.trim() ?? "";
         if (!trimmed) {
-          nextUrl = null;
+          validatedDebriefUrl = null;
         } else {
           const check = validateDiscordWebhookUrl(trimmed);
           if (!check.ok) {
             return reply.code(400).send({ error: check.error });
           }
-          nextUrl = check.url;
+          validatedDebriefUrl = check.url;
         }
       }
 
+      let validatedResultsUrl: string | null | undefined;
+      if (body.resultsWebhookUrl !== undefined) {
+        const trimmed = body.resultsWebhookUrl?.trim() ?? "";
+        if (!trimmed) {
+          validatedResultsUrl = null;
+        } else {
+          const check = validateDiscordWebhookUrl(trimmed);
+          if (!check.ok) {
+            return reply.code(400).send({ error: check.error });
+          }
+          validatedResultsUrl = check.url;
+        }
+      }
+
+      const touchedDebrief = body.webhookUrl !== undefined || body.autoPostImports !== undefined;
+      const touchedResults =
+        body.resultsWebhookUrl !== undefined ||
+        body.resultsAutoPost !== undefined ||
+        body.resultsTemplate !== undefined ||
+        body.resultsDefaultTier !== undefined;
+
+      const { data: existing, error: existingErr } = await admin
+        .from("team_integrations")
+        .select(
+          "discord_webhook_url, discord_auto_post_imports, discord_results_webhook_url, discord_results_auto_post, discord_results_template, discord_results_default_tier",
+        )
+        .eq("team_id", teamId)
+        .maybeSingle();
+
+      if (existingErr) {
+        if (isMissingTableError(existingErr)) {
+          return reply.code(503).send({
+            error: "Discord webhook database migration has not been applied yet.",
+            code: "MIGRATION_REQUIRED",
+          });
+        }
+        if (isMissingColumnError(existingErr)) {
+          if (touchedResults) {
+            return reply.code(503).send({
+              error: "Results Discord webhook database migration has not been applied yet.",
+              code: "MIGRATION_REQUIRED",
+            });
+          }
+
+          const { data: legacyExisting, error: legacyErr } = await admin
+            .from("team_integrations")
+            .select("discord_webhook_url, discord_auto_post_imports")
+            .eq("team_id", teamId)
+            .maybeSingle();
+          if (legacyErr) {
+            return reply.code(500).send({ error: "Failed to load Discord webhook settings" });
+          }
+
+          const nextLegacyUrl =
+            validatedDebriefUrl !== undefined
+              ? validatedDebriefUrl
+              : ((legacyExisting?.discord_webhook_url as string | null) ?? null);
+          const nextLegacyAutoPost =
+            body.autoPostImports !== undefined
+              ? body.autoPostImports
+              : Boolean(legacyExisting?.discord_auto_post_imports);
+
+          const { data: legacySaved, error: legacySaveErr } = await admin
+            .from("team_integrations")
+            .upsert(
+              {
+                team_id: teamId,
+                discord_webhook_url: nextLegacyUrl,
+                discord_auto_post_imports: nextLegacyUrl ? nextLegacyAutoPost : false,
+                updated_at: new Date().toISOString(),
+                updated_by: user.userId,
+              },
+              { onConflict: "team_id" },
+            )
+            .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+            .maybeSingle();
+
+          if (legacySaveErr) {
+            return reply.code(500).send({ error: "Failed to save Discord webhook settings" });
+          }
+
+          await recordTeamAuditLog(admin, {
+            teamId,
+            user,
+            actorRole: user.isPlatformAdmin ? "admin" : membership?.role ?? "coach",
+            action: nextLegacyUrl ? "team.discord_webhook_update" : "team.discord_webhook_remove",
+            entityType: "team",
+            entityId: teamId,
+            summary: nextLegacyUrl
+              ? body.webhookUrl !== undefined
+                ? "Updated team Discord webhook integration"
+                : `Updated Discord auto-post setting (${nextLegacyAutoPost ? "enabled" : "disabled"})`
+              : "Removed team Discord webhook integration",
+            metadata: {
+              configured: Boolean(nextLegacyUrl),
+              autoPostImports: Boolean(legacySaved?.discord_auto_post_imports),
+            },
+          });
+
+          return buildDiscordWebhookStatusResponse(legacySaved);
+        }
+        return reply.code(500).send({ error: "Failed to load Discord webhook settings" });
+      }
+
+      const nextUrl: string | null =
+        validatedDebriefUrl !== undefined
+          ? validatedDebriefUrl
+          : ((existing?.discord_webhook_url as string | null) ?? null);
       const nextAutoPost =
         body.autoPostImports !== undefined
           ? body.autoPostImports
           : Boolean(existing?.discord_auto_post_imports);
+
+      const nextResultsUrl: string | null =
+        validatedResultsUrl !== undefined
+          ? validatedResultsUrl
+          : ((existing?.discord_results_webhook_url as string | null) ?? null);
+      const nextResultsAutoPost =
+        body.resultsAutoPost !== undefined
+          ? body.resultsAutoPost
+          : Boolean(existing?.discord_results_auto_post);
+
+      const nextResultsTemplate: string | null =
+        body.resultsTemplate !== undefined
+          ? body.resultsTemplate && body.resultsTemplate.length > 0
+            ? body.resultsTemplate
+            : null
+          : ((existing?.discord_results_template as string | null) ?? null);
+
+      const nextResultsDefaultTier: string | null =
+        body.resultsDefaultTier !== undefined
+          ? body.resultsDefaultTier && body.resultsDefaultTier.length > 0
+            ? body.resultsDefaultTier
+            : null
+          : ((existing?.discord_results_default_tier as string | null) ?? null);
 
       const { data, error } = await admin
         .from("team_integrations")
@@ -1028,43 +1301,69 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
             team_id: teamId,
             discord_webhook_url: nextUrl,
             discord_auto_post_imports: nextUrl ? nextAutoPost : false,
+            discord_results_webhook_url: nextResultsUrl,
+            discord_results_auto_post: nextResultsUrl ? nextResultsAutoPost : false,
+            discord_results_template: nextResultsTemplate,
+            discord_results_default_tier: nextResultsDefaultTier,
             updated_at: new Date().toISOString(),
             updated_by: user.userId,
           },
           { onConflict: "team_id" },
         )
-        .select("discord_webhook_url, discord_auto_post_imports, updated_at")
+        .select(
+          "discord_webhook_url, discord_auto_post_imports, discord_results_webhook_url, discord_results_auto_post, discord_results_template, discord_results_default_tier, updated_at",
+        )
         .maybeSingle();
 
       if (error) {
+        if (isMissingSchemaError(error)) {
+          return reply.code(503).send({
+            error: "Results Discord webhook database migration has not been applied yet.",
+            code: "MIGRATION_REQUIRED",
+          });
+        }
         return reply.code(500).send({ error: "Failed to save Discord webhook settings" });
+      }
+
+      const removedOnly =
+        (body.webhookUrl !== undefined && !nextUrl && !touchedResults) ||
+        (body.resultsWebhookUrl !== undefined && !nextResultsUrl && !touchedDebrief) ||
+        (!nextUrl && !nextResultsUrl);
+
+      let auditSummary = "Updated team Discord webhook integrations";
+      if (touchedResults && !touchedDebrief) {
+        if (body.resultsWebhookUrl !== undefined && !nextResultsUrl) {
+          auditSummary = "Removed team Results Discord webhook integration";
+        } else if (body.resultsWebhookUrl !== undefined) {
+          auditSummary = "Updated team Results Discord webhook integration";
+        } else {
+          auditSummary = `Updated Results Discord settings (auto-post ${data?.discord_results_auto_post ? "enabled" : "disabled"})`;
+        }
+      } else if (touchedDebrief && !touchedResults) {
+        auditSummary = nextUrl
+          ? body.webhookUrl !== undefined
+            ? "Updated team Discord webhook integration"
+            : `Updated Discord auto-post setting (${data?.discord_auto_post_imports ? "enabled" : "disabled"})`
+          : "Removed team Discord webhook integration";
       }
 
       await recordTeamAuditLog(admin, {
         teamId,
         user,
         actorRole: user.isPlatformAdmin ? "admin" : membership?.role ?? "coach",
-        action: nextUrl ? "team.discord_webhook_update" : "team.discord_webhook_remove",
+        action: removedOnly ? "team.discord_webhook_remove" : "team.discord_webhook_update",
         entityType: "team",
         entityId: teamId,
-        summary: nextUrl
-          ? webhookChanged
-            ? "Updated team Discord webhook integration"
-            : `Updated Discord auto-post setting (${nextAutoPost ? "enabled" : "disabled"})`
-          : "Removed team Discord webhook integration",
+        summary: auditSummary,
         metadata: {
-          configured: Boolean(nextUrl),
+          configured: Boolean(data?.discord_webhook_url),
           autoPostImports: Boolean(data?.discord_auto_post_imports),
+          resultsConfigured: Boolean(data?.discord_results_webhook_url),
+          resultsAutoPost: Boolean(data?.discord_results_auto_post),
         },
       });
 
-      const savedUrl = (data?.discord_webhook_url as string | null) ?? null;
-      return {
-        configured: Boolean(savedUrl),
-        maskedUrl: maskDiscordWebhookUrl(savedUrl),
-        autoPostImports: Boolean(data?.discord_auto_post_imports),
-        updatedAt: (data?.updated_at as string | null) ?? null,
-      };
+      return buildDiscordWebhookStatusResponse(data);
     },
   );
 
@@ -1172,6 +1471,732 @@ export const teamsRoutes: FastifyPluginAsync = async (fastify) => {
       });
 
       return { ok: true };
+    },
+  );
+
+  fastify.post<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/results/test",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply
+          .code(403)
+          .send({ error: "Captain or coach role required to test Results Discord webhook" });
+      }
+
+      const [teamRes, intRes] = await Promise.all([
+        admin.from("teams").select("name").eq("id", teamId).maybeSingle(),
+        admin
+          .from("team_integrations")
+          .select("discord_results_webhook_url")
+          .eq("team_id", teamId)
+          .maybeSingle(),
+      ]);
+
+      if (intRes.error) {
+        if (isMissingSchemaError(intRes.error)) {
+          return reply.code(503).send({
+            error: "Results Discord webhook database migration has not been applied yet.",
+            code: "MIGRATION_REQUIRED",
+          });
+        }
+        return reply.code(500).send({ error: "Failed to load Results Discord webhook settings" });
+      }
+
+      const webhookUrl = (intRes.data?.discord_results_webhook_url as string | null) ?? null;
+      if (!webhookUrl) {
+        return reply
+          .code(400)
+          .send({ error: "Save a Results Discord webhook URL before sending a test message." });
+      }
+
+      const teamName = (teamRes.data?.name as string | null) ?? "PRISM Team";
+      const result = await postDiscordWebhookEmbed(webhookUrl, {
+        title: `PRISM Results Connected · ${teamName}`,
+        description:
+          "Your Scrim Results webhook is active. Scoreboard PNG cards and org-formatted result headers will post directly to this channel/thread.",
+        color: 0xd4ff3b,
+        fields: [
+          { name: "Channel Slot", value: "Scrim Results", inline: true },
+          { name: "Status", value: "Verified", inline: true },
+          { name: "Triggered By", value: user.email ? user.email.split("@")[0] : "Coach", inline: true },
+        ],
+      });
+      if (!result.ok) {
+        return reply.code(result.status).send({ error: result.error });
+      }
+      return { ok: true };
+    },
+  );
+
+  fastify.post<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/results/prepare",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+      const body = prepareDiscordResultsSchema.parse(request.body ?? {});
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply
+          .code(403)
+          .send({ error: "Captain or coach role required to prepare Discord results" });
+      }
+
+      const uniqueMatchIds = Array.from(new Set(body.matchIds));
+      const orderIndex = new Map<string, number>();
+      uniqueMatchIds.forEach((id, idx) => orderIndex.set(id, idx));
+
+      type RawMatchRow = {
+        id: string;
+        scrim_id: string | null;
+        map_name: string | null;
+        mode: string | null;
+        recorded_at: number | string | null;
+        duration_ms: number | null;
+        score_team0: number | null;
+        score_team1: number | null;
+        focus_team: number | null;
+        analytics_json: Record<string, unknown> | null;
+        summary_json: Record<string, unknown> | null;
+      };
+
+      type RawMatchPlayerRow = {
+        match_id: string;
+        player_uid: string;
+        ign: string;
+        team_slot: number;
+        is_bot: boolean;
+        is_spectator: boolean;
+        is_pov: boolean;
+        kills: number;
+        deaths: number;
+        assists: number;
+        score: number;
+        damage: number;
+        objective_ticks: number;
+        first_bloods: number;
+        match_rating: number | string | null;
+        clan: string | null;
+      };
+
+      const [matchesRes, playerRows, teamRes, intRes, postsRes] = await Promise.all([
+        admin
+          .from("matches")
+          .select(
+            "id, scrim_id, map_name, mode, recorded_at, duration_ms, score_team0, score_team1, focus_team, analytics_json, summary_json",
+          )
+          .eq("team_id", teamId)
+          .in("id", uniqueMatchIds),
+        fetchAllRows<RawMatchPlayerRow>((from, to) =>
+          admin
+            .from("match_players")
+            .select(
+              "match_id, player_uid, ign, team_slot, is_bot, is_spectator, is_pov, kills, deaths, assists, score, damage, objective_ticks, first_bloods, match_rating, clan",
+            )
+            .eq("team_id", teamId)
+            .in("match_id", uniqueMatchIds)
+            .range(from, to),
+        ).catch(() => null),
+        admin.from("teams").select("name, logo_url").eq("id", teamId).maybeSingle(),
+        admin
+          .from("team_integrations")
+          .select(
+            "discord_results_webhook_url, discord_results_auto_post, discord_results_template, discord_results_default_tier",
+          )
+          .eq("team_id", teamId)
+          .maybeSingle(),
+        admin
+          .from("discord_results_posts")
+          .select("match_ids, posted_at")
+          .eq("team_id", teamId)
+          .order("posted_at", { ascending: false })
+          .limit(200),
+      ]);
+
+      if (matchesRes.error || playerRows === null) {
+        return reply.code(500).send({ error: "Failed to load matches for Discord results" });
+      }
+      if (intRes.error && !isMissingSchemaError(intRes.error)) {
+        return reply.code(500).send({ error: "Failed to load Results Discord settings" });
+      }
+      if (postsRes.error && !isMissingTableError(postsRes.error)) {
+        return reply.code(500).send({ error: "Failed to load Results Discord history" });
+      }
+
+      const matchRows = (matchesRes.data ?? []) as RawMatchRow[];
+      const scrimIds = Array.from(
+        new Set(
+          matchRows
+            .map((m) => m.scrim_id)
+            .filter((id): id is string => typeof id === "string" && id.length > 0),
+        ),
+      );
+
+      const scrimMap = new Map<string, { name: string | null; opponent: string | null }>();
+      if (scrimIds.length > 0) {
+        const { data: scrimRows, error: scrimErr } = await admin
+          .from("scrims")
+          .select("id, name, opponent")
+          .eq("team_id", teamId)
+          .in("id", scrimIds);
+        if (scrimErr) {
+          return reply.code(500).send({ error: "Failed to load scrim metadata" });
+        }
+        for (const s of scrimRows ?? []) {
+          scrimMap.set(String(s.id), {
+            name: typeof s.name === "string" ? s.name : null,
+            opponent: typeof s.opponent === "string" ? s.opponent : null,
+          });
+        }
+      }
+
+      const playersByMatch = new Map<string, RawMatchPlayerRow[]>();
+      for (const p of playerRows) {
+        const list = playersByMatch.get(p.match_id) ?? [];
+        list.push(p);
+        playersByMatch.set(p.match_id, list);
+      }
+
+      const requestedSet = new Set(uniqueMatchIds);
+      const postedAtByMatchId = new Map<string, string>();
+      if (!postsRes.error) {
+        for (const row of postsRes.data ?? []) {
+          const postedAt = typeof row.posted_at === "string" ? row.posted_at : null;
+          if (!postedAt) continue;
+          const ids = Array.isArray(row.match_ids) ? row.match_ids : [];
+          for (const mid of ids) {
+            if (typeof mid === "string" && requestedSet.has(mid) && !postedAtByMatchId.has(mid)) {
+              postedAtByMatchId.set(mid, postedAt);
+            }
+          }
+        }
+      }
+      const postedMatchIds = uniqueMatchIds.filter((id) => postedAtByMatchId.has(id));
+
+      const matches: ResultsMatchScoreboard[] = matchRows.map((m) => {
+        const summaryObj = (m.summary_json ?? {}) as {
+          recordedAt?: unknown;
+          durationMs?: unknown;
+          finalScore?: [unknown, unknown];
+          focusTeam?: unknown;
+          mapName?: unknown;
+          mode?: unknown;
+          players?: Array<Record<string, unknown>>;
+        };
+
+        const mode = String(m.mode ?? summaryObj.mode ?? "unknown");
+        const mapName = String(m.map_name ?? summaryObj.mapName ?? "Unknown");
+        const focusTeam: 0 | 1 =
+          m.focus_team === 1
+            ? 1
+            : m.focus_team === 0
+              ? 0
+              : summaryObj.focusTeam === 1
+                ? 1
+                : 0;
+        const score0 = Number(m.score_team0 ?? summaryObj.finalScore?.[0] ?? 0) || 0;
+        const score1 = Number(m.score_team1 ?? summaryObj.finalScore?.[1] ?? 0) || 0;
+        const recordedAt = toEpochMs(m.recorded_at, summaryObj.recordedAt);
+        const durationMs = Number(m.duration_ms ?? summaryObj.durationMs ?? 0) || 0;
+        const scrim = m.scrim_id ? scrimMap.get(m.scrim_id) : undefined;
+
+        const hpZoneByPlayer = new Map<string, number>();
+        if (mode === "hardpoint") {
+          const presence = (
+            m.analytics_json as {
+              hardpoint?: {
+                playerZonePresence?: Array<{ playerId?: unknown; onHillMs?: unknown }>;
+              } | null;
+            } | null
+          )?.hardpoint?.playerZonePresence;
+          if (Array.isArray(presence)) {
+            for (const pz of presence) {
+              if (
+                typeof pz?.playerId === "string" &&
+                typeof pz?.onHillMs === "number" &&
+                Number.isFinite(pz.onHillMs)
+              ) {
+                hpZoneByPlayer.set(pz.playerId, Math.round(pz.onHillMs / 1000));
+              }
+            }
+          }
+        }
+
+        const ratingByPlayer = new Map<string, number>();
+        const ratingList = (
+          m.analytics_json as {
+            rating?: { players?: Array<{ playerId?: unknown; rating?: unknown }> } | null;
+          } | null
+        )?.rating?.players;
+        if (Array.isArray(ratingList)) {
+          for (const rp of ratingList) {
+            if (
+              typeof rp?.playerId === "string" &&
+              typeof rp?.rating === "number" &&
+              Number.isFinite(rp.rating)
+            ) {
+              ratingByPlayer.set(rp.playerId, rp.rating);
+            }
+          }
+        }
+
+        const resolveHillTimeSec = (playerUid: string, objectiveTicks: number): number | null => {
+          if (mode !== "hardpoint") return null;
+          const fromAnalytics = hpZoneByPlayer.get(playerUid);
+          if (fromAnalytics !== undefined) {
+            return fromAnalytics > 0 ? fromAnalytics : objectiveTicks > 0 ? objectiveTicks : fromAnalytics;
+          }
+          return objectiveTicks > 0 ? objectiveTicks : null;
+        };
+
+        const dbPlayers = playersByMatch.get(m.id) ?? [];
+        const players: ResultsMatchPlayerRow[] =
+          dbPlayers.length > 0
+            ? dbPlayers.map((p) => {
+                const playerUid = String(p.player_uid);
+                const objectiveTicks = Number(p.objective_ticks ?? 0) || 0;
+                const rawRating = p.match_rating;
+                const parsedRating =
+                  rawRating !== null &&
+                  rawRating !== undefined &&
+                  rawRating !== "" &&
+                  Number.isFinite(Number(rawRating))
+                    ? Number(rawRating)
+                    : (ratingByPlayer.get(playerUid) ?? null);
+                return {
+                  playerUid,
+                  ign: String(p.ign ?? ""),
+                  team: p.team_slot === 1 ? 1 : 0,
+                  isBot: Boolean(p.is_bot),
+                  isSpectator: Boolean(p.is_spectator),
+                  kills: Number(p.kills ?? 0) || 0,
+                  deaths: Number(p.deaths ?? 0) || 0,
+                  assists: Number(p.assists ?? 0) || 0,
+                  score: Number(p.score ?? 0) || 0,
+                  damage: Number(p.damage ?? 0) || 0,
+                  objectiveTicks,
+                  hillTimeSec: resolveHillTimeSec(playerUid, objectiveTicks),
+                  firstBloods: Number(p.first_bloods ?? 0) || 0,
+                  matchRating: parsedRating,
+                  clan: typeof p.clan === "string" && p.clan.trim() ? p.clan.trim() : null,
+                };
+              })
+            : (Array.isArray(summaryObj.players) ? summaryObj.players : []).map((sp) => {
+                const playerUid = String(sp.id ?? sp.playerUid ?? "");
+                const objectiveTicks = Number(sp.objectiveTicks ?? 0) || 0;
+                return {
+                  playerUid,
+                  ign: String(sp.ign ?? ""),
+                  team: sp.team === 1 ? 1 : 0,
+                  isBot: Boolean(sp.isBot),
+                  isSpectator: Boolean(sp.isSpectator),
+                  kills: Number(sp.kills ?? 0) || 0,
+                  deaths: Number(sp.deaths ?? 0) || 0,
+                  assists: Number(sp.assists ?? 0) || 0,
+                  score: Number(sp.score ?? 0) || 0,
+                  damage: Number(sp.damage ?? 0) || 0,
+                  objectiveTicks,
+                  hillTimeSec: resolveHillTimeSec(playerUid, objectiveTicks),
+                  firstBloods: Number(sp.firstBloods ?? 0) || 0,
+                  matchRating: ratingByPlayer.get(playerUid) ?? null,
+                  clan: typeof sp.clan === "string" && sp.clan.trim() ? sp.clan.trim() : null,
+                };
+              });
+
+        return {
+          matchId: m.id,
+          scrimId: m.scrim_id ?? null,
+          scrimName: scrim?.name ?? null,
+          scrimOpponent: scrim?.opponent ?? null,
+          mapName,
+          mode,
+          recordedAt,
+          durationMs,
+          focusTeam,
+          finalScore: [score0, score1],
+          alreadyPostedAt: postedAtByMatchId.get(m.id) ?? null,
+          players,
+        };
+      });
+
+      matches.sort(
+        (a, b) =>
+          a.recordedAt - b.recordedAt ||
+          (orderIndex.get(a.matchId) ?? 0) - (orderIndex.get(b.matchId) ?? 0),
+      );
+
+      const intRow = intRes.error ? null : intRes.data;
+      const rawResultsUrl =
+        typeof intRow?.discord_results_webhook_url === "string"
+          ? intRow.discord_results_webhook_url
+          : null;
+      const rawDefaultTier =
+        typeof intRow?.discord_results_default_tier === "string" &&
+        intRow.discord_results_default_tier.trim()
+          ? intRow.discord_results_default_tier.trim()
+          : null;
+
+      return {
+        teamName: (teamRes.data?.name as string | null) ?? "PRISM Team",
+        teamLogoUrl: (teamRes.data?.logo_url as string | null) ?? null,
+        resultsConfig: {
+          configured: Boolean(rawResultsUrl),
+          maskedUrl: maskDiscordWebhookUrl(rawResultsUrl),
+          autoPost: Boolean(intRow?.discord_results_auto_post),
+          template: resolveResultsTemplate(intRow?.discord_results_template),
+          defaultTier: rawDefaultTier,
+        },
+        postedMatchIds,
+        matches,
+      };
+    },
+  );
+
+  fastify.get<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/results/history",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply
+          .code(403)
+          .send({ error: "Captain or coach role required to view Discord results history" });
+      }
+
+      const { data, error } = await admin
+        .from("discord_results_posts")
+        .select("id, match_ids, opponent, tier, format_label, series_result, match_count, posted_at")
+        .eq("team_id", teamId)
+        .order("posted_at", { ascending: false })
+        .limit(100);
+
+      if (error) {
+        if (isMissingTableError(error)) {
+          return { postedMatchIds: [], recentPosts: [] };
+        }
+        return reply.code(500).send({ error: "Failed to load Discord results history" });
+      }
+
+      const postedSet = new Set<string>();
+      const recentPosts = (data ?? []).map((row) => {
+        const matchIds = Array.isArray(row.match_ids)
+          ? row.match_ids.filter((id): id is string => typeof id === "string")
+          : [];
+        for (const id of matchIds) postedSet.add(id);
+        return {
+          id: String(row.id),
+          matchIds,
+          opponent: (row.opponent as string | null) ?? null,
+          tier: (row.tier as string | null) ?? null,
+          formatLabel: (row.format_label as string | null) ?? null,
+          seriesResult: (row.series_result as string | null) ?? null,
+          matchCount: Number(row.match_count ?? matchIds.length),
+          postedAt: String(row.posted_at),
+        };
+      });
+
+      return {
+        postedMatchIds: Array.from(postedSet),
+        recentPosts,
+      };
+    },
+  );
+
+  fastify.post<{ Params: { teamId: string } }>(
+    "/api/teams/:teamId/discord-webhook/results/post",
+    async (request, reply) => {
+      if (!isCloudSupabaseEnabled()) return reply.code(503).send({ error: "Supabase not configured" });
+      const user = await verifySupabaseRequestUser(request.headers.authorization);
+      if (!user) return reply.code(401).send({ error: "Authentication required" });
+      const teamId = z.string().uuid().parse(request.params.teamId);
+
+      const admin = getAdminSupabaseClient();
+      const { data: membership } = await admin
+        .from("team_members")
+        .select("role")
+        .eq("team_id", teamId)
+        .eq("user_id", user.userId)
+        .maybeSingle();
+      const canManage =
+        user.isPlatformAdmin || membership?.role === "captain" || membership?.role === "coach";
+      if (!canManage) {
+        return reply
+          .code(403)
+          .send({ error: "Captain or coach role required to post scrim results to Discord" });
+      }
+
+      if (!request.isMultipart()) {
+        return reply.code(400).send({ error: "Expected multipart/form-data payload." });
+      }
+
+      let rawMetadata: string | null = null;
+      const files: Array<{ filename: string; data: Uint8Array }> = [];
+      let multipartError: { status: number; error: string } | null = null;
+
+      for await (const part of request.parts()) {
+        if (part.type === "field") {
+          if (part.fieldname === "metadata") {
+            rawMetadata = String(part.value ?? "");
+          }
+          continue;
+        }
+
+        const isAcceptedFileField =
+          part.fieldname === "files" ||
+          part.fieldname === "file" ||
+          /^files\[\d+\]$/.test(part.fieldname);
+        if (multipartError || !isAcceptedFileField) {
+          part.file.resume();
+          continue;
+        }
+
+        if (files.length >= 30) {
+          multipartError = {
+            status: 400,
+            error: "At most 30 scoreboard PNG files are allowed per request.",
+          };
+          part.file.resume();
+          continue;
+        }
+
+        const buf = await part.toBuffer();
+        const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        if (bytes.byteLength === 0 || !isValidPngBuffer(bytes)) {
+          multipartError = {
+            status: 400,
+            error: "All uploaded attachments must be valid PNG images.",
+          };
+          continue;
+        }
+        if (bytes.byteLength > MAX_DISCORD_PNG_BYTES) {
+          multipartError = {
+            status: 413,
+            error: "Each scoreboard PNG must be 1.2 MiB or smaller.",
+          };
+          continue;
+        }
+
+        files.push({
+          filename: part.filename || `scoreboard_${files.length + 1}.png`,
+          data: bytes,
+        });
+      }
+
+      if (multipartError) {
+        return reply.code(multipartError.status).send({ error: multipartError.error });
+      }
+      if (!rawMetadata) {
+        return reply.code(400).send({ error: "Missing metadata field in multipart payload." });
+      }
+
+      let parsedMetadataJson: unknown;
+      try {
+        parsedMetadataJson = JSON.parse(rawMetadata);
+      } catch {
+        return reply.code(400).send({ error: "Invalid JSON in metadata field." });
+      }
+      const metadata = postDiscordResultsMetadataSchema.parse(parsedMetadataJson);
+
+      if (files.length === 0) {
+        return reply.code(400).send({ error: "At least one scoreboard PNG image is required." });
+      }
+
+      const chunks: Array<Array<{ filename: string; data: Uint8Array }>> = [];
+      for (let i = 0; i < files.length; i += MAX_DISCORD_MULTIPART_FILES) {
+        const slice = files.slice(i, i + MAX_DISCORD_MULTIPART_FILES);
+        const chunkBytes = slice.reduce((sum, f) => sum + f.data.byteLength, 0);
+        if (chunkBytes > MAX_DISCORD_MULTIPART_TOTAL_BYTES) {
+          return reply.code(413).send({
+            error: "Combined scoreboard PNG size exceeds the 4.0 MiB Discord batch limit.",
+          });
+        }
+        chunks.push(slice);
+      }
+
+      const { data: integration, error: intErr } = await admin
+        .from("team_integrations")
+        .select("discord_results_webhook_url")
+        .eq("team_id", teamId)
+        .maybeSingle();
+
+      if (intErr) {
+        if (isMissingSchemaError(intErr)) {
+          return reply.code(503).send({
+            error: "Results Discord webhook database migration has not been applied yet.",
+            code: "MIGRATION_REQUIRED",
+          });
+        }
+        return reply.code(500).send({ error: "Failed to load Results Discord webhook settings" });
+      }
+
+      const webhookUrl = (integration?.discord_results_webhook_url as string | null) ?? null;
+      if (!webhookUrl) {
+        return reply.code(400).send({
+          error:
+            "No Results Discord webhook configured for this team. Add one under Team Admin → Discord Webhook.",
+          code: "DISCORD_RESULTS_WEBHOOK_NOT_CONFIGURED",
+        });
+      }
+
+      const uniqueMatchIds = Array.from(new Set(metadata.matchIds));
+      const { data: ownedMatches, error: ownedErr } = await admin
+        .from("matches")
+        .select("id")
+        .eq("team_id", teamId)
+        .in("id", uniqueMatchIds);
+      if (ownedErr) {
+        return reply.code(500).send({ error: "Failed to verify team match ownership" });
+      }
+      const ownedSet = new Set((ownedMatches ?? []).map((m) => String(m.id)));
+      const unowned = uniqueMatchIds.filter((id) => !ownedSet.has(id));
+      if (unowned.length > 0) {
+        return reply.code(403).send({
+          error: "One or more selected matches do not belong to this team.",
+          code: "MATCH_TEAM_MISMATCH",
+        });
+      }
+
+      if (metadata.forceRepost !== true) {
+        const { data: priorPosts, error: priorErr } = await admin
+          .from("discord_results_posts")
+          .select("match_ids")
+          .eq("team_id", teamId)
+          .overlaps("match_ids", uniqueMatchIds)
+          .limit(50);
+
+        if (priorErr && !isMissingTableError(priorErr)) {
+          return reply.code(500).send({ error: "Failed to verify prior Discord results posts" });
+        }
+
+        if (!priorErr && priorPosts && priorPosts.length > 0) {
+          const requestedSet = new Set(uniqueMatchIds);
+          const overlapSet = new Set<string>();
+          for (const row of priorPosts) {
+            const ids = Array.isArray(row.match_ids) ? row.match_ids : [];
+            for (const mid of ids) {
+              if (typeof mid === "string" && requestedSet.has(mid)) {
+                overlapSet.add(mid);
+              }
+            }
+          }
+          if (overlapSet.size > 0) {
+            const alreadyPostedMatchIds = uniqueMatchIds.filter((id) => overlapSet.has(id));
+            return reply.code(409).send({
+              error: "One or more matches were already posted to Results Discord.",
+              code: "RESULTS_ALREADY_POSTED",
+              alreadyPostedMatchIds,
+            });
+          }
+        }
+      }
+
+      for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx++) {
+        const chunk = chunks[chunkIdx];
+        const startMap = chunkIdx * MAX_DISCORD_MULTIPART_FILES + 1;
+        const endMap = startMap + chunk.length - 1;
+        const chunkContent =
+          chunkIdx === 0 ? metadata.content : `(continued — maps ${startMap}–${endMap})`;
+
+        const sendRes = await postDiscordWebhookMultipart(webhookUrl, {
+          content: chunkContent,
+          files: chunk,
+        });
+        if (!sendRes.ok) {
+          return reply.code(sendRes.status).send({ error: sendRes.error });
+        }
+      }
+
+      const sortedUniqueIds = [...uniqueMatchIds].sort();
+      const seriesFingerprint = crypto
+        .createHash("sha256")
+        .update(sortedUniqueIds.join(","))
+        .digest("hex");
+      const nowIso = new Date().toISOString();
+
+      const { data: insertedPost, error: insertErr } = await admin
+        .from("discord_results_posts")
+        .insert({
+          team_id: teamId,
+          series_fingerprint: seriesFingerprint,
+          match_ids: uniqueMatchIds,
+          opponent: metadata.opponent || null,
+          tier: metadata.tier || null,
+          format_label: metadata.formatLabel || null,
+          series_result: metadata.seriesResult || null,
+          match_count: uniqueMatchIds.length,
+          posted_by: user.userId,
+          posted_at: nowIso,
+        })
+        .select("posted_at")
+        .maybeSingle();
+
+      if (insertErr && !isMissingTableError(insertErr)) {
+        console.error("[discord-results] failed to record post log:", insertErr.message);
+      }
+
+      const postedAt =
+        typeof insertedPost?.posted_at === "string" ? insertedPost.posted_at : nowIso;
+
+      await recordTeamAuditLog(admin, {
+        teamId,
+        user,
+        actorRole: user.isPlatformAdmin ? "admin" : membership?.role ?? "coach",
+        action: "team.discord_results_post" as AuditAction,
+        entityType: "team",
+        entityId: teamId,
+        summary: `Posted ${uniqueMatchIds.length} scrim result scoreboard${uniqueMatchIds.length === 1 ? "" : "s"}${metadata.opponent ? ` vs ${metadata.opponent}` : ""}${metadata.seriesResult ? ` (${metadata.seriesResult})` : ""} to Results Discord`,
+        metadata: {
+          matchCount: uniqueMatchIds.length,
+          fileCount: files.length,
+          opponent: metadata.opponent ?? null,
+          tier: metadata.tier ?? null,
+          formatLabel: metadata.formatLabel ?? null,
+          seriesResult: metadata.seriesResult ?? null,
+          forceRepost: Boolean(metadata.forceRepost),
+        },
+      });
+
+      return {
+        ok: true,
+        postedMatchIds: uniqueMatchIds,
+        postedAt,
+      };
     },
   );
 };

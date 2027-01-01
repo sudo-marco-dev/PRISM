@@ -18,12 +18,14 @@ import {
   Flag,
   FolderOpen,
   History,
+  Image as ImageIcon,
   Layers,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Smartphone,
   Trash2,
   Upload,
@@ -45,6 +47,10 @@ import {
   type PreImportSelectionEntry,
 } from "../components/PreImportTriageModal";
 import {
+  autoPostPreparedResults,
+  ResultsWebhookModal,
+} from "../components/ResultsWebhookModal";
+import {
   ActiveFilterChips,
   FloatingFilterButton,
   MobileFilterSheet,
@@ -59,7 +65,10 @@ import {
   deleteCloudReplay,
   fetchCloudReplays,
   fetchHealthStatus,
+  fetchTeamDiscordResultsHistory,
+  prepareTeamDiscordResults,
   uploadCloudReplaysDirect,
+  type PrepareDiscordResultsResponse,
 } from "../lib/cloudApi";
 import {
   bulkDeleteReplays,
@@ -275,6 +284,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
   const [localBulkDir, setLocalBulkDir] = useState("");
   const [driveFolderInput, setDriveFolderInput] = useState("");
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [postedResultsIds, setPostedResultsIds] = useState<Set<string>>(() => new Set());
+  const [resultsModalOpen, setResultsModalOpen] = useState(false);
+  const [resultsPrepared, setResultsPrepared] = useState<PrepareDiscordResultsResponse | null>(null);
+  const [resultsLoading, setResultsLoading] = useState(false);
+  const [resultsError, setResultsError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -514,6 +528,54 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
     };
   }, [refreshAll]);
 
+  useEffect(() => {
+    if (!authEnabled || !activeTeam?.teamId || !cloudBackendReady || !canManageMatches) {
+      setPostedResultsIds(new Set());
+      return;
+    }
+    const controller = new AbortController();
+    void fetchTeamDiscordResultsHistory(activeTeam.teamId, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setPostedResultsIds(new Set(res.postedMatchIds ?? []));
+        }
+      })
+      .catch(() => {
+        // Best-effort badge sync; never block Matches view
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [activeTeam?.teamId, authEnabled, canManageMatches, cloudBackendReady, replays.length]);
+
+  const openResultsModalForMatchIds = useCallback(
+    async (matchIds: string[]) => {
+      if (!authEnabled || !activeTeam?.teamId || !cloudBackendReady || !canManageMatches) return;
+      const uniqueIds = Array.from(new Set(matchIds.filter(Boolean))).slice(0, 40);
+      if (uniqueIds.length === 0) return;
+      setResultsModalOpen(true);
+      setResultsPrepared(null);
+      setResultsError(null);
+      setResultsLoading(true);
+      try {
+        const prepared = await prepareTeamDiscordResults(activeTeam.teamId, uniqueIds);
+        setResultsPrepared(prepared);
+        if (prepared.postedMatchIds.length > 0) {
+          setPostedResultsIds((prev) => {
+            const next = new Set(prev);
+            for (const id of prepared.postedMatchIds) next.add(id);
+            return next;
+          });
+        }
+      } catch (err) {
+        setResultsError(friendlyErrorMessage(err, "Failed to load match scoreboards"));
+      } finally {
+        setResultsLoading(false);
+      }
+    },
+    [activeTeam?.teamId, authEnabled, canManageMatches, cloudBackendReady],
+  );
+
   const updateFilterImmediate = useCallback(
     (patch: Partial<LibraryFilterState>) => {
       setAppliedFilters((prev) => {
@@ -649,6 +711,7 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         const errItems: Array<{ filename: string; error?: string }> = [];
         const rejectedItems: Array<{ filename: string; error?: string; reasons?: string[] }> = [];
         const routeSummary: string[] = [];
+        const newActiveTeamMatchIds: string[] = [];
 
         for (const [targetTeamId, groupFiles] of groups.entries()) {
           if (controller.signal.aborted) return;
@@ -670,7 +733,8 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           });
           if (controller.signal.aborted) return;
           completedOverall += groupFiles.length;
-          const gImp = cloudResults.filter((r) => r.status === "imported").length;
+          const gImpItems = cloudResults.filter((r) => r.status === "imported");
+          const gImp = gImpItems.length;
           const gMrg = cloudResults.filter((r) => r.status === "merged").length;
           const gDup = cloudResults.filter((r) => r.status === "duplicate").length;
           const gRej = cloudResults.filter((r) => r.status === "rejected");
@@ -681,6 +745,11 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           rejectedCnt += gRej.length;
           rejectedItems.push(...gRej);
           errItems.push(...gErr);
+          if (isCurrentTeam) {
+            for (const item of gImpItems) {
+              if (item.matchId) newActiveTeamMatchIds.push(item.matchId);
+            }
+          }
 
           const tm = authTeams.find((t) => t.teamId === targetTeamId);
           const lbl = tm ? tm.name : "workspace";
@@ -693,6 +762,44 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         invalidateClientCache("all");
         await refreshAll();
         if (controller.signal.aborted) return;
+
+        let autoPostNote = "";
+        if (canManageMatches && newActiveTeamMatchIds.length > 0) {
+          try {
+            const prepared = await prepareTeamDiscordResults(
+              activeTeam.teamId,
+              Array.from(new Set(newActiveTeamMatchIds)).slice(0, 40),
+              { signal: controller.signal },
+            );
+            const postedAlready = new Set(prepared.postedMatchIds);
+            const unpostedCount = prepared.matches.filter(
+              (m) => !postedAlready.has(m.matchId) && !m.alreadyPostedAt,
+            ).length;
+            if (prepared.resultsConfig.configured && unpostedCount > 0) {
+              if (prepared.resultsConfig.autoPost) {
+                const autoRes = await autoPostPreparedResults(activeTeam.teamId, prepared, {
+                  skipAlreadyPosted: true,
+                });
+                if (autoRes.postedMatchIds.length > 0) {
+                  setPostedResultsIds((prev) => {
+                    const next = new Set(prev);
+                    for (const id of autoRes.postedMatchIds) next.add(id);
+                    return next;
+                  });
+                  autoPostNote = ` Auto-posted ${autoRes.postedSeries} scrim series (${autoRes.postedMatchIds.length} maps) to Results Discord.`;
+                }
+              } else {
+                setResultsPrepared(prepared);
+                setResultsError(null);
+                setResultsLoading(false);
+                setResultsModalOpen(true);
+              }
+            }
+          } catch {
+            // Best-effort post-upload Results Hook check must never fail replay import
+          }
+        }
+
         const otherTeamNote = skippedScrimForOtherTeam
           ? " Scrim/tag applied to the active team only."
           : "";
@@ -705,14 +812,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
         if (errItems.length > 0 || rejectedItems.length > 0) {
           setBanner({
             kind: errItems.length > 0 ? "err" : "ok",
-            text: `Imported ${importedCnt}, merged POV ${mergedCnt}, duplicates ${dupCnt}${rejectedSuffix}${errItems.length > 0 ? `, failed ${errItems.length}: ${errItems.map((e) => `${e.filename}: ${e.error}`).join(" | ")}` : ""}.${otherTeamNote}`,
+            text: `Imported ${importedCnt}, merged POV ${mergedCnt}, duplicates ${dupCnt}${rejectedSuffix}${errItems.length > 0 ? `, failed ${errItems.length}: ${errItems.map((e) => `${e.filename}: ${e.error}`).join(" | ")}` : ""}.${otherTeamNote}${autoPostNote}`,
           });
           if (errItems.length === 0) setImportDrawerOpen(false);
         } else {
           const routedText = routeSummary.length > 0 ? ` (${routeSummary.join(" · ")})` : "";
           setBanner({
             kind: "ok",
-            text: `Uploaded ${importedCnt} new, merged ${mergedCnt} POV(s), skipped ${dupCnt} duplicate(s)${routedText}.${otherTeamNote}`,
+            text: `Uploaded ${importedCnt} new, merged ${mergedCnt} POV(s), skipped ${dupCnt} duplicate(s)${routedText}.${otherTeamNote}${autoPostNote}`,
           });
           setImportDrawerOpen(false);
         }
@@ -1970,13 +2077,39 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                       </button>
                       {canManageMatches && (
                         <div className="flex items-stretch shrink-0 border-l border-white/10">
+                          {authEnabled && activeTeam && cloudBackendReady && (
+                            <button
+                              type="button"
+                              disabled={isDeleting || resultsLoading}
+                              onClick={() => {
+                                const scrimMatchIds = replays
+                                  .filter((m) => m.scrimId === s.id)
+                                  .map((m) => m.id);
+                                if (scrimMatchIds.length === 0) {
+                                  setBanner({
+                                    kind: "err",
+                                    text: `No matches assigned to "${s.name}" yet.`,
+                                  });
+                                  return;
+                                }
+                                void openResultsModalForMatchIds(scrimMatchIds);
+                              }}
+                              aria-label={`Post results for scrim ${s.name}`}
+                              title="Post scrim scoreboard PNGs to Results Discord"
+                              className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center text-ink-2 hover:text-prism hover:bg-white/[0.04] disabled:opacity-40"
+                            >
+                              <Send className="w-3 h-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isDeleting}
                             onClick={() => openEditScrim(s)}
                             aria-label={`Edit scrim ${s.name}`}
                             title="Edit scrim session"
-                            className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center text-slate-400 hover:text-prism-soft hover:bg-white/[0.04] disabled:opacity-40"
+                            className={`min-w-[28px] min-h-[28px] inline-flex items-center justify-center ${
+                              authEnabled && activeTeam && cloudBackendReady ? "border-l border-white/10" : ""
+                            } text-slate-400 hover:text-prism-soft hover:bg-white/[0.04] disabled:opacity-40`}
                           >
                             <Pencil className="w-3 h-3" />
                           </button>
@@ -2344,6 +2477,21 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                 <span className="text-[11px] text-[#949ca8] px-1 whitespace-nowrap">
                   Custom rooms only
                 </span>
+                {authEnabled && activeTeam && cloudBackendReady && canManageMatches && visibleReplays.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="library-post-results-btn"
+                    disabled={resultsLoading}
+                    onClick={() =>
+                      void openResultsModalForMatchIds(visibleReplays.slice(0, 40).map((m) => m.id))
+                    }
+                    className="h-8 inline-flex items-center gap-1.5 px-3 rounded-md border border-white/[0.12] bg-canvas text-bone hover:bg-raised hover:border-prism/40 text-xs font-medium whitespace-nowrap transition-colors disabled:opacity-40"
+                    title="Auto-group visible matches by opponent series and post HD scoreboard PNGs to your Scrim Results Discord channel"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-prism" />
+                    Post Results
+                  </button>
+                )}
                 {canManageMatches && flaggedView !== "clean" && flaggedVisibleReplays.length > 0 && (
                   <button
                     type="button"
@@ -2499,6 +2647,15 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                                   KEPT
                                 </span>
                               )}
+                              {postedResultsIds.has(r.id) && (
+                                <span
+                                  data-testid={`match-posted-badge-${r.id}`}
+                                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 font-mono text-[9px] text-emerald-300"
+                                  title="Scoreboard posted to Results Discord"
+                                >
+                                  POSTED
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[#a0a6b2] mt-0.5 font-mono tabular-nums break-words">
                               {formatModeLabel(r.mode)} · {formatDurationCompact(r.durationMs)} · {playedLabel}
@@ -2576,6 +2733,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                               aria-label={`Analyze ${resolvedMapName}`}
                             >
                               <BarChart2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {authEnabled && activeTeam && cloudBackendReady && canManageMatches && (
+                            <button
+                              type="button"
+                              disabled={rowBusy || resultsLoading}
+                              onClick={() => void openResultsModalForMatchIds([r.id])}
+                              className="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] inline-flex items-center justify-center rounded border border-white/10 bg-canvas text-ink-2 hover:text-prism hover:border-prism/40 disabled:opacity-50 transition-colors"
+                              aria-label={`Post scoreboard for ${resolvedMapName}`}
+                              title="Post HD scoreboard card to Results Discord"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {canManageMatches && (
@@ -2708,6 +2877,14 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                                   KEPT
                                 </span>
                               )}
+                              {postedResultsIds.has(r.id) && (
+                                <span
+                                  className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 font-mono text-[9px] text-emerald-300"
+                                  title="Scoreboard posted to Results Discord"
+                                >
+                                  POSTED
+                                </span>
+                              )}
                             </div>
                             <div className="text-[11px] text-[#a0a6b2] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
                               <span className="truncate max-w-[200px]">
@@ -2786,6 +2963,18 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
                                   title="Match Analysis & Debrief"
                                 >
                                   <BarChart2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {authEnabled && activeTeam && cloudBackendReady && canManageMatches && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy || resultsLoading}
+                                  onClick={() => void openResultsModalForMatchIds([r.id])}
+                                  aria-label={`Post scoreboard for ${r.filename}`}
+                                  title="Post HD scoreboard card to Results Discord"
+                                  className="p-1.5 rounded border border-white/10 bg-canvas text-ink-2 hover:text-prism hover:border-prism/40 disabled:opacity-50 transition-colors"
+                                >
+                                  <ImageIcon className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {canManageMatches && (
@@ -3162,6 +3351,25 @@ export const LibraryPage: React.FC<LibraryPageProps> = ({
           void refreshAll();
         }}
       />
+
+      {activeTeam && (
+        <ResultsWebhookModal
+          open={resultsModalOpen}
+          teamId={activeTeam.teamId}
+          prepared={resultsPrepared}
+          loading={resultsLoading}
+          initialError={resultsError}
+          onClose={() => setResultsModalOpen(false)}
+          onPosted={({ postedMatchIds, message }) => {
+            setPostedResultsIds((prev) => {
+              const next = new Set(prev);
+              for (const id of postedMatchIds) next.add(id);
+              return next;
+            });
+            setBanner({ kind: "ok", text: message });
+          }}
+        />
+      )}
     </div>
   );
 };

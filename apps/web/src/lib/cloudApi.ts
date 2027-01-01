@@ -27,17 +27,25 @@ export interface CloudUploadFileResult {
   error?: string;
 }
 
-class CloudHttpError extends Error {
+export class CloudHttpError extends Error {
   public readonly status: number;
   public readonly code?: string;
   public readonly reasons?: string[];
+  public readonly alreadyPostedMatchIds?: string[];
 
-  constructor(message: string, status: number, code?: string, reasons?: string[]) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    reasons?: string[],
+    alreadyPostedMatchIds?: string[],
+  ) {
     super(message);
     this.name = "CloudHttpError";
     this.status = status;
     this.code = code;
     this.reasons = reasons;
+    this.alreadyPostedMatchIds = alreadyPostedMatchIds;
   }
 }
 
@@ -199,7 +207,16 @@ async function cloudJson<T>(
         parsed && typeof parsed === "object" && "reasons" in parsed && Array.isArray((parsed as { reasons: unknown }).reasons)
           ? (parsed as { reasons: unknown[] }).reasons.filter((x): x is string => typeof x === "string")
           : undefined;
-      throw new CloudHttpError(msg, res.status, errCode, errReasons);
+      const errAlreadyPostedMatchIds =
+        parsed &&
+        typeof parsed === "object" &&
+        "alreadyPostedMatchIds" in parsed &&
+        Array.isArray((parsed as { alreadyPostedMatchIds: unknown }).alreadyPostedMatchIds)
+          ? (parsed as { alreadyPostedMatchIds: unknown[] }).alreadyPostedMatchIds.filter(
+              (x): x is string => typeof x === "string",
+            )
+          : undefined;
+      throw new CloudHttpError(msg, res.status, errCode, errReasons, errAlreadyPostedMatchIds);
     }
     return parsed as T;
   } catch (err) {
@@ -818,11 +835,83 @@ export async function reviewTeamApplication(
   );
 }
 
+export const DEFAULT_RESULTS_HEADER_TEMPLATE = [
+  "**OPP NAME, TIER & MODE:** {opponent} | {tier} | {format}",
+  "**DATE & TIME:** {date}; {time}",
+  "**RESULT:** {result}",
+].join("\n");
+
 export interface TeamDiscordWebhookStatus {
   configured: boolean;
   maskedUrl: string | null;
   autoPostImports: boolean;
+  resultsConfigured?: boolean;
+  resultsMaskedUrl?: string | null;
+  resultsAutoPost?: boolean;
+  resultsTemplate?: string;
+  resultsDefaultTier?: string | null;
   updatedAt: string | null;
+}
+
+export interface ResultsMatchPlayerRow {
+  playerUid: string;
+  ign: string;
+  team: 0 | 1;
+  isBot: boolean;
+  isSpectator: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  damage: number;
+  objectiveTicks: number;
+  hillTimeSec: number | null;
+  firstBloods: number;
+  matchRating: number | null;
+  clan: string | null;
+}
+
+export interface ResultsMatchScoreboard {
+  matchId: string;
+  scrimId: string | null;
+  scrimName: string | null;
+  scrimOpponent: string | null;
+  mapName: string;
+  mode: string;
+  recordedAt: number;
+  durationMs: number;
+  focusTeam: 0 | 1;
+  finalScore: [number, number];
+  alreadyPostedAt: string | null;
+  players: ResultsMatchPlayerRow[];
+}
+
+export interface PrepareDiscordResultsResponse {
+  teamName: string;
+  teamLogoUrl: string | null;
+  resultsConfig: {
+    configured: boolean;
+    maskedUrl: string | null;
+    autoPost: boolean;
+    template: string;
+    defaultTier: string | null;
+  };
+  postedMatchIds: string[];
+  matches: ResultsMatchScoreboard[];
+}
+
+export interface DiscordResultsHistoryResponse {
+  postedMatchIds: string[];
+  recentPosts: Array<{
+    id: string;
+    matchIds: string[];
+    opponent: string | null;
+    tier: string | null;
+    formatLabel: string | null;
+    seriesResult: string | null;
+    matchCount: number;
+    postedAt: string;
+  }>;
 }
 
 export async function fetchTeamDiscordWebhook(
@@ -837,7 +926,14 @@ export async function fetchTeamDiscordWebhook(
 
 export async function updateTeamDiscordWebhook(
   teamId: string,
-  input: { webhookUrl?: string | null; autoPostImports?: boolean },
+  input: {
+    webhookUrl?: string | null;
+    autoPostImports?: boolean;
+    resultsWebhookUrl?: string | null;
+    resultsAutoPost?: boolean;
+    resultsTemplate?: string | null;
+    resultsDefaultTier?: string | null;
+  },
 ): Promise<TeamDiscordWebhookStatus> {
   return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook`, {
     method: "PUT",
@@ -870,3 +966,69 @@ export async function postTeamDiscordEmbed(
   });
 }
 
+export async function testTeamResultsWebhook(teamId: string): Promise<{ ok: boolean }> {
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook/results/test`, {
+    method: "POST",
+  });
+}
+
+export async function prepareTeamDiscordResults(
+  teamId: string,
+  matchIds: string[],
+  opts?: { signal?: AbortSignal },
+): Promise<PrepareDiscordResultsResponse> {
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook/results/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ matchIds }),
+    ...(opts?.signal ? { signal: opts.signal } : {}),
+  });
+}
+
+export async function fetchTeamDiscordResultsHistory(
+  teamId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<DiscordResultsHistoryResponse> {
+  return cloudJson(
+    `/api/teams/${encodeURIComponent(teamId)}/discord-webhook/results/history`,
+    opts?.signal ? { signal: opts.signal } : undefined,
+  );
+}
+
+export async function postTeamDiscordResultsMultipart(
+  teamId: string,
+  input: {
+    matchIds: string[];
+    opponent?: string | null;
+    tier?: string | null;
+    formatLabel?: string | null;
+    seriesResult?: string | null;
+    content: string;
+    forceRepost?: boolean;
+    files: Array<{ filename: string; blob: Blob }>;
+  },
+  opts?: { signal?: AbortSignal },
+): Promise<{ ok: boolean; postedMatchIds: string[]; postedAt: string }> {
+  const formData = new FormData();
+  formData.append(
+    "metadata",
+    JSON.stringify({
+      matchIds: input.matchIds,
+      opponent: input.opponent ?? null,
+      tier: input.tier ?? null,
+      formatLabel: input.formatLabel ?? null,
+      seriesResult: input.seriesResult ?? null,
+      content: input.content,
+      ...(input.forceRepost ? { forceRepost: true } : {}),
+    }),
+  );
+  for (const file of input.files) {
+    formData.append("files", file.blob, file.filename);
+  }
+  return cloudJson(`/api/teams/${encodeURIComponent(teamId)}/discord-webhook/results/post`, {
+    method: "POST",
+    body: formData,
+    timeoutMs: UPLOAD_INGEST_TIMEOUT_MS,
+    ...(opts?.signal ? { signal: opts.signal } : {}),
+  });
+}

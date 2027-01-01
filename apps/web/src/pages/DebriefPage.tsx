@@ -45,8 +45,13 @@ import {
   type DebriefSessionResponse,
   type SessionReviewRecord,
 } from "../lib/api";
-import { postTeamDiscordEmbed } from "../lib/cloudApi";
+import {
+  postTeamDiscordEmbed,
+  prepareTeamDiscordResults,
+  type PrepareDiscordResultsResponse,
+} from "../lib/cloudApi";
 import { PngChunksModal } from "../components/PngChunksModal";
+import { ResultsWebhookModal } from "../components/ResultsWebhookModal";
 import {
   RosterDebriefGrid,
   TeamBriefOverviewPanel,
@@ -216,6 +221,10 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [postingDiscord, setPostingDiscord] = useState(false);
+  const [resultsModalOpen, setResultsModalOpen] = useState(false);
+  const [resultsPrepared, setResultsPrepared] = useState<PrepareDiscordResultsResponse | null>(null);
+  const [resultsLoading, setResultsLoading] = useState(false);
+  const [resultsError, setResultsError] = useState<string | null>(null);
   const [savedObjKeys, setSavedObjKeys] = useState<Record<string, boolean>>({});
   const [savingObjKeys, setSavingObjKeys] = useState<Record<string, boolean>>({});
   const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
@@ -495,6 +504,26 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
     }
   };
 
+  const handleOpenResultsModal = async () => {
+    if (!data || !debrief || !activeTeam) return;
+    const matchIds = debrief.mapByMap.map((m) => m.replayId).filter(Boolean);
+    if (matchIds.length === 0) return;
+    setResultsModalOpen(true);
+    setResultsPrepared(null);
+    setResultsError(null);
+    setResultsLoading(true);
+    try {
+      const prepared = await prepareTeamDiscordResults(activeTeam.teamId, matchIds);
+      setResultsPrepared(prepared);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load match scoreboards";
+      setResultsError(msg);
+      pushToast(msg);
+    } finally {
+      setResultsLoading(false);
+    }
+  };
+
   return (
     <div className={debrief && debrief.mapsCount > 0 ? "has-print-report" : ""}>
       <div className="print-screen-view space-y-5">
@@ -515,22 +544,40 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
           <div className="flex items-center gap-1.5 text-xs no-print shrink-0">
             {refreshing && !loading && <UpdatingBadge />}
             {canPostDiscord && (
-              <button
-                type="button"
-                data-testid="post-debrief-discord-btn"
-                disabled={!data || !debrief || debrief.mapsCount === 0 || postingDiscord}
-                onClick={() => void handlePostToDiscord()}
-                className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded-[6px] border border-white/[0.12] bg-surface text-bone hover:bg-raised hover:border-prism/40 disabled:opacity-40 transition-colors whitespace-nowrap"
-                title="Post rich scrim debrief card straight to your team's Discord channel"
-              >
-                {postingDiscord ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                ) : (
-                  <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span className="sm:hidden">{postingDiscord ? "…" : "Discord"}</span>
-                <span className="hidden sm:inline">{postingDiscord ? "Posting…" : "Post to Discord"}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="post-debrief-discord-btn"
+                  disabled={!data || !debrief || debrief.mapsCount === 0 || postingDiscord}
+                  onClick={() => void handlePostToDiscord()}
+                  className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded-[6px] border border-white/[0.12] bg-surface text-bone hover:bg-raised hover:border-prism/40 disabled:opacity-40 transition-colors whitespace-nowrap"
+                  title="Post rich scrim debrief card straight to your team's Discord channel"
+                >
+                  {postingDiscord ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="sm:hidden">{postingDiscord ? "…" : "Discord"}</span>
+                  <span className="hidden sm:inline">{postingDiscord ? "Posting…" : "Post to Discord"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="post-debrief-results-btn"
+                  disabled={!data || !debrief || debrief.mapsCount === 0 || resultsLoading}
+                  onClick={() => void handleOpenResultsModal()}
+                  className="no-print inline-flex items-center justify-center gap-1.5 text-xs min-h-[34px] h-[34px] sm:h-9 px-2.5 sm:px-3 rounded-[6px] border border-white/[0.12] bg-surface text-bone hover:bg-raised hover:border-prism/40 disabled:opacity-40 transition-colors whitespace-nowrap"
+                  title="Generate HD 5v5 Scoreboard PNG cards grouped by opponent series and post to your Scrim Results Discord channel"
+                >
+                  {resultsLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 text-prism shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="sm:hidden">Cards</span>
+                  <span className="hidden sm:inline">Results Cards</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -1631,6 +1678,19 @@ export const DebriefPage: React.FC<DebriefPageProps> = ({ onOpenReplay }) => {
         />
       )}
       <PngChunksModal chunks={pngChunks} onClose={() => setPngChunks(null)} />
+      {activeTeam && (
+        <ResultsWebhookModal
+          open={resultsModalOpen}
+          teamId={activeTeam.teamId}
+          prepared={resultsPrepared}
+          loading={resultsLoading}
+          initialError={resultsError}
+          onClose={() => setResultsModalOpen(false)}
+          onPosted={({ message }) => {
+            pushToast(message);
+          }}
+        />
+      )}
     </div>
   );
 };
